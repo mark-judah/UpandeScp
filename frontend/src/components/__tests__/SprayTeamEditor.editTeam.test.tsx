@@ -241,7 +241,8 @@ describe("Application Plan ▸ Edit team (master team)", () => {
     await userEvent.click(await screen.findByRole("button", { name: /edit team/i }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Changes apply to CSU 1 for all future plans/)).toBeInTheDocument();
-    expect(dialog.querySelector('img[src="/files/alice.jpg"]')).not.toBeNull();
+    // The face is served as a small WebP thumb of the Employee photo.
+    expect(dialog.querySelector('img[src*="thumbs.thumb"][src*="alice.jpg"]')).not.toBeNull();
     expect(within(dialog).getByText("BK")).toBeInTheDocument();
     expect(dialog.innerHTML).not.toMatch(/border-l-|border-left/);
   });

@@ -82,7 +82,7 @@ describe("Personnel ▸ Scouts", () => {
 
     await userEvent.click(screen.getByTestId("person-HR-2"));
     record = screen.getByTestId("scout-record");
-    expect(within(record).getByAltText("Ben Kiprop")).toHaveAttribute("src", "/files/ben.jpg");
+    expect(within(record).getByAltText("Ben Kiprop")).toHaveAttribute("src", expect.stringMatching(/thumbs\.thumb\?src=%2Ffiles%2Fben\.jpg&w=480$/));
     expect(within(record).getByText("Too fast")).toBeInTheDocument();
     expect(within(record).getByText(/23.8% of zone-to-zone moves/)).toBeInTheDocument();
     await userEvent.click(within(record).getByRole("button", { name: /Compare against the farm/ }));

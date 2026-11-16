@@ -55,6 +55,8 @@ import { classOf } from "@/lib/idw";
 import { computeField, FIELD_RADIUS_M, observationOptions, type ObsOption } from "@/lib/pest-heat";
 import { ObservationMultiPicker, obsOptionKey as obsKey } from "@/components/ObservationMultiPicker";
 import { computeMultiField, rankBlocks, type MultiField } from "@/lib/pest-heat-multi";
+import { sliceByWeek, weekLabel } from "@/lib/heat-weeks";
+import { HeatTimeline, HeatTimelineOpener, useHeatPlayback } from "@/components/maps/HeatTimeline";
 
 /** Band colours of the field: none/low, medium, high. */
 const FIELD_COLORS: [string, string, string] = ["#5bb45d", "#e9a23b", "#dc2626"];
@@ -227,6 +229,55 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     );
   }, [data, selected, blocks, fixedTraps, pestColor, diseaseColor]);
   const heat = fieldResult?.kind === "ok" ? fieldResult : null;
+
+  // Week-by-week playback: one field per scouted week, all on the window's grid,
+  // eased from one week into the next. Worked out only once it is opened, a few
+  // weeks per tick so the page stays responsive.
+  const [timeline, setTimeline] = useState(false);
+  const [weekFrames, setWeekFrames] = useState<{
+    labels: string[];
+    rgba: Uint8ClampedArray[];
+    stats: Array<{ samples: number; hits: number }>;
+  } | null>(null);
+  const [weekProgress, setWeekProgress] = useState<string | null>(null);
+  useEffect(() => {
+    setWeekFrames(null);
+    if (!timeline || !data || !blocks || !heat || !selected.length) return;
+    const weeks = sliceByWeek(data.entries);
+    const size = heat.grid.cols * heat.grid.rows * 4;
+    const out = { labels: [] as string[], rgba: [] as Uint8ClampedArray[], stats: [] as Array<{ samples: number; hits: number }> };
+    const colorOf = (o: { kind: string; name: string }) => (o.kind === "pest" ? pestColor(o.name) : diseaseColor(o.name));
+    let i = 0;
+    let cancelled = false;
+    const step = () => {
+      if (cancelled) return;
+      const end = Math.min(weeks.length, i + 3);
+      for (; i < end; i++) {
+        const w = weeks[i];
+        const f =
+          selected.length === 1
+            ? computeField(w.entries, selected[0], blocks, fixedTraps, blockTag, FIELD_COLORS, data.entries)
+            : computeMultiField(w.entries, selected, blocks, fixedTraps, blockTag, colorOf, FIELD_COLORS[0], data.entries);
+        const ok = f.kind === "ok" && f.rgba.length === size;
+        out.labels.push(weekLabel(w.start));
+        out.rgba.push(ok ? f.rgba : new Uint8ClampedArray(size));
+        out.stats.push(ok ? { samples: f.samples, hits: f.hits } : { samples: 0, hits: 0 });
+      }
+      if (i < weeks.length) {
+        setWeekProgress(`Preparing weeks ${i} / ${weeks.length}`);
+        timer = window.setTimeout(step, 0);
+      } else {
+        setWeekProgress(null);
+        setWeekFrames(out);
+      }
+    };
+    let timer = window.setTimeout(step, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setWeekProgress(null);
+    };
+  }, [timeline, data, blocks, heat, selected, fixedTraps, pestColor, diseaseColor]);
   // Why the map is blank, said plainly (coffee blocks may not be keyed in yet).
   const emptyMsg =
     !data || loading || loadingGeo || !blocks
@@ -323,6 +374,15 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     map.on("load", () => setMapReady(true));
   };
 
+  const playback = useHeatPlayback(
+    mapRef.current,
+    mapReady,
+    timeline ? (weekFrames?.rgba ?? null) : null,
+    heat?.grid ?? null,
+    { below: "tree-dots", replaces: "heat" },
+  );
+  const weekStat = timeline && weekFrames ? weekFrames.stats[playback.idx] : null;
+
   // Heat field: the IDW grid as a canvas image over the grid's bounding box
   // (below the tree dots and the block outlines).
   useEffect(() => {
@@ -360,7 +420,8 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
       );
     } else {
       src.updateImage({ url, coordinates });
-      map.setLayoutProperty("heat", "visibility", "visible");
+      // The weekly playback draws its own layer in this one's place while it is open.
+      map.setLayoutProperty("heat", "visibility", timelineRef.current ? "none" : "visible");
     }
   }, [heat, mapReady]);
 
@@ -464,6 +525,8 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     if (b) map.fitBounds(b, { padding: 60, duration: 800 });
   }, [blocks, mapReady, filters.farm]);
 
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
   const pickedRef = useRef(picked);
@@ -636,12 +699,31 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
           <MapKpiPill>
             {first ? (
               <TextSkeleton width="24ch" />
+            ) : weekStat ? (
+              `${weekFrames!.labels[playback.idx]} · ${weekStat.samples} samples (${weekStat.hits} with ${obsLabel || "it"})`
             ) : heat ? (
               `${ranked.length} blocks · ${heat.samples} samples (${heat.hits} with ${obsLabel || "it"}${heat.traps ? `, ${heat.traps} traps` : ""})`
             ) : (
               "No located samples"
             )}
           </MapKpiPill>
+
+          {heat && !timeline && <HeatTimelineOpener onOpen={() => setTimeline(true)} />}
+          {timeline && (
+            <HeatTimeline
+              labels={weekFrames?.labels ?? []}
+              idx={playback.idx}
+              playing={playback.playing}
+              onPlay={playback.play}
+              onPause={playback.pause}
+              onSeek={playback.seek}
+              onClose={() => {
+                playback.pause();
+                setTimeline(false);
+              }}
+              note={weekProgress ?? (weekFrames && !weekFrames.labels.length ? "No scouted weeks" : undefined)}
+            />
+          )}
 
           {detail && (
             <MapFloatingCard eyebrow="Block" title={detail} onClose={() => setDetail(null)} testId="map-detail-card">

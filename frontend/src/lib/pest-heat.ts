@@ -23,13 +23,18 @@ export function computeField(
   fixedTraps: TrapLocations,
   tagOf: (props: any) => string,
   colors: [string, string, string],
+  /** Lay the grid out from these entries instead (the whole window), so fields drawn
+   *  from slices of it (one week each) share one grid and can be blended frame to frame.
+   *  With it, a slice with no samples still returns its (unscouted) field. */
+  gridEntries?: ScoutingEntry[],
 ): FieldResult {
   const pts = buildHeatPoints(entries, obs, fixedTraps);
-  if (!pts.length) return { kind: "no-samples" };
-  const lat0 = pts.reduce((s, p) => s + p.lat, 0) / pts.length;
-  const lng0 = pts.reduce((s, p) => s + p.lng, 0) / pts.length;
+  const gpts = gridEntries ? buildHeatPoints(gridEntries, obs, fixedTraps) : pts;
+  if (!gpts.length) return { kind: "no-samples" };
+  const lat0 = gpts.reduce((s, p) => s + p.lat, 0) / gpts.length;
+  const lng0 = gpts.reduce((s, p) => s + p.lng, 0) / gpts.length;
   const frame = makeFrame(lng0, lat0);
-  const polys = polysNear(polysFromGeojson(blocks, tagOf), pts, FIELD_RADIUS_M, frame);
+  const polys = polysNear(polysFromGeojson(blocks, tagOf), gpts, FIELD_RADIUS_M, frame);
   const grid = buildGrid(polys, frame, 10, 40_000);
   if (!grid) return { kind: "no-blocks" };
   const field = idwField(grid, samplesToGrid(grid, pts), { k: 8, power: 2, radiusM: FIELD_RADIUS_M });

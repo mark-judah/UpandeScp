@@ -131,6 +131,7 @@ export function useScouting({
         ? greenhouse
         : undefined;
 
+    let persist: (() => Promise<void>) | null = null;
     (async () => {
       // Cold weeks only — those never loaded into IDB. We deliberately do NOT
       // invalidate recent weeks up front: that used to make already-cached
@@ -154,13 +155,15 @@ export function useScouting({
         setWeeksTotal(missing.length);
 
         try {
-          await hydrateRange(from, to, (loaded, total, week) => {
+          // Deferred: draw from the downloaded weeks first, write them to IDB after
+          // (the writes were most of a cold load's wait).
+          persist = await hydrateRange(from, to, (loaded, total, week) => {
             if (tokenRef.current !== token) return;
             setWeeksLoaded(loaded);
             setWeeksTotal(total);
             setProgress(Math.round((100 * loaded) / Math.max(1, total)));
             console.log(`[scouting] hydrated week ${week} (${loaded}/${total})`);
-          }, scopedCrop, scopedGreenhouse);
+          }, scopedCrop, scopedGreenhouse, { defer: true });
           if (tokenRef.current !== token) return;
           setProgress(100);
           // ONE rebuild, once every week is in IDB. This used to happen
@@ -187,6 +190,16 @@ export function useScouting({
       // ``modified`` predates our delta watermark — the reason this refresh
       // exists) and advances the watermark via delta. Re-renders SILENTLY,
       // only when rows actually changed, so there's no overlay flash.
+      // Write the just-fetched weeks behind the paint (even if the page moved on:
+      // the rows are valid either way), then refresh the recent weeks.
+      if (persist) {
+        try {
+          await persist();
+        } catch (e) {
+          console.error("[scouting] writing fetched weeks to IDB failed", e);
+        }
+      }
+      if (tokenRef.current !== token) return;
       void refreshRecentWeeks(from, to, 7, scopedCrop, scopedGreenhouse)
         .then(async (changed) => {
           if (changed && tokenRef.current === token) {

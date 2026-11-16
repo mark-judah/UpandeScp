@@ -19,6 +19,7 @@
 import { call } from "./frappe";
 import {
   putEntries,
+  normalize,
   getEntriesInRange,
   getMeta,
   setMeta,
@@ -151,12 +152,26 @@ async function clearLegacyMonthsRegistry(): Promise<void> {
 }
 
 /**
+ * Rows fetched by a deferred hydrate that are not in IDB yet. ``readEntries``
+ * merges them in, so a page can draw from what it just downloaded while the
+ * IDB writes run behind it. A row leaves the buffer once its week is written.
+ */
+const fresh = new Map<string, IdbEntry>();
+
+/**
  * Make sure every ISO week touching [from, to] is fully present in IDB.
  * Skips weeks we've already fully loaded (the loaded_weeks registry).
  *
  * All missing weeks are fetched concurrently. ``onProgress`` is called with
  * ``(loaded, total, weekKey)`` after each week resolves so callers can drive
  * a progress bar.
+ *
+ * ``defer``: hold the fetched rows in memory (``readEntries`` sees them at once)
+ * and return a ``persist`` that writes them to IDB afterwards. The writes are the
+ * slow part of a cold load (~26 s for the avocado 10-month window: 28k rows,
+ * one queued readwrite transaction per week), and an IDB read issued after
+ * them waits for all of them, so the caller draws first and persists second.
+ * A week is marked loaded only once its rows are written.
  */
 export async function hydrateRange(
   from: string,
@@ -164,11 +179,21 @@ export async function hydrateRange(
   onProgress?: (loaded: number, total: number, week: string) => void,
   crop?: string,
   greenhouse?: string,
-): Promise<void> {
+  opts: { defer?: boolean } = {},
+): Promise<() => Promise<void>> {
   await clearLegacyMonthsRegistry();
   const missing = await getMissingWeeks(from, to, crop, greenhouse);
+  const fetched: Array<{ key: string; rows: IdbEntry[] }> = [];
+  const persist = async () => {
+    for (const w of fetched) {
+      if (w.rows.length) await putEntries(w.rows);
+      await markWeekLoaded(w.key, crop, greenhouse);
+      for (const r of w.rows) if (fresh.get(r.name) === r) fresh.delete(r.name);
+    }
+    fetched.length = 0;
+  };
 
-  if (!missing.length) return;
+  if (!missing.length) return persist;
 
   let done = 0;
   await Promise.all(
@@ -185,8 +210,14 @@ export async function hydrateRange(
           },
         );
         const entries = resp?.entries || [];
-        if (entries.length) await putEntries(entries);
-        await markWeekLoaded(w.key, crop, greenhouse);
+        if (opts.defer) {
+          const rows = entries.map(normalize);
+          for (const r of rows) fresh.set(r.name, r);
+          fetched.push({ key: w.key, rows });
+        } else {
+          if (entries.length) await putEntries(entries);
+          await markWeekLoaded(w.key, crop, greenhouse);
+        }
       } catch (err) {
         console.error("[scouting-sync] hydrate week failed", w.key, err);
         throw err;
@@ -195,6 +226,7 @@ export async function hydrateRange(
       onProgress?.(done, missing.length, w.key);
     }),
   );
+  return persist;
 }
 
 /**
@@ -242,6 +274,13 @@ export async function readEntries(
   } = {},
 ): Promise<IdbEntry[]> {
   let rows = await getEntriesInRange(from, to);
+  if (fresh.size) {
+    // Rows a deferred hydrate fetched but has not written yet (they win: newer).
+    const byName = new Map(rows.map((r) => [r.name, r] as const));
+    for (const r of fresh.values())
+      if (r.date_of_capture >= from && r.date_of_capture <= to) byName.set(r.name, r);
+    rows = [...byName.values()];
+  }
   const { greenhouse, greenhouses, block, crop } = filters;
   if (greenhouse) {
     rows = rows.filter((r) => r.greenhouse === greenhouse);

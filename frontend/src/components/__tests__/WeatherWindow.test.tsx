@@ -48,7 +48,7 @@ describe("CondensationAlerts", () => {
     ]);
     render(<CondensationAlerts farms={["Karen"]} />);
     await waitFor(() => expect(screen.getByTestId("condensation-alerts")).toBeTruthy());
-    expect(screen.getByText(/Karen GH 3 · 2.5 h/)).toBeTruthy();
+    expect(screen.getByTestId("condensation-alerts").textContent).toMatch(/Karen GH 3 · 2.5 h within/);
     expect(callMock.mock.calls[0][1]).toMatchObject({ farms: "Karen" });
   });
 

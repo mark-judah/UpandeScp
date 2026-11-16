@@ -187,17 +187,22 @@ export function CondensationAlerts({ farms, className }: { farms?: string[]; cla
     <div
       role="status"
       data-testid="condensation-alerts"
-      className={cn("rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200", className)}
+      className={cn("rounded-[14px] border bg-card px-3 py-2.5 text-xs text-foreground shadow-[var(--sd-shadow-1)]", className)}
     >
-      <div className="flex items-center gap-1.5 font-semibold">
-        <Droplets className="h-3.5 w-3.5" />
+      <div className="flex items-center gap-2 font-semibold">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-700 text-white" aria-hidden>
+          <Droplets className="h-3 w-3" />
+        </span>
         Condensation risk: scout for downy mildew
+        <span className="font-normal text-muted-foreground">· {rows.length} {rows.length === 1 ? "house" : "houses"}</span>
       </div>
-      <ul className="mt-1 flex flex-col gap-0.5">
+      <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
         {rows.map((r) => (
           <li key={r.name} className="tabular-nums">
-            {short(r.greenhouse)} · {r.hours.toFixed(1)} h within {r.min_spread.toFixed(1)}°C of dew point · RH up to{" "}
-            {Math.round(r.max_humidity)}%
+            <span className="font-medium">{short(r.greenhouse)}</span>
+            <span className="text-muted-foreground">
+              {" "}· {r.hours.toFixed(1)} h within {r.min_spread.toFixed(1)}°C of dew point · RH up to {Math.round(r.max_humidity)}%
+            </span>
           </li>
         ))}
       </ul>

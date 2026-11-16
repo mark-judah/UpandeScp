@@ -46,6 +46,33 @@ def _num(value) -> float:
         return 0.0
 
 
+def is_on(flag, default=True) -> bool:
+    """A band switch as stored: NULL / missing (a row saved before the switches
+    existed) is ``default``, so old rows keep judging exactly as they did."""
+    if flag is None or flag == "":
+        return default
+    return bool(int(flag))
+
+
+def effective_bands(low, moderate, high, low_on=None, moderate_on=None, high_on=None):
+    """``(low, moderate, high)`` with every switched-off band zeroed. A zero band
+    is already "not set" everywhere bands are judged (``is_configured``,
+    ``bands_ascending``, ``band_of``), so a disabled band is simply skipped, and
+    all three off leaves the measure unconfigured, i.e. off."""
+    return (
+        _num(low) if is_on(low_on) else 0.0,
+        _num(moderate) if is_on(moderate_on) else 0.0,
+        _num(high) if is_on(high_on) else 0.0,
+    )
+
+
+def alert_line(low, moderate, high) -> float:
+    """The per-hectare figure that raises a block alert: the highest enabled cut
+    among Moderate / High (Low is informational, as everywhere: Low -> no action).
+    Takes already-effective bands; 0 = nothing raises an alert."""
+    return _num(high) or _num(moderate) or 0.0
+
+
 def is_configured(low, moderate, high) -> bool:
     return any(_num(v) > 0 for v in (low, moderate, high))
 

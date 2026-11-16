@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   bandsAscending,
   countBandNote,
+  effectiveBands,
   effectiveMeasure,
   formatBandValue,
+  perHaBands,
   thresholdMapFromBundle,
   unitFor,
 } from "./threshold-measure";
@@ -82,5 +84,37 @@ describe("thresholdMapFromBundle", () => {
     expect(countBandNote({ low: 0, moderate: 1, high: 2, measure: "Count", unit: "per zone" })).toBe(
       "Count thresholds (per zone): Mod 1 · High 2 — Trends plots the share of stations, so they are not drawn here",
     );
+  });
+});
+
+describe("band switches", () => {
+  it("zeroes a switched-off band, defaults to on", () => {
+    expect(effectiveBands({ low: 1, moderate: 2, high: 3 })).toEqual({ low: 1, moderate: 2, high: 3 });
+    expect(effectiveBands({ low: 1, moderate: 2, high: 3, moderate_on: false })).toEqual({ low: 1, moderate: 0, high: 3 });
+    expect(effectiveBands({ low: 1, moderate: 2, high: 3, low_on: false, moderate_on: false, high_on: false }))
+      .toEqual({ low: 0, moderate: 0, high: 0 });
+  });
+
+  it("a misordered band no longer matters once it is off", () => {
+    const b = effectiveBands({ low: 1, moderate: 9, high: 3, moderate_on: false });
+    expect(bandsAscending(b.low, b.moderate, b.high)).toBe(true);
+  });
+
+  it("per ha: only High is on by default; Low and Moderate are opt-in", () => {
+    expect(perHaBands({ cumulative_per_ha: 4, per_ha_low: 1, per_ha_moderate: 2 })).toEqual({ low: 0, moderate: 0, high: 4 });
+    expect(perHaBands({ cumulative_per_ha: 4, per_ha_moderate: 2, per_ha_moderate_on: true })).toEqual({ low: 0, moderate: 2, high: 4 });
+    expect(perHaBands({ cumulative_per_ha: 4, per_ha_high_on: false })).toEqual({ low: 0, moderate: 0, high: 0 });
+  });
+
+  it("the threshold map judges on the switched bands only", () => {
+    const bundle = {
+      crop: "Rose", station: "zone",
+      pests: [{ row: "p", pest: "Thrips", measure: "Percentage", count_allowed: false, low: 5, moderate: 10, high: 20, moderate_on: false, stages: [] }],
+      diseases: [{ row: "d", disease: "Mildew", measure: "Percentage", count_allowed: false, low: 5, moderate: 10, high: 20,
+        low_on: false, moderate_on: false, high_on: false, stages: [] }],
+    } as unknown as ThresholdsBundle;
+    const m = thresholdMapFromBundle(bundle);
+    expect(m.get("pest::Thrips::")).toMatchObject({ low: 5, moderate: 0, high: 20 });
+    expect(m.has("disease::Mildew::")).toBe(false);
   });
 });

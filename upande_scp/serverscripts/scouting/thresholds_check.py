@@ -898,11 +898,13 @@ def _per_ha_figures(crop, houses, to_date) -> dict:
                 continue
             thr = f["threshold_per_ha"]
             value = f["per_ha"]
-            band = None if (value is None or not thr) else ("high" if value >= thr else "")
+            spec = f.get("per_ha_bands") or ({"high": thr} if thr else None)
+            band = None if (value is None or not spec) else B.band_of(
+                value, spec.get("low"), spec.get("mod"), spec.get("high"))
             per[f["observation"]] = {
                 "measure": B.PER_HA, "unit": B.PER_HA_UNIT, "value": value, "margin": None,
                 "reliability": "Good", "sections_scouted": 0, "sections_total": 0,
-                "band": band, "action": B.SPRAY_ADVISED if band == "high" else None,
+                "band": band, "action": B.action_for(band, "Good"),
                 "week": C.iso_label(spans[i][0]), "threshold": thr or None, "area_ha": f["area_ha"],
                 "no_area": value is None,
             }

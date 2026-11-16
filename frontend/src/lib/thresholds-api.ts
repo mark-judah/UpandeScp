@@ -28,8 +28,18 @@ export interface ThresholdPestRow {
   low: number;
   moderate: number;
   high: number;
+  /** Band switches: false skips that band when judging (its value is kept). Absent = on. */
+  low_on?: boolean;
+  moderate_on?: boolean;
+  high_on?: boolean;
   /** block-grown crops only: alert when a block's count per hectare this ISO week passes this; 0 = none */
   cumulative_per_ha?: number;
+  /** per-ha Low / Moderate bands (High is cumulative_per_ha) and the three per-ha switches (Low / Moderate default off, High on) */
+  per_ha_low?: number;
+  per_ha_moderate?: number;
+  per_ha_low_on?: boolean;
+  per_ha_moderate_on?: boolean;
+  per_ha_high_on?: boolean;
   /** block-grown crops only: the worst block's per-ha figure this week (null = not recorded) */
   week_per_ha?: number | null;
   stages: ThresholdStageRow[];
@@ -44,8 +54,18 @@ export interface ThresholdDiseaseRow {
   low: number;
   moderate: number;
   high: number;
+  /** Band switches: false skips that band when judging (its value is kept). Absent = on. */
+  low_on?: boolean;
+  moderate_on?: boolean;
+  high_on?: boolean;
   /** block-grown crops only: alert when a block's count per hectare this ISO week passes this; 0 = none */
   cumulative_per_ha?: number;
+  /** per-ha Low / Moderate bands (High is cumulative_per_ha) and the three per-ha switches (Low / Moderate default off, High on) */
+  per_ha_low?: number;
+  per_ha_moderate?: number;
+  per_ha_low_on?: boolean;
+  per_ha_moderate_on?: boolean;
+  per_ha_high_on?: boolean;
   /** block-grown crops only: the worst block's per-ha figure this week (null = not recorded) */
   week_per_ha?: number | null;
   stages: ThresholdStageRow[];

@@ -14,7 +14,15 @@
   "low_threshold",
   "moderate_threshold",
   "high_threshold",
+  "low_enabled",
+  "moderate_enabled",
+  "high_enabled",
+  "per_ha_low_threshold",
+  "per_ha_moderate_threshold",
   "cumulative_per_ha_threshold",
+  "per_ha_low_enabled",
+  "per_ha_moderate_enabled",
+  "per_ha_high_enabled",
   "stages",
   "priorities"
  ],
@@ -80,12 +88,70 @@
    "precision": "4"
   },
   {
+   "default": "1",
+   "description": "Untick to skip the Low band when judging (its value is kept).",
+   "fieldname": "low_enabled",
+   "fieldtype": "Check",
+   "label": "Low band on"
+  },
+  {
+   "default": "1",
+   "description": "Untick to skip the Moderate band when judging (its value is kept).",
+   "fieldname": "moderate_enabled",
+   "fieldtype": "Check",
+   "label": "Moderate band on"
+  },
+  {
+   "default": "1",
+   "description": "Untick to skip the High band when judging (its value is kept). All three off turns this row's count / percentage judging off.",
+   "fieldname": "high_enabled",
+   "fieldtype": "Check",
+   "label": "High band on"
+  },
+  {
+   "description": "Per hectare Low band (cumulative count over the ISO week / block area). Informational: Low raises no alert.",
+   "fieldname": "per_ha_low_threshold",
+   "fieldtype": "Float",
+   "label": "Per ha Low",
+   "non_negative": 1,
+   "precision": "2"
+  },
+  {
+   "description": "Per hectare Moderate band. Raises an alert when it is the highest enabled band.",
+   "fieldname": "per_ha_moderate_threshold",
+   "fieldtype": "Float",
+   "label": "Per ha Moderate",
+   "non_negative": 1,
+   "precision": "2"
+  },
+  {
    "description": "Block-grown crops (avocado): alert once per scouting round when this disease's cumulative count over the round, divided by the block's area in hectares, reaches this figure. 0 = no cumulative alert.",
    "fieldname": "cumulative_per_ha_threshold",
    "fieldtype": "Float",
-   "label": "Cumulative alert (per ha per round)",
+   "label": "Per ha High (cumulative alert line, per ha per round)",
    "non_negative": 1,
    "precision": "2"
+  },
+  {
+   "default": "0",
+   "description": "Off by default: the per hectare measure today is the single High line.",
+   "fieldname": "per_ha_low_enabled",
+   "fieldtype": "Check",
+   "label": "Per ha Low band on"
+  },
+  {
+   "default": "0",
+   "description": "Off by default.",
+   "fieldname": "per_ha_moderate_enabled",
+   "fieldtype": "Check",
+   "label": "Per ha Moderate band on"
+  },
+  {
+   "default": "1",
+   "description": "The cumulative alert line is the High band. Untick to skip it.",
+   "fieldname": "per_ha_high_enabled",
+   "fieldtype": "Check",
+   "label": "Per ha High band on"
   },
   {
    "description": "Per-stage threshold overrides. When a stage has thresholds set, severity for that stage uses them; otherwise it falls back to the values above.",

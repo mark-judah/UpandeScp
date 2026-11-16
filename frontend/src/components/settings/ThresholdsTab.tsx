@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import {
   getThresholds,
@@ -35,7 +36,7 @@ import {
   type ThresholdStageRow,
   type ThresholdsBundle,
 } from "@/lib/thresholds-api";
-import { bandsAscending, effectiveMeasure, unitFor, type Measure } from "@/lib/threshold-measure";
+import { bandProblem, bandsAscending, effectiveBands, effectiveMeasure, perHaBands, unitFor, type Measure } from "@/lib/threshold-measure";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/lib/errors";
 import { formatPerHa } from "@/lib/cumulative-api";
@@ -58,10 +59,13 @@ export function weightInvalid(text: string): boolean {
   return typed !== "" && !(Number.isFinite(Number(typed)) && Number(typed) >= 0 && Number(typed) <= WEIGHT_MAX);
 }
 
-/** The row's or any stage's bands do not rise. */
+const bandTriple = (b: { low: number; moderate: number; high: number }) => [b.low, b.moderate, b.high] as const;
+
+/** The row's or any stage's bands do not rise. A switched-off band is ignored. */
 export function rowInvalid(row: FilterRow): boolean {
   return (
-    !bandsAscending(row.low, row.moderate, row.high) ||
+    !bandsAscending(...bandTriple(effectiveBands(row))) ||
+    (row.cumulative_per_ha !== undefined && !bandsAscending(...bandTriple(perHaBands(row)))) ||
     row.stages.some((s) => !bandsAscending(s.low, s.moderate, s.high))
   );
 }
@@ -129,10 +133,16 @@ export function ThresholdsTab({ crop }: { crop: string }) {
     });
   }, []);
 
-  const invalidRows = useMemo(
-    () => (bundle ? [...bundle.pests, ...bundle.diseases].filter(rowInvalid).length : 0),
+  const badRows = useMemo(
+    () => (bundle ? [...bundle.pests, ...bundle.diseases].filter(rowInvalid) : []),
     [bundle],
   );
+  const invalidRows = badRows.length;
+  const goToRow = (id: string) => {
+    const el = document.getElementById(`threshold-row-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    el?.querySelector<HTMLInputElement>("input:not([type=checkbox]):not(:disabled)")?.focus({ preventScroll: true });
+  };
 
   const onSave = async () => {
     if (!bundle || !crop || invalidRows || badWeights.size) return;
@@ -166,7 +176,7 @@ export function ThresholdsTab({ crop }: { crop: string }) {
           <CardDescription>
             Each row is measured as a Percentage (share of scouted stations carrying it) or a
             Count (average per scouted {station}). Moderate raises an Alarming notice, High a spray
-            advisory. Stage values override the row. Bands must rise; zero = not set (no alerts).
+            advisory. Stage values override the row. Tick a band to use it, untick to skip it (its value is kept); with all three unticked the measure is off. Bands that are on must rise; zero = not set (no alerts).
           </CardDescription>
           {bundle?.per_ha && (
             <>
@@ -187,9 +197,20 @@ export function ThresholdsTab({ crop }: { crop: string }) {
         </div>
         <div className="flex items-end gap-2">
           {invalidRows > 0 && (
-            <span className="text-[0.7rem] text-destructive">
-              {invalidRows} row{invalidRows !== 1 ? "s" : ""} need rising bands before saving.
-            </span>
+            <div className="flex min-w-[15rem] max-w-md flex-wrap items-center justify-end gap-1.5 text-[0.72rem] text-destructive" role="alert" data-testid="band-save-note">
+              <span className="font-medium">Fix the bands before saving:</span>
+              {badRows.map((r) => (
+                <button
+                  key={r.row}
+                  type="button"
+                  onClick={() => goToRow(r.row)}
+                  className="rounded-full border border-destructive/50 bg-card px-2 py-0.5 font-medium text-destructive hover:bg-destructive hover:text-white"
+                  data-testid={`go-to-row-${r.row}`}
+                >
+                  {isPest(r) ? r.pest : r.disease}
+                </button>
+              ))}
+            </div>
           )}
           {badWeights.size > 0 && (
             <span data-testid="weight-save-note" className="text-[0.7rem] text-destructive">
@@ -349,10 +370,11 @@ function MeasureToggle({
   );
 }
 
-function BandError({ testId }: { testId: string }) {
+function BandError({ testId, bands }: { testId: string; bands: readonly [number, number, number] }) {
+  const why = bandProblem(...bands);
   return (
-    <div data-testid={testId} role="alert" className="mt-1 text-[0.7rem] text-destructive">
-      Bands must rise: Low &lt; Moderate &lt; High (leave a band at 0 to skip it).
+    <div data-testid={testId} role="alert" className="mt-1.5 text-[0.72rem] font-medium text-destructive">
+      {why ? `${why}. ` : ""}Bands that are on must rise, Low &lt; Moderate &lt; High: fix a value, set it to 0, or untick it.
     </div>
   );
 }
@@ -377,7 +399,15 @@ function FilterEditor({
   const name = isPest(row) ? row.pest : row.disease;
   const measure: Measure = row.measure === "Count" ? "Count" : "Percentage";
   return (
-    <div className="border rounded-md p-2.5 bg-card" data-testid={`threshold-row-${row.row}`}>
+    <div
+      id={`threshold-row-${row.row}`}
+      className={cn(
+        "scroll-mt-24 rounded-md border bg-card p-2.5 transition-shadow",
+        rowInvalid(row) && "border-destructive ring-2 ring-destructive/25",
+      )}
+      data-testid={`threshold-row-${row.row}`}
+      data-invalid={rowInvalid(row) || undefined}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold">{name}</span>
         <MeasureToggle
@@ -399,30 +429,44 @@ function FilterEditor({
         <ThresholdInputs
           unit={unitFor(measure, station)}
           values={{ low: row.low, moderate: row.moderate, high: row.high }}
+          on={{ low: row.low_on !== false, moderate: row.moderate_on !== false, high: row.high_on !== false }}
+          onToggle={(patch) => onPatch(patch as Partial<FilterRow>)}
           onChange={(patch) => onPatch(patch as Partial<FilterRow>)}
         />
       </div>
-      {!bandsAscending(row.low, row.moderate, row.high) && <BandError testId={`band-error-${row.row}`} />}
+      {!bandsAscending(...bandTriple(effectiveBands(row))) && <BandError testId={`band-error-${row.row}`} bands={bandTriple(effectiveBands(row))} />}
       {perHa && (
         <div className="mt-2 flex flex-wrap items-center gap-2" data-testid={`per-ha-${row.row}`}>
           <span className="text-[0.65rem] uppercase tracking-wide text-muted-foreground">
             Per hectare, this week (block alert)
           </span>
-          <Input
-            type="number"
-            step="0.1"
-            min="0"
-            aria-label={`Cumulative per ha for ${name}`}
-            value={Number.isFinite(row.cumulative_per_ha) ? (row.cumulative_per_ha ?? 0) : 0}
-            onChange={(e) => onPatch({ cumulative_per_ha: Math.max(parseFloat(e.target.value) || 0, 0) } as Partial<FilterRow>)}
-            className="h-7 w-20 text-xs tabular-nums"
-          />
-          <span className="text-[0.6rem] text-muted-foreground">/ ha</span>
+          <div className="flex items-center gap-1.5">
+            <ThInput
+              label={`Per ha Low for ${name}`} short="Low" unit="/ ha" value={row.per_ha_low ?? 0}
+              on={isOnFlag(row.per_ha_low_on, false)}
+              onToggle={(v) => onPatch({ per_ha_low_on: v } as Partial<FilterRow>)}
+              onChange={(v) => onPatch({ per_ha_low: v } as Partial<FilterRow>)}
+            />
+            <ThInput
+              label={`Per ha Moderate for ${name}`} short="Mod" unit="/ ha" value={row.per_ha_moderate ?? 0}
+              on={isOnFlag(row.per_ha_moderate_on, false)}
+              onToggle={(v) => onPatch({ per_ha_moderate_on: v } as Partial<FilterRow>)}
+              onChange={(v) => onPatch({ per_ha_moderate: v } as Partial<FilterRow>)}
+            />
+            <ThInput
+              label={`Cumulative per ha for ${name}`} short="High" unit="/ ha"
+              value={Number.isFinite(row.cumulative_per_ha) ? (row.cumulative_per_ha ?? 0) : 0}
+              on={isOnFlag(row.per_ha_high_on, true)}
+              onToggle={(v) => onPatch({ per_ha_high_on: v } as Partial<FilterRow>)}
+              onChange={(v) => onPatch({ cumulative_per_ha: v } as Partial<FilterRow>)}
+            />
+          </div>
           {row.week_per_ha != null && (
             <span className="text-[0.65rem] text-muted-foreground" data-testid={`per-ha-week-${row.row}`}>
               Worst block this week: {formatPerHa(row.week_per_ha)} / ha
             </span>
           )}
+          {!bandsAscending(...bandTriple(perHaBands(row))) && <BandError testId={`per-ha-error-${row.row}`} bands={bandTriple(perHaBands(row))} />}
         </div>
       )}
       {row.stages.length > 0 && (
@@ -457,7 +501,7 @@ function FilterEditor({
                   />
                 )}
               </div>
-              {!bandsAscending(s.low, s.moderate, s.high) && <BandError testId={`band-error-${s.row}`} />}
+              {!bandsAscending(s.low, s.moderate, s.high) && <BandError testId={`band-error-${s.row}`} bands={[s.low, s.moderate, s.high]} />}
             </div>
           ))}
         </div>
@@ -469,19 +513,31 @@ function FilterEditor({
 function ThresholdInputs({
   unit,
   values,
+  on,
+  onToggle,
   onChange,
 }: {
   unit: string;
   values: { low: number; moderate: number; high: number };
+  /** the band switches; omitted for rows that have none (stage overrides: 0 = not set) */
+  on?: { low: boolean; moderate: boolean; high: boolean };
+  onToggle?: (patch: { low_on?: boolean; moderate_on?: boolean; high_on?: boolean }) => void;
   onChange: (patch: { low?: number; moderate?: number; high?: number }) => void;
 }) {
+  const sw = (k: "low" | "moderate" | "high") =>
+    on && onToggle ? { on: on[k], onToggle: (v: boolean) => onToggle({ [`${k}_on`]: v }) } : {};
   return (
     <div className="flex items-center gap-1.5">
-      <ThInput label="Low" short="Low" unit={unit} value={values.low} onChange={(v) => onChange({ low: v })} />
-      <ThInput label="Moderate" short="Mod" unit={unit} value={values.moderate} onChange={(v) => onChange({ moderate: v })} />
-      <ThInput label="High" short="High" unit={unit} value={values.high} onChange={(v) => onChange({ high: v })} />
+      <ThInput label="Low" short="Low" unit={unit} value={values.low} onChange={(v) => onChange({ low: v })} {...sw("low")} />
+      <ThInput label="Moderate" short="Mod" unit={unit} value={values.moderate} onChange={(v) => onChange({ moderate: v })} {...sw("moderate")} />
+      <ThInput label="High" short="High" unit={unit} value={values.high} onChange={(v) => onChange({ high: v })} {...sw("high")} />
     </div>
   );
+}
+
+/** A flag as the server stores it: absent = `dflt`. */
+function isOnFlag(flag: boolean | undefined, dflt: boolean): boolean {
+  return flag == null ? dflt : !!flag;
 }
 
 function ThInput({
@@ -489,16 +545,30 @@ function ThInput({
   short,
   unit,
   value,
+  on,
+  onToggle,
   onChange,
 }: {
   label: string;
   short: string;
   unit: string;
   value: number;
+  /** band switch; omitted = no switch (always on) */
+  on?: boolean;
+  onToggle?: (v: boolean) => void;
   onChange: (v: number) => void;
 }) {
+  const off = on === false;
   return (
-    <div className="flex items-center gap-1">
+    <div className={cn("flex items-center gap-1", off && "opacity-60")}>
+      {onToggle && (
+        <Checkbox
+          checked={on !== false}
+          onCheckedChange={(v) => onToggle(v === true)}
+          aria-label={`${label} band on`}
+          title={off ? "Band off: skipped when judging" : "Band on"}
+        />
+      )}
       <span className="text-[0.6rem] uppercase tracking-wide text-muted-foreground">{short}</span>
       <Input
         type="number"
@@ -506,7 +576,8 @@ function ThInput({
         min="0"
         aria-label={label}
         value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
+        disabled={off}
+        onChange={(e) => onChange(Math.max(parseFloat(e.target.value) || 0, 0))}
         className="h-7 w-16 text-xs tabular-nums"
       />
       <span className="text-[0.6rem] text-muted-foreground">{unit}</span>

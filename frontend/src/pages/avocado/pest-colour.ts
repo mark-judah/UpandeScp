@@ -121,8 +121,17 @@ export interface Cuts {
 
 /** Cut-offs for one observation: its Count thresholds when set, else thirds of the peak. */
 export function scaleCuts(peak: number, band?: MeasuredBand | null): Cuts {
-  if (band && band.measure === "Count" && (band.moderate || 0) > 0 && (band.high || 0) > 0)
-    return { moderate: band.moderate as number, high: band.high as number, fromThreshold: true };
+  if (band && band.measure === "Count") {
+    // Bands switched off arrive as zero. The two enabled cuts that remain are used as
+    // they are; a single one is the only line (amber is skipped).
+    const mod = band.moderate || 0;
+    const high = band.high || 0;
+    const low = band.low || 0;
+    if (mod > 0 && high > 0) return { moderate: mod, high, fromThreshold: true };
+    if (high > 0 && low > 0) return { moderate: low, high, fromThreshold: true };
+    if (high > 0) return { moderate: high, high, fromThreshold: true };
+    if (mod > 0) return { moderate: mod, high: mod, fromThreshold: true };
+  }
   const p = Math.max(peak, 1);
   return { moderate: p / 3, high: (2 * p) / 3, fromThreshold: false };
 }

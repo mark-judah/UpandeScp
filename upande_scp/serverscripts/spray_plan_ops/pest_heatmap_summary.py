@@ -33,7 +33,7 @@ def _build_per_ha(block, obs_name, obs_kind, crop, from_date, to_date) -> dict:
     from upande_scp.serverscripts.scouting import cumulative_per_ha as C
     from upande_scp.serverscripts.scouting import tree_hot_spots as T
 
-    limit = C.thresholds(crop).get((obs_kind, obs_name), 0.0)
+    spec = C.per_ha_bands(crop).get((obs_kind, obs_name))
     area = (C.block_info([block]).get(block) or {}).get("area_ha")
     weekly = C.weekly_per_ha(crop, [block], from_date, to_date, obs_kind, obs_name)
     series = []
@@ -41,14 +41,14 @@ def _build_per_ha(block, obs_name, obs_kind, crop, from_date, to_date) -> dict:
         v = w["per_ha"]
         series.append({
             "week": w["week"], "value": v, "prevalence": None, "reliability": "Good",
-            "band": (("high" if v >= limit else None) if (limit and v is not None) else None),
+            "band": (B.band_of(v, spec["low"], spec["mod"], spec["high"]) or None) if (spec and v is not None) else None,
         })
     latest = series[-1] if series else None
     return {
         "greenhouse": block, "obsName": obs_name, "obsKind": obs_kind,
         "from_date": from_date, "to_date": to_date,
         "measure": B.PER_HA,
-        "threshold": {"low": 0, "moderate": 0, "high": limit, "measure": B.PER_HA} if limit else None,
+        "threshold": {"low": spec["low"], "moderate": spec["mod"], "high": spec["high"], "measure": B.PER_HA} if spec else None,
         "area_ha": area, "no_area": area is None,
         # The second level: this pest's live hot spots by tree in the block, and the per-tree bands they use.
         "hotSpots": T.open_for_block(block, obs_name),

@@ -31,6 +31,8 @@ from collections import defaultdict
 
 import frappe
 
+from upande_scp.serverscripts.common import threshold_bands
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -293,17 +295,21 @@ def get_severity_thresholds():
     bands configured on Crop Scouted. Missing entries simply mean "no
     severity classification configured for this crop+pest combo".
     """
+    on = lambda dt: ", ".join(  # noqa: E731 — band switches; absent columns / NULL = on
+        c if frappe.db.has_column(dt, c) else f"NULL AS {c}"
+        for c in ("low_enabled", "moderate_enabled", "high_enabled")
+    )
     pests = frappe.db.sql(
-        """
-        SELECT crop_scouted AS crop, pest, unit, low_threshold, moderate_threshold, high_threshold
+        f"""
+        SELECT crop_scouted AS crop, pest, unit, low_threshold, moderate_threshold, high_threshold, {on("Pest Filter")}
         FROM   `tabPest Filter`
         WHERE  crop_scouted IS NOT NULL AND crop_scouted != '' AND pest IS NOT NULL AND pest != ''
         """,
         as_dict=True,
     )
     diseases = frappe.db.sql(
-        """
-        SELECT crop_scouted AS crop, disease, unit, low_threshold, moderate_threshold, high_threshold
+        f"""
+        SELECT crop_scouted AS crop, disease, unit, low_threshold, moderate_threshold, high_threshold, {on("Disease Filter")}
         FROM   `tabDisease Filter`
         WHERE  crop_scouted IS NOT NULL AND crop_scouted != '' AND disease IS NOT NULL AND disease != ''
         """,
@@ -314,17 +320,17 @@ def get_severity_thresholds():
         bucket = out.setdefault(r.crop, {"pests": {}, "diseases": {}})
         bucket["pests"][r.pest] = {
             "unit": r.unit or "Per Warehouse",
-            "low": float(r.low_threshold or 0),
-            "moderate": float(r.moderate_threshold or 0),
-            "high": float(r.high_threshold or 0),
+            **dict(zip(("low", "moderate", "high"), threshold_bands.effective_bands(
+                r.low_threshold, r.moderate_threshold, r.high_threshold,
+                r.low_enabled, r.moderate_enabled, r.high_enabled))),
         }
     for r in diseases:
         bucket = out.setdefault(r.crop, {"pests": {}, "diseases": {}})
         bucket["diseases"][r.disease] = {
             "unit": r.unit or "Per Warehouse",
-            "low": float(r.low_threshold or 0),
-            "moderate": float(r.moderate_threshold or 0),
-            "high": float(r.high_threshold or 0),
+            **dict(zip(("low", "moderate", "high"), threshold_bands.effective_bands(
+                r.low_threshold, r.moderate_threshold, r.high_threshold,
+                r.low_enabled, r.moderate_enabled, r.high_enabled))),
         }
     return out
 

@@ -22,12 +22,15 @@ All endpoints are gated to General Manager / System Manager via
 """
 from __future__ import annotations
 
+import json
+
 import frappe
 
 from upande_scp.serverscripts.common.cache_utils import K_AFP_WAREHOUSES, invalidate
 from upande_scp.serverscripts.scouting import capture_settings
 from upande_scp.serverscripts.common import crew_availability
 from upande_scp.serverscripts.reports import report_sender
+from upande_scp.serverscripts.reports import schedule as report_schedule
 from upande_scp.serverscripts.common.crop_protection import (
     chemical_groups,
     foliar_groups,
@@ -144,6 +147,8 @@ def get_settings_bundle() -> dict:
             "spray_records_email_day": settings.get("spray_records_email_day") or "Monday",
             "avocado_scout_email_enabled": int(settings.get("avocado_scout_email_enabled") if settings.get("avocado_scout_email_enabled") is not None else 1),
             "avocado_scout_email_day": settings.get("avocado_scout_email_day") or "Monday",
+            # Every report email's frequency / day / time (defaults = the old crons).
+            **report_schedule.schedule_bundle(),
             # Blank/unknown reads back as "labels" so the editor shows the
             # scan-required state whenever the setting isn't explicitly "tick",
             # matching spray_session.get_scan_verification_method.
@@ -277,6 +282,11 @@ def save_spray_plan_settings(payload) -> dict:
     for f in scalar_fields:
         if f in payload:
             settings.set(f, payload[f])
+    if report_schedule.SCHEDULE_FIELD in payload:
+        settings.set(
+            report_schedule.SCHEDULE_FIELD,
+            json.dumps(report_schedule.clean_schedule(payload[report_schedule.SCHEDULE_FIELD])),
+        )
 
     # Stamp the going-forward cutoff the first time auto-cancel is enabled.
     # Once stamped it never moves, so toggling the feature off and on again

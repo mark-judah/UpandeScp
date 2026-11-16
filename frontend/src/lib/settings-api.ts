@@ -92,6 +92,11 @@ export interface SprayPlanSettings {
   spray_records_email_day?: string;
   avocado_scout_email_enabled?: number;
   avocado_scout_email_day?: string;
+  /** Every report email's schedule (farm clock, EAT). The server fills defaults = the old crons. */
+  report_email_schedule?: Record<string, ReportSchedule>;
+  /** ISO local time each report last went out / is next due. Read-only. */
+  report_email_last_sent?: Record<string, string>;
+  report_email_next?: Record<string, string | null>;
   /** One sending account per company; a company with no row uses report_email_account. */
   report_sender_accounts?: ReportSenderRow[];
   /**
@@ -118,6 +123,18 @@ export interface SprayPlanSettings {
   csu_scan_verification: "labels" | "tick";
   allowed_farms: { farm: string }[];
   exclude_keywords: { keyword: string }[];
+}
+
+export type ReportFrequency = "Daily" | "Weekly" | "Every N days" | "Monthly";
+
+export interface ReportSchedule {
+  enabled: number;
+  frequency: ReportFrequency;
+  weekdays: string[];
+  /** HH:MM on the farm clock (EAT). */
+  time: string;
+  interval_days: number;
+  month_day: number;
 }
 
 export interface FarmCoord {

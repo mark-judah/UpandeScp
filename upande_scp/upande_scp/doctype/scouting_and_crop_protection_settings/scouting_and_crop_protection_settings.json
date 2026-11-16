@@ -84,6 +84,8 @@
   "spray_records_email_day",
   "avocado_scout_email_enabled",
   "avocado_scout_email_day",
+  "report_email_schedule",
+  "report_email_last_sent",
   "crop_overrides_section",
   "crop_overrides",
   "accounts_tab",
@@ -892,6 +894,21 @@
    "fieldtype": "Int",
    "label": "IT event retention (days)",
    "non_negative": 1
+  },
+  {
+   "fieldname": "report_email_schedule",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Report email schedule",
+   "description": "JSON: per report email, on/off, frequency, weekdays, time (EAT). Edited from the SCP settings page."
+  },
+  {
+   "fieldname": "report_email_last_sent",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "read_only": 1,
+   "label": "Report email last sent",
+   "description": "JSON: when each report email last went out. Written by the dispatcher."
   }
  ],
  "index_web_pages_for_search": 0,

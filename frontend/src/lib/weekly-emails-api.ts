@@ -25,3 +25,8 @@ export function sendTestWeeklyEmail(
 ): Promise<{ sent: boolean; to?: string; reason?: string; farm?: string }> {
   return call(METHODS[key].test, {});
 }
+
+/** "Send now" on the schedule card: one report, to the signed-in user only. */
+export function sendReportTest(key: string): Promise<{ sent: boolean; to?: string; reason?: string }> {
+  return call(`${NS}.schedule.send_report_test`, { key });
+}

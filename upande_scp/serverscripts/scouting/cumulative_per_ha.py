@@ -35,6 +35,7 @@ import frappe
 from upande_scp.serverscripts.common import crop_catalog, stage_roles
 from upande_scp.serverscripts.common import prevalence as P
 from upande_scp.serverscripts.common import cumulative_rules as R
+from upande_scp.serverscripts.common import threshold_bands as B
 from upande_scp.serverscripts.reports.report_sender import report_sender
 from upande_scp.serverscripts.spray_plan_creator import crop_settings
 
@@ -89,18 +90,51 @@ def block_info(blocks) -> dict:
     return out
 
 
-def thresholds(crop) -> dict:
-    """``{(kind, observation): per-ha threshold}`` for the crop's filters that set one."""
+_PER_HA_EXTRA = (
+    "per_ha_low_threshold", "per_ha_moderate_threshold",
+    "per_ha_low_enabled", "per_ha_moderate_enabled", "per_ha_high_enabled",
+)
+
+
+def per_ha_bands(crop) -> dict:
+    """``{(kind, observation): {"low", "mod", "high"}}`` per-hectare bands in force.
+
+    High is ``cumulative_per_ha_threshold`` (the original single line); Low and
+    Moderate are the optional extra bands. A band switched off is zeroed, so it
+    is skipped when judging; an observation with none left, or whose enabled
+    bands do not rise, is left out (no per-ha judging). Defaults reproduce the
+    old behaviour: only the High line, on."""
     out = {}
     for kind, doctype, col in ((R.PEST, "Pest Filter", "pest"), (R.DISEASE, "Disease Filter", "disease")):
         if not frappe.db.has_column(doctype, THRESHOLD_FIELD):
             continue
+        extra = [c for c in _PER_HA_EXTRA if frappe.db.has_column(doctype, c)]
         for r in frappe.get_all(
-            doctype, filters={"crop_scouted": crop}, fields=[col, THRESHOLD_FIELD], limit_page_length=0
+            doctype, filters={"crop_scouted": crop}, fields=[col, THRESHOLD_FIELD, *extra], limit_page_length=0
         ):
-            value = float(r.get(THRESHOLD_FIELD) or 0)
-            if value > 0 and r.get(col):
-                out[(kind, r[col])] = value
+            if not r.get(col):
+                continue
+            low, mod, high = B.effective_bands(
+                r.get("per_ha_low_threshold"), r.get("per_ha_moderate_threshold"), r.get(THRESHOLD_FIELD),
+                # Low / Moderate are opt-in (off when never set); High is on unless switched off.
+                B.is_on(r.get("per_ha_low_enabled"), default=False),
+                B.is_on(r.get("per_ha_moderate_enabled"), default=False),
+                B.is_on(r.get("per_ha_high_enabled")),
+            )
+            if B.is_configured(low, mod, high) and B.bands_ascending(low, mod, high):
+                out[(kind, r[col])] = {"low": low, "mod": mod, "high": high}
+    return out
+
+
+def thresholds(crop) -> dict:
+    """``{(kind, observation): per-ha alert line}``: the highest enabled
+    Moderate / High cut (``threshold_bands.alert_line``); with only the High line
+    on, exactly the configured ``cumulative_per_ha_threshold`` as before."""
+    out = {}
+    for key, b in per_ha_bands(crop).items():
+        line = B.alert_line(b["low"], b["mod"], b["high"])
+        if line > 0:
+            out[key] = line
     return out
 
 
@@ -112,7 +146,7 @@ RECIPIENT_ROLES = (
     "SCP General Manager", "General Manager",
     # Given deliberately to the people who run a farm's crop protection; unlike the
     # plain "Farm Manager" (held across every farm of a company) it means "send me
-    # this". Scoped by company like the others.
+    # this". Scoped by company like the others: Employee.custom_farm is unset here.
     "SCP Farm Manager",
 )
 #: Plus the farm's own manager role ("Farm Manager Lokitela"), matched by name —
@@ -258,6 +292,7 @@ def round_figures(crop, blocks, start, end, stage=None, section=None) -> dict:
     info = block_info(blocks)
     roles = stage_roles.role_map()
     limits = thresholds(crop)
+    bands = per_ha_bands(crop)
 
     grouped: dict = defaultdict(lambda: {"rows": [], "scouts": set()})
     for kind, r in _round_rows(blocks, start, end, stage, section):
@@ -291,6 +326,7 @@ def round_figures(crop, blocks, start, end, stage=None, section=None) -> dict:
             "area_ha": area,
             "per_ha": R.per_ha(total, area),
             "threshold_per_ha": thr,
+            "per_ha_bands": bands.get((kind, obs)),
             "crossed_on": R.crossing_day(series, area, thr),
             "daily": series,
             "scouts": sorted(names.get(s, s) for s in g["scouts"]),
@@ -397,8 +433,6 @@ def alert_findings(crop, today=None) -> list:
     ``cumulative_per_ha_threshold``. At or over the line is High; a block without
     an area, or an observation without a line, yields nothing (no figure is
     invented). Same dict shape as ``thresholds_check.evaluate``."""
-    from upande_scp.serverscripts.common import threshold_bands as B
-
     today = R.as_date(today or frappe.utils.nowdate())
     limits = thresholds(crop)
     if not limits:
@@ -422,7 +456,9 @@ def alert_findings(crop, today=None) -> list:
             thr = f["threshold_per_ha"]
             if f["per_ha"] is None or not thr:
                 continue
-            over = f["per_ha"] >= thr
+            spec = f.get("per_ha_bands") or {"high": thr}
+            band = B.band_of(f["per_ha"], spec.get("low"), spec.get("mod"), spec.get("high"))
+            action = B.action_for(band, "Good")
             out.append({
                 "crop": crop, "warehouse": blk, "kind": f["kind"], "observation": f["observation"],
                 "stage": "", "iso_week": iso_label(a), "previous_week": previous,
@@ -430,8 +466,8 @@ def alert_findings(crop, today=None) -> list:
                 "measure": B.PER_HA, "station_word": station, "unit": B.unit_label(B.PER_HA, station),
                 "value": f["per_ha"], "threshold": thr, "margin": None, "reliability": "Good",
                 "sections_scouted": 0, "sections_total": 0,
-                "band": "high" if over else "",
-                "action": B.SPRAY_ADVISED if over else None,
+                "band": band or "",
+                "action": action,
             })
     return out
 

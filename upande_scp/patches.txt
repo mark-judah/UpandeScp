@@ -11,6 +11,8 @@ upande_scp.patches.v1_0.rename_spray_plan_settings_doctype
 # only — the data half is consolidate_spray_products, post_model_sync, because
 # the fields it writes do not exist until the sync in between creates them.
 upande_scp.patches.v1_0.rename_chemical_to_spray_product
+# Role for the SCP IT monitor; pre_model_sync so the new doctypes' permission rows find it.
+upande_scp.patches.v1_0.create_scp_it_role
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
@@ -79,3 +81,9 @@ upande_scp.patches.v1_0.min_spray_minutes_default_off
 upande_scp.patches.v1_0.desk_icon_same_tab
 # Sites that never stored scouts_pick_unit keep the scouts-pick-the-row behaviour.
 upande_scp.patches.v1_0.scouts_pick_unit_default_on
+# Predator master: Neoseiulus californicus rename, stages as a table, prey mapping, Biologicals items.
+upande_scp.patches.v1_0.seed_predators_and_biologicals
+# Predator side-effect (IOBC) classes per active ingredient for roses; unverified, fills blanks only.
+upande_scp.patches.v1_0.seed_predator_impacts
+# Report email schedule: seed each report's frequency/day/time from the old weekday settings and crons (EAT).
+upande_scp.patches.v1_0.seed_report_email_schedule

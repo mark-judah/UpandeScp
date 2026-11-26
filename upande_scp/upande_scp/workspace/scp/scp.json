@@ -19,7 +19,7 @@
  "is_hidden": 0,
  "label": "SCP",
  "links": [],
- "modified": "2026-07-09 10:13:49.437772",
+ "modified": "2026-11-25 12:00:00.000000",
  "modified_by": "stephene@upande.com",
  "module": "Upande Scp",
  "name": "SCP",
@@ -30,10 +30,37 @@
  "quick_lists": [],
  "roles": [
   {
+   "role": "System Manager"
+  },
+  {
+   "role": "SCP General Manager"
+  },
+  {
+   "role": "SCP Farm Manager"
+  },
+  {
+   "role": "SCP Production Supervisor"
+  },
+  {
    "role": "SCP Scouting User"
   },
   {
-   "role": "System Manager"
+   "role": "SCP Scout"
+  },
+  {
+   "role": "SCP Spray Plan Creator"
+  },
+  {
+   "role": "SCP Spray Plan Approver"
+  },
+  {
+   "role": "SCP Spray Supervisor"
+  },
+  {
+   "role": "SCP Chemical Store Keeper"
+  },
+  {
+   "role": "SCP IT"
   }
  ],
  "sequence_id": 46.0,

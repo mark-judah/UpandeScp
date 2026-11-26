@@ -50,7 +50,7 @@ from datetime import datetime, timezone as _tz
 import frappe
 from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
-from upande_scp.serverscripts.common.timezone import to_site_naive
+from upande_scp.serverscripts.common.timezone import erp_timezone, offset_minutes, to_site_naive
 from upande_scp.serverscripts.spray_plan_creator import spray_session as SS
 from upande_scp.serverscripts.spray_plan_creator.refusals import log_refusals, record_refusal
 from upande_scp.serverscripts.spray_plan_creator import transfer_batches as TB
@@ -94,11 +94,16 @@ def server_clock() -> dict:
 	corrected rather than merely flagged. Returns UTC as well, because the wire format is
 	UTC and the client should not have to reason about zones.
 	"""
-	from upande_scp.serverscripts.common.timezone import erp_timezone
-
+	# `server_now` is UTC. Every handset already in the field reads it as UTC
+	# (`measureSkew` -> `asUtc`), so sending site-local time here made each phone
+	# believe it ran a whole UTC offset slow and pushed every offline stamp that far
+	# into the future (+3 h in Nairobi: 621 of 727 sessions on kaitet by Nov 2026).
+	# `site_now` is the local reading, for display only.
+	utc = datetime.now(_tz.utc).strftime("%Y-%m-%d %H:%M:%S")
 	return {
-		"server_now": str(now_datetime()),
-		"utc_now": datetime.now(_tz.utc).strftime("%Y-%m-%d %H:%M:%S"),
+		"server_now": utc,
+		"utc_now": utc,
+		"site_now": str(now_datetime()),
 		"timezone": erp_timezone(),
 	}
 
@@ -156,15 +161,51 @@ def transfer_anchor(work_order: str):
 	return row.name, get_datetime(f"{row.posting_date} {row.posting_time}")
 
 
+#: How close a token's recorded skew must be to minus the site's UTC offset to be
+#: recognised as the old `server_clock` zone error rather than a genuinely wrong phone.
+ZONE_SKEW_TOLERANCE_SECONDS = 300
+
+
+def zone_skew_correction(payload: dict) -> int:
+	"""Seconds to take off a token's moments that carry the old zone error.
+
+	Until `server_clock` sent UTC, a phone with a correct clock measured its skew as
+	minus the site's UTC offset (-10,800 s in Nairobi) and added that offset to every
+	stamp. Tokens recorded that way are still on phones, so they are recognised by their
+	stored skew and put back. 0 when the token does not carry the error.
+	"""
+	try:
+		skew = int(flt(payload.get("device_skew_seconds") or 0))
+	except Exception:
+		return 0
+	minutes = offset_minutes(erp_timezone())
+	if not minutes:
+		return 0
+	offset = minutes * 60
+	return offset if abs(skew + offset) <= ZONE_SKEW_TOLERANCE_SECONDS else 0
+
+
 def resolve_moments(payload: dict, anchor) -> dict:
 	"""Clamp the token's moments so they cannot precede their own inputs.
 
 	`max()` in both places: a wrong device clock can only ever push a posting later. This
-	is what makes the design safe without the app having to be trusted.
+	is what makes the design safe without the app having to be trusted. Nothing can have
+	happened after the moment it reaches the server, so no moment is later than now.
 	"""
-	mix = _moment(payload.get("mix_at")) or anchor or now_datetime()
-	started = _moment(payload.get("started_at")) or mix
-	ended = _moment(payload.get("ended_at")) or started
+	shift = zone_skew_correction(payload)
+	now = now_datetime()
+
+	def read(key):
+		value = _moment(payload.get(key))
+		if value is not None and shift:
+			value = add_to_date(value, seconds=-shift)
+		if value is not None and value > now:
+			value = now
+		return value
+
+	mix = read("mix_at") or anchor or now
+	started = read("started_at") or mix
+	ended = read("ended_at") or started
 
 	if anchor and mix < anchor:
 		mix = anchor
@@ -193,19 +234,38 @@ def min_spray_minutes() -> int:
 	return int(flt(value))
 
 
-def assess_session(payload: dict) -> dict:
+#: The plan's lifecycle, in order; a step the plan has already passed needs no moment.
+_STATE_RANK = {"Chemical Issued": 0, "Tank Mix Manufactured": 1,
+	"Spraying In Progress": 2, "Completed": 3}
+
+
+def assess_session(payload: dict, server_state: str | None = None) -> dict:
 	"""What the token actually says, judged on the moments the user really tapped.
 
 	Works on the RAW payload, never on `resolve_moments`, which fills in absent moments
 	(start = mix, end = start + 1s) so the postings can be ordered. Those synthetic
 	moments once made a scan-only token look like a completed spray.
 
+	`server_state` is the plan's state now. A step the plan has already passed (done
+	online, or on another phone) is not missing from the token: a session whose mix was
+	confirmed online and whose end was journalled offline carries no `mix_at` worth
+	replaying, and holding it as "incomplete" stranded the end on the phone for good.
+
 	Returns `{"steps": [...], "hold": None | (status, reason), "skew_warning": str | None}`
 	where `steps` is the longest honest prefix of mix, start, end.
 	"""
-	mix = _moment(payload.get("mix_at"))
-	started = _moment(payload.get("started_at"))
-	ended = _moment(payload.get("ended_at"))
+	shift = zone_skew_correction(payload)
+	reached = _STATE_RANK.get(server_state or "", -1)
+
+	def raw(key):
+		value = _moment(payload.get(key))
+		return add_to_date(value, seconds=-shift) if value is not None and shift else value
+
+	mix = raw("mix_at")
+	started = raw("started_at")
+	ended = raw("ended_at")
+	mix_known = bool(mix) or reached >= 1
+	start_known = bool(started) or reached >= 2
 
 	out = {"steps": [], "hold": None, "skew_warning": None}
 	skew = int(flt(payload.get("device_skew_seconds")))
@@ -219,29 +279,29 @@ def assess_session(payload: dict) -> dict:
 	if not (mix or started or ended):
 		return out  # nothing was performed: nothing to replay
 
-	if not mix:
+	if not mix_known:
 		out["hold"] = (STATUS_INCOMPLETE,
 			"The session has a start or end but no tank-mix time, so it cannot be put in order.")
 		return out
 	out["steps"].append("mix")
-	if ended and not started:
+	if ended and not start_known:
 		out["hold"] = (STATUS_INCOMPLETE,
 			"The session has an end time but no start time; the spray was never started.")
 		return out
-	if started:
-		if started < mix:
+	if started or start_known:
+		if started and mix and started < mix:
 			out["hold"] = (STATUS_INCOMPLETE,
 				"The spray is recorded as starting before the tank mix was made.")
 			return out
 		out["steps"].append("start")
 	if ended:
-		if ended < started:
+		if started and ended < started:
 			out["hold"] = (STATUS_INCOMPLETE,
 				"The spray is recorded as finishing before it started.")
 			return out
 		minimum = min_spray_minutes()
-		minutes = (ended - started).total_seconds() / 60
-		if minimum and minutes < minimum:
+		minutes = (ended - started).total_seconds() / 60 if started else None
+		if minimum and minutes is not None and minutes < minimum:
 			out["hold"] = (STATUS_TOO_SHORT,
 				f"The recorded spray lasted {minutes:.1f} minutes, below the minimum of "
 				f"{minimum}. It was not completed automatically; a person needs to review it.")
@@ -294,6 +354,11 @@ def preflight(payload) -> dict:
 	}
 	missing = sorted(required - scanned)
 	extra = sorted(scanned - required)
+	# Scans only feed the manufacture. Once the plan is past it (the mix was confirmed
+	# online, or on another phone) a token without them is a later step, not a different
+	# plan, and refusing it stranded an offline end on the phone.
+	if (wo.workflow_state or "") != "Chemical Issued" and not scanned:
+		missing = []
 	if missing:
 		problems.append(f"not scanned: {', '.join(missing)}")
 	if extra:
@@ -329,6 +394,8 @@ def preflight(payload) -> dict:
 						f"{moments['mix_at']:%Y-%m-%d %H:%M} but only "
 						f"{flt(plan['available_total']):g} can be taken without a later "
 						"entry going negative"
+						+ (f". {TB.negative_total_note(row.item_code, plan['blocked_by_total'])}"
+						   if plan.get("blocked_by_total") else "")
 					)
 				else:
 					notes.extend(TB.notes_for(row.item_code, plan))
@@ -429,13 +496,29 @@ def sync_spray_session(payload) -> dict:
 	if existing == "Synced":
 		return _result(token, already=True)
 
-	verdict = assess_session(payload)
+	# A session that began offline travels as one unit, once it is finished. The phone
+	# holds it until then; a half-finished one arriving anyway (an older build, a retry
+	# racing the last tap) is not applied in parts, or the plan would move under a
+	# supervisor who is still out in the greenhouse with no signal.
+	if (payload.get("channel") == "offline") and not _moment(payload.get("ended_at")):
+		return {"token": token, "work_order": work_order, "status": "Pending",
+			"already_synced": False, "refusal": None,
+			"note": "This session began offline; it is applied once the spray is finished."}
+
+	plan_state = frappe.db.get_value("Work Order", work_order, "workflow_state") or ""
+	verdict = assess_session(payload, plan_state)
 	if not verdict["steps"] and not verdict["hold"]:
 		# A scan alone. Scans are registered by their own endpoint; this token performed
 		# no step, so nothing is replayed and nothing is completed.
 		return {"token": token, "work_order": work_order, "status": "Pending",
 			"already_synced": False, "refusal": None,
 			"note": "No step was performed on this session, so nothing was applied."}
+
+	# Past the day's cutoff the site no longer takes the session, unless a manager
+	# allowed this token. Idempotency above is untouched: a Synced token returned already.
+	from upande_scp.serverscripts.spray_plan_creator import lateness
+
+	lateness.assert_session_in_time(work_order, token)
 
 	_assert_replay_allowed(token, work_order)
 
@@ -527,7 +610,11 @@ def sync_spray_session(payload) -> dict:
 	frappe.flags.scp_replay_work_order = None
 	if verdict["skew_warning"]:
 		produced["skew_warning"] = verdict["skew_warning"]
-	_stamp_result(token, work_order, produced, complete="end" in verdict["steps"])
+	# Complete when the token's end was applied, or when the plan is finished anyway (its
+	# end went through online after earlier steps were replayed): a token left "Partial"
+	# under a Completed plan reads as a spray the office never closed.
+	finished = frappe.db.get_value("Work Order", work_order, "workflow_state") == SS.STATE_COMPLETED
+	_stamp_result(token, work_order, produced, complete=("end" in verdict["steps"]) or finished)
 	frappe.db.commit()
 	return _result(token)
 
@@ -619,6 +706,43 @@ def _supervisor_of(work_order: str) -> str | None:
 		return resolve_supervisor_employee(frappe.get_doc("Work Order", work_order))
 	except Exception:
 		return None
+
+
+@frappe.whitelist()
+def allow_after_cutoff(tokens) -> dict:
+	"""Let sessions through that arrived after their cut-off. General Manager only.
+
+	``tokens``: a list of token strings, or of ``{"token", "work_order"}`` dicts. A token
+	the server has not seen is created (it needs its ``work_order``) so the phone's next
+	send is accepted.
+	"""
+	roles = set(frappe.get_roles(frappe.session.user))
+	if not roles & {"SCP General Manager", "System Manager"}:
+		frappe.throw("Only a General Manager can allow a spray after the cut-off.", frappe.PermissionError)
+	if isinstance(tokens, str):
+		tokens = frappe.parse_json(tokens)
+	if isinstance(tokens, (str, dict)):
+		tokens = [tokens]
+	allowed: list[str] = []
+	for item in tokens or []:
+		name = (item.get("token") if isinstance(item, dict) else item) or ""
+		name = str(name).strip()
+		if not name:
+			continue
+		if frappe.db.exists(TOKEN, name):
+			frappe.db.set_value(TOKEN, name, "allow_after_cutoff", 1, update_modified=True)
+		else:
+			wo = item.get("work_order") if isinstance(item, dict) else None
+			if not wo or not frappe.db.exists("Work Order", wo):
+				frappe.throw(f"Token {name} is not on the server yet; give its spray plan (work_order) too.")
+			doc = frappe.new_doc(TOKEN)
+			doc.token = name
+			doc.work_order = wo
+			doc.allow_after_cutoff = 1
+			doc.status = "Pending"
+			doc.insert(ignore_permissions=True)
+		allowed.append(name)
+	return {"allowed": allowed}
 
 
 def _upsert_token(token: str, payload: dict, check: dict):
@@ -727,7 +851,45 @@ def _result(token: str, already: bool = False) -> dict:
 	for key in ("mix_at", "started_at", "ended_at"):
 		if row.get(key):
 			row[key] = str(row[key])
+	_decorate_for_confirmation(row, token)
 	return row
+
+
+def _full_name(user):
+	if not user:
+		return None
+	return frappe.db.get_value("User", user, "full_name") or user
+
+
+def _decorate_for_confirmation(row: dict, token: str) -> None:
+	"""What the handset's "your sync landed" modal shows, for one session.
+
+	Adds the greenhouse, the plan's supervisor and whoever actually scanned, and
+	withholds the Stock Entry ids from a caller who may not read them (said so in
+	`ids_hidden`, so the phone can tell "no access" from "none created").
+	"""
+	wo = row.get("work_order")
+	if wo:
+		row["greenhouse"] = frappe.db.get_value("Work Order", wo, "custom_greenhouse")
+		sup = _supervisor_of(wo)
+		row["supervisor"] = (
+			frappe.db.get_value("Employee", sup, "employee_name") if sup else None
+		) or sup
+	owner = frappe.db.get_value(TOKEN, token, "owner")
+	row["scanner"] = _full_name(owner)
+	hidden = False
+	for key in ("manufacture_stock_entry", "issue_stock_entry"):
+		name = row.get(key)
+		if not name:
+			continue
+		try:
+			ok = frappe.has_permission("Stock Entry", "read", doc=name)
+		except Exception:
+			ok = False
+		if not ok:
+			row[key] = None
+			hidden = True
+	row["ids_hidden"] = hidden
 
 
 @frappe.whitelist()

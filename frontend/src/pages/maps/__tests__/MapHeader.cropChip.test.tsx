@@ -38,8 +38,8 @@ describe("MapHeader block picker on a pivot crop", () => {
     __setCropProfiles([{ crop: "Potato", label: "Potato", slug: "potato", station_type: "Block", block_grown: true, level_labels: ["Pivot"] }]);
     render(<MapHeader title="Scouting" subtitle="" value={value} onChange={() => {}} />);
     await waitFor(() => expect(fetchBlockCrops).toHaveBeenCalled());
-    await userEvent.click(screen.getByRole("button", { name: "Farm and greenhouse" }));
-    const row = await screen.findByRole("option", { name: /P1-B2/ });
+    await userEvent.click(screen.getByRole("button", { name: "Farms and greenhouses" }));
+    const row = (await screen.findByText("P1-B2")).closest("[data-row]") as HTMLElement;
     await waitFor(() => expect(within(row).getByTestId("crop-chip")).toHaveTextContent("Onion"));
   });
 
@@ -47,8 +47,8 @@ describe("MapHeader block picker on a pivot crop", () => {
     __setCropProfiles([{ crop: "Rose", label: "Rose", slug: "rose", station_type: "Greenhouse", block_grown: false, level_labels: [] }]);
     fetchBlockCrops.mockClear();
     render(<MapHeader title="Scouting" subtitle="" value={{ ...value, crop: "Rose" }} onChange={() => {}} />);
-    await userEvent.click(screen.getByRole("button", { name: "Farm and greenhouse" }));
-    await screen.findByRole("listbox");
+    await userEvent.click(screen.getByRole("button", { name: "Farms and greenhouses" }));
+    await screen.findByText("P1-B1");
     expect(screen.queryByTestId("crop-chip")).toBeNull();
     expect(fetchBlockCrops).not.toHaveBeenCalled();
   });

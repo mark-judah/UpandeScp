@@ -48,14 +48,17 @@ export function computeMultiField(
   noneColor: string,
   /** Opacity per band (mutara paints a pest in its own colour at several strengths). */
   alphas: { low: number; mid: number; high: number; clean: number },
+  /** As computeField's: lay the grid out from the whole window so week slices share it. */
+  gridEntries?: ScoutingEntry[],
 ): MultiField {
   const per = selected.map((o) => ({ o, pts: buildHeatPoints(entries, o, fixedTraps) }));
   const all = per.flatMap((p) => p.pts);
-  if (!all.length) return { kind: "no-samples" };
-  const lat0 = all.reduce((s, p) => s + p.lat, 0) / all.length;
-  const lng0 = all.reduce((s, p) => s + p.lng, 0) / all.length;
+  const gall = gridEntries ? selected.flatMap((o) => buildHeatPoints(gridEntries, o, fixedTraps)) : all;
+  if (!gall.length) return { kind: "no-samples" };
+  const lat0 = gall.reduce((s, p) => s + p.lat, 0) / gall.length;
+  const lng0 = gall.reduce((s, p) => s + p.lng, 0) / gall.length;
   const frame = makeFrame(lng0, lat0);
-  const polys = polysNear(polysFromGeojson(blocks, tagOf), all, FIELD_RADIUS_M, frame);
+  const polys = polysNear(polysFromGeojson(blocks, tagOf), gall, FIELD_RADIUS_M, frame);
   const grid = buildGrid(polys, frame, 10, 40_000);
   if (!grid) return { kind: "no-blocks" };
 

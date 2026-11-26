@@ -16,6 +16,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Bar, TextSkeleton } from "@/components/Loading";
+import { Accountability } from "@/components/spray-plan/Accountability";
+import { LatenessBadge } from "@/components/spray-plan/LatenessBadge";
 import {
   fetchLifecycle,
   type Lifecycle,
@@ -185,6 +187,14 @@ export function LifecycleTimeline({
             Cancelled
           </Badge>
         )}
+        {!lifecycle.stopped && (
+          <LatenessBadge
+            level={lifecycle.lateness}
+            missed={lifecycle.missed}
+            postponed={lifecycle.postponed}
+            postponedFrom={lifecycle.postponed_from}
+          />
+        )}
       </div>
       {lifecycle.stopped && (
         <div className="flex items-center gap-2 rounded-md border border-[var(--sd-data-red)]/40 bg-[var(--sd-data-red)]/5 px-3 py-2 text-xs text-[var(--sd-data-red)]">
@@ -192,6 +202,7 @@ export function LifecycleTimeline({
           This plan was stopped / cancelled — remaining steps will not run.
         </div>
       )}
+      <Accountability value={lifecycle.accountability} />
       <ol className="flex flex-col">
         {lifecycle.steps.map((step, i) => (
           <StepRow

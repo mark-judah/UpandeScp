@@ -93,7 +93,9 @@ describe("ThresholdsTab", () => {
   it("flags misordered bands inline and holds Save until they rise", async () => {
     getThresholds.mockResolvedValue({ ...rose, pests: [...rose.pests, misordered] });
     render(<ThresholdsTab crop="Rose" />);
-    expect(await screen.findByTestId("band-error-p3")).toHaveTextContent("Bands must rise");
+    expect(await screen.findByTestId("band-error-p3")).toHaveTextContent("must rise");
+    expect(screen.getByTestId("band-save-note")).toBeTruthy();
+    expect(screen.getByTestId("threshold-row-p3")).toHaveAttribute("data-invalid", "true");
     const save = screen.getByRole("button", { name: /save/i });
     expect(save).toBeDisabled();
     await userEvent.clear(within(screen.getByTestId("threshold-row-p3")).getByLabelText("Low"));
@@ -280,5 +282,69 @@ describe("ThresholdsTab cumulative per ha", () => {
     const sent = saveThresholds.mock.calls[0][1];
     expect(sent.pests[0].cumulative_per_ha).toBe(6.5);
     expect(sent.diseases[0].cumulative_per_ha).toBe(0);
+  });
+
+  describe("band switches", () => {
+    const scale = { row: "p2", pest: "Scale Insects", measure: "Percentage", count_allowed: false, invalid: false,
+      low: 0, moderate: 10, high: 30, stages: [] };
+    const misordered = { row: "p3", pest: "Aphids", measure: "Percentage", count_allowed: true, invalid: false,
+      low: 1, moderate: 5, high: 2, stages: [] };
+    const rose = { crop: "Rose", station: "zone", pests: [scale], diseases: [] };
+    it("a switched-off band keeps its value, is disabled, and is sent as off", async () => {
+      getThresholds.mockResolvedValue(rose);
+      render(<ThresholdsTab crop="Rose" />);
+      const r = await screen.findByTestId("threshold-row-p2");
+      const mod = within(r).getByLabelText("Moderate");
+      expect(mod).not.toBeDisabled();
+      await userEvent.click(within(r).getByRole("checkbox", { name: "Moderate band on" }));
+      expect(within(r).getByLabelText("Moderate")).toBeDisabled();
+      expect(within(r).getByLabelText("Moderate")).toHaveValue(10);
+      await userEvent.click(screen.getByRole("button", { name: /save/i }));
+      const sent = saveThresholds.mock.calls[0][1];
+      expect(sent.pests[0].moderate_on).toBe(false);
+      expect(sent.pests[0].moderate).toBe(10);
+    });
+
+    it("a misordered band stops being an error once it is switched off", async () => {
+      getThresholds.mockResolvedValue({ ...rose, pests: [misordered] });
+      render(<ThresholdsTab crop="Rose" />);
+      const r = await screen.findByTestId("threshold-row-p3");
+      expect(within(r).getByTestId("band-error-p3")).toBeInTheDocument();
+      await userEvent.click(within(r).getByRole("checkbox", { name: "Moderate band on" }));
+      expect(within(r).queryByTestId("band-error-p3")).toBeNull();
+    });
+
+    it("every band is on when the server sends no switches", async () => {
+      getThresholds.mockResolvedValue(rose);
+      render(<ThresholdsTab crop="Rose" />);
+      const r = await screen.findByTestId("threshold-row-p2");
+      for (const b of ["Low", "Moderate", "High"])
+        expect(within(r).getByRole("checkbox", { name: `${b} band on` })).toBeChecked();
+    });
+
+    it("per ha shows Low and Moderate (off by default) beside the High line, each switchable", async () => {
+      getThresholds.mockResolvedValue(avocado);
+      render(<ThresholdsTab crop="Avocado" />);
+      const ha = await screen.findByTestId("per-ha-p1");
+      expect(within(ha).getByRole("checkbox", { name: "Per ha Low for Mosquito Bugs band on" })).not.toBeChecked();
+      expect(within(ha).getByRole("checkbox", { name: "Per ha Moderate for Mosquito Bugs band on" })).not.toBeChecked();
+      expect(within(ha).getByRole("checkbox", { name: "Cumulative per ha for Mosquito Bugs band on" })).toBeChecked();
+      await userEvent.click(within(ha).getByRole("checkbox", { name: "Per ha Moderate for Mosquito Bugs band on" }));
+      fireEvent.change(within(ha).getByLabelText("Per ha Moderate for Mosquito Bugs"), { target: { value: "2" } });
+      await userEvent.click(screen.getByRole("button", { name: /save/i }));
+      const sent = saveThresholds.mock.calls[0][1].pests[0];
+      expect(sent.per_ha_moderate_on).toBe(true);
+      expect(sent.per_ha_moderate).toBe(2);
+      expect(sent.cumulative_per_ha).toBe(4);
+    });
+
+    it("flags per ha bands that do not rise and lets the top band be switched off", async () => {
+      getThresholds.mockResolvedValue({ ...avocado, pests: [row({ cumulative_per_ha: 4, per_ha_moderate: 9, per_ha_moderate_on: true })] });
+      render(<ThresholdsTab crop="Avocado" />);
+      const ha = await screen.findByTestId("per-ha-p1");
+      expect(within(ha).getByTestId("per-ha-error-p1")).toBeInTheDocument();
+      await userEvent.click(within(ha).getByRole("checkbox", { name: "Cumulative per ha for Mosquito Bugs band on" }));
+      expect(within(ha).queryByTestId("per-ha-error-p1")).toBeNull();
+    });
   });
 });

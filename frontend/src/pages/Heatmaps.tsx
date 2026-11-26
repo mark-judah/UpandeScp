@@ -85,12 +85,9 @@ import {
   type ProjectedGeometry,
   type ZoneGeoLike,
 } from "./maps/bed-projection";
-import { TreePicker } from "@/components/TreePicker";
-import {
-  buildStationTree,
-  parseSelection,
-  parseObs,
-} from "./trends/aggregate";
+import { PlaceMultiPicker } from "@/components/PlaceMultiPicker";
+import { EMPTY_PLACE_SET, isEmptyPlaceSet, type PlaceSet } from "@/lib/places";
+import { parseObs } from "./trends/aggregate";
 import { WeatherCard } from "@/components/WeatherCard";
 import { ScoutRow, type Scout } from "@/components/ScoutAvatar";
 import { WeatherHistory, useWeatherHistory } from "@/components/WeatherHistory";
@@ -214,7 +211,11 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
   const [farmsError, setFarmsError] = useState<"stale-session" | "failed" | null>(
     null,
   );
-  const [stationChecks, setStationChecks] = useState<Set<string>>(new Set());
+  void farmsError; // kept for the page's own error text below
+  // The place pick. Nothing loads until the operator has chosen (a pick, the
+  // remembered set, a deep link); once chosen, the empty set means every house.
+  const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
+  const [chosen, setChosen] = useState(false);
   const [obsChecks, setObsChecks] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<HeatmapCard | null>(null);
   const [pickedDetail, setPickedDetail] = useState<CardRecent[] | null>(null);
@@ -315,37 +316,20 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
     const id = linkStationId(link, farmsByGh);
     if (!id) return;
     linkDone.current.station = true;
-    setStationChecks(new Set([id]));
+    setPlaces({ farms: [], greenhouses: [link.gh] });
+    setChosen(true);
   }, [link, farmsByGh]);
 
   // Server-side filter: only the crop, date range, and explicit greenhouse
   // selections (if any) go to the server. Obs filtering is purely
   // client-side from the returned card list.
-  const selections = useMemo(
-    () =>
-      Array.from(stationChecks)
-        .map(parseSelection)
-        .filter((s): s is NonNullable<typeof s> => !!s),
-    [stationChecks],
-  );
-
-  // Translate the tristate picker selections into a flat greenhouses
-  // list for the server. Empty list = no greenhouse filter (return all).
-  // We treat a "farm:Karen" check as "every greenhouse on Karen" by
-  // walking farmsByGh; "station:Karen|GH 01" passes the literal gh through.
+  // Flat greenhouse list for the server; empty = no greenhouse filter (every
+  // house). A whole farm stands for every greenhouse on it.
   const greenhouseFilter = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of selections) {
-      if (s.kind === "station") {
-        set.add(s.station);
-      } else {
-        for (const [gh, f] of Object.entries(farmsByGh)) {
-          if (f === s.farm) set.add(gh);
-        }
-      }
-    }
+    const set = new Set<string>(places.greenhouses);
+    for (const f of places.farms) for (const h of cropFarms[f] || []) set.add(h);
     return Array.from(set);
-  }, [selections, farmsByGh]);
+  }, [places, cropFarms]);
 
   const aggFilters = useMemo(
     () => ({
@@ -361,7 +345,7 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
   // by at least one farm or greenhouse. Loading every greenhouse on page
   // open is hectic on a busy site and adds no value when the user
   // already knows which farm they're investigating.
-  const hasScope = greenhouseFilter.length > 0;
+  const hasScope = chosen;
   const gridState = useDashboardAggregate<HeatmapsGridPayload>(
     "heatmaps_grid",
     aggFilters as any,
@@ -431,23 +415,6 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
   );
   const geometryByGh = useProjectedGeometries(zonesByGh, neededGhs);
 
-  // Station tree is built from the full farm map (every farm/greenhouse the
-  // tenant has) so the operator can browse and pick before any cards exist.
-  // No counts here — counts come from the cards once a pick has been made.
-  const stationTree = useMemo(() => {
-    const farmStations: Record<string, Record<string, number>> = {};
-    // Optional in-range counts overlay (only on greenhouses that have cards).
-    const ghTotals: Record<string, number> = {};
-    for (const c of cards) {
-      ghTotals[c.greenhouse] = (ghTotals[c.greenhouse] || 0) + c.totalObs;
-    }
-    for (const [gh, farm] of Object.entries(farmsByGh)) {
-      if (!farmStations[farm]) farmStations[farm] = {};
-      farmStations[farm][gh] = ghTotals[gh] || 0;
-    }
-    return buildStationTree(farmStations);
-  }, [farmsByGh, cards]);
-
   // Counters strip
   const totalObs = visibleCards.reduce((s, c) => s + c.totalObs, 0);
   const totalZones = visibleCards.reduce((s, c) => s + c.zonesAffected, 0);
@@ -484,16 +451,14 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
     return ids.length === 1 ? ids[0] : null;
   }, [obsChecks]);
 
-  // Pick a farm for the weather card. Use the first farm-typed selection;
-  // otherwise infer from the first station-typed selection via farmsByGh.
+  // Pick a farm for the weather card: the first picked farm, else the farm of
+  // the first picked house, else the first farm in view.
   const weatherFarm = useMemo(() => {
-    for (const s of selections) {
-      if (s.kind === "farm") return s.farm;
-      const f = farmsByGh[s.station];
-      if (f) return f;
-    }
-    return "";
-  }, [selections, farmsByGh]);
+    if (places.farms[0]) return places.farms[0];
+    const f = places.greenhouses[0] ? farmsByGh[places.greenhouses[0]] : "";
+    if (f) return f;
+    return isEmptyPlaceSet(places) && chosen ? Object.keys(cropFarms)[0] || "" : "";
+  }, [places, farmsByGh, chosen, cropFarms]);
 
   // The grid ships only recent[0]; the modal reads the on-demand-fetched
   // 3-date detail once it lands, falling back to what the grid already
@@ -562,20 +527,17 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
       >
         <DateRangePicker label="Heatmap date range" value={{ from, to }} onChange={setRange} />
 
-        {/* Multi-select: check any farms and/or greenhouses to plot. */}
-        <TreePicker label="Farms" icon={<MapPin className="h-3.5 w-3.5" />} count={selections.length} disabled={farmsLoading}
-              nodes={stationTree}
-              checked={stationChecks}
-              onChange={setStationChecks}
-              emptyHint={
-                farmsError === "stale-session"
-                  ? "This page is out of date — reload to sign the session back in."
-                  : farmsError === "failed"
-                  ? "Couldn't load the farm list. Check your connection and reload."
-                  : "No farms configured"
-              }
-              searchPlaceholder="Search farms or greenhouses…"
-            />
+        <PlaceMultiPicker
+          farms={cropFarms}
+          crop={crop}
+          value={places}
+          onChange={(next) => {
+            setPlaces(next);
+            setChosen(true);
+          }}
+          label="Heatmap farms and greenhouses"
+          disabled={farmsLoading}
+        />
 
         <HeaderIconButton
           onClick={() => gridState.reload({ force: true })}
@@ -623,9 +585,8 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
               Pick farms or greenhouses to start
             </CardTitle>
             <CardDescription className="max-w-md">
-              Use the Farms picker above. Click a farm for every greenhouse
-              under it, or drill into specific greenhouses. Nothing loads
-              until you narrow the scope.
+              Use the farm and greenhouse picker above: tick farms or
+              greenhouses, or Select all. Nothing loads until you choose.
             </CardDescription>
           </Card>
         ) : firstGrid ? (
@@ -831,8 +792,15 @@ export function Heatmaps({ initialCrop }: { initialCrop?: string } = {}) {
                       type="button"
                       onClick={() => setShow3D((v) => !v)}
                       className="ml-auto rounded-md border px-2 py-0.5 text-[0.7rem] font-normal hover:bg-muted"
+                      title={
+                        show3D
+                          ? "Back to the greenhouse seen from above"
+                          : `How this ${picked.obsKind} built up over the last scouted weeks`
+                      }
                     >
-                      {show3D ? "2D" : "3D"}
+                      {show3D
+                        ? "Greenhouse top view"
+                        : `Click to see ${picked.obsKind} progression`}
                     </button>
                   )}
                 </DialogTitle>

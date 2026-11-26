@@ -22,12 +22,15 @@ All endpoints are gated to General Manager / System Manager via
 """
 from __future__ import annotations
 
+import json
+
 import frappe
 
 from upande_scp.serverscripts.reports import report_sender
 from upande_scp.serverscripts.common.cache_utils import K_AFP_WAREHOUSES, invalidate
 from upande_scp.serverscripts.scouting import capture_settings
 from upande_scp.serverscripts.common import crew_availability
+from upande_scp.serverscripts.reports import schedule as report_schedule
 from upande_scp.serverscripts.common.crop_protection import (
     chemical_groups,
     foliar_groups,
@@ -103,7 +106,7 @@ def get_settings_bundle() -> dict:
             "auto_cancel_enabled": int(settings.auto_cancel_enabled or 0),
             "auto_cancel_apply_to_backlog": int(settings.auto_cancel_apply_to_backlog or 0),
             "auto_cancel_dormant_days": settings.auto_cancel_dormant_days or 3,
-            "reservation_window_days": settings.reservation_window_days or 7,
+            "reservation_window_days": settings.reservation_window_days or 5,
             "auto_cancel_activated_on": str(settings.auto_cancel_activated_on or ""),
             # The deadline the whole postponement flow turns on, plus the two bounds
             # around it. Read back with the defaults the server itself falls back to,
@@ -118,12 +121,34 @@ def get_settings_bundle() -> dict:
             # crew_availability.normalise_mode applies when enforcing.
             "crew_leave_check": crew_availability.normalise_mode(settings.get("crew_leave_check")),
             "crew_require_checkin": int(settings.get("crew_require_checkin") or 0),
+            # Blank reads back as Warn (role check) / Off (check-in check), the defaults
+            # each consumer applies, so the page never shows a blank that behaves otherwise.
+            "spray_supervisor_role_check": crew_availability.normalise_mode(
+                settings.get("spray_supervisor_role_check")
+            ),
+            # Blank reads back as Block, the default team_rules.team_mode applies.
+            "spray_plan_requires_team": (
+                crew_availability.normalise_mode(settings.get("spray_plan_requires_team"))
+                if (settings.get("spray_plan_requires_team") or "").strip()
+                else "Block"
+            ),
+            "spray_checkin_check": (
+                crew_availability.normalise_mode(settings.get("spray_checkin_check"))
+                if (settings.get("spray_checkin_check") or "").strip()
+                else "Off"
+            ),
             "loaning_enabled": int(settings.loaning_enabled or 0),
             "loaning_depletion_pct": settings.loaning_depletion_pct or 15,
             "loaning_timeout_hours": settings.loaning_timeout_hours or 72,
             "progress_email_enabled": int(settings.progress_email_enabled or 0),
             "progress_email_hour": settings.progress_email_hour if settings.progress_email_hour is not None else 18,
             "report_email_account": settings.get("report_email_account") or "",
+            "spray_records_email_enabled": int(settings.get("spray_records_email_enabled") if settings.get("spray_records_email_enabled") is not None else 1),
+            "spray_records_email_day": settings.get("spray_records_email_day") or "Monday",
+            "avocado_scout_email_enabled": int(settings.get("avocado_scout_email_enabled") if settings.get("avocado_scout_email_enabled") is not None else 1),
+            "avocado_scout_email_day": settings.get("avocado_scout_email_day") or "Monday",
+            # Every report email's frequency / day / time (defaults = the old crons).
+            **report_schedule.schedule_bundle(),
             # Blank/unknown reads back as "labels" so the editor shows the
             # scan-required state whenever the setting isn't explicitly "tick",
             # matching spray_session.get_scan_verification_method.
@@ -203,12 +228,19 @@ def save_spray_plan_settings(payload) -> dict:
         "postponement_grace_minutes",
         "crew_leave_check",
         "crew_require_checkin",
+        "spray_supervisor_role_check",
+        "spray_plan_requires_team",
+        "spray_checkin_check",
         "loaning_enabled",
         "loaning_depletion_pct",
         "loaning_timeout_hours",
         "progress_email_enabled",
         "progress_email_hour",
         "report_email_account",
+        "spray_records_email_enabled",
+        "spray_records_email_day",
+        "avocado_scout_email_enabled",
+        "avocado_scout_email_day",
         # Only "labels" / "tick" are valid; the field is a Select, so Frappe
         # rejects anything else on save rather than letting a bad value through
         # and silently dropping the CSU scan check.
@@ -233,6 +265,16 @@ def save_spray_plan_settings(payload) -> dict:
     settings.flags.capture_explicit = {f for f in capture_settings.DEFAULTS if f in payload}
     if "crew_leave_check" in payload:
         payload["crew_leave_check"] = crew_availability.normalise_mode(payload["crew_leave_check"])
+    if "spray_supervisor_role_check" in payload:
+        payload["spray_supervisor_role_check"] = crew_availability.normalise_mode(
+            payload["spray_supervisor_role_check"]
+        )
+    if "spray_plan_requires_team" in payload:
+        raw = (payload["spray_plan_requires_team"] or "").strip()
+        payload["spray_plan_requires_team"] = crew_availability.normalise_mode(raw) if raw else "Block"
+    if "spray_checkin_check" in payload:
+        raw = (payload["spray_checkin_check"] or "").strip()
+        payload["spray_checkin_check"] = crew_availability.normalise_mode(raw) if raw else "Off"
     if "crew_require_checkin" in payload:
         payload["crew_require_checkin"] = 1 if frappe.utils.cint(payload["crew_require_checkin"]) else 0
     if "report_email_account" in payload:
@@ -240,6 +282,11 @@ def save_spray_plan_settings(payload) -> dict:
     for f in scalar_fields:
         if f in payload:
             settings.set(f, payload[f])
+    if report_schedule.SCHEDULE_FIELD in payload:
+        settings.set(
+            report_schedule.SCHEDULE_FIELD,
+            json.dumps(report_schedule.clean_schedule(payload[report_schedule.SCHEDULE_FIELD])),
+        )
 
     # Stamp the going-forward cutoff the first time auto-cancel is enabled.
     # Once stamped it never moves, so toggling the feature off and on again
@@ -503,6 +550,14 @@ def list_chemicals(
         r["active_ingredients"] = [
             x.ingredient for x in (sidecar.active_ingredients or []) if x.ingredient
         ] if sidecar else []
+        r["custom_fairtrade_hml"] = sidecar.get("fairtrade_hml") if sidecar else None
+        r["custom_phi_days"] = sidecar.get("phi_days") if sidecar else None
+        r["active_ingredient_rows"] = [
+            {"ingredient": x.ingredient or x.active_ingredient,
+             "concentration": x.concentration or 0,
+             "unit": x.concentration_unit or ""}
+            for x in (sidecar.active_ingredients or []) if (x.ingredient or x.active_ingredient)
+        ] if sidecar else []
 
     return {
         "items": rows,
@@ -572,9 +627,11 @@ def _save_product_fields(doc, payload):
     for src, dst in rate_map.items():
         if src in payload:
             doc.set(dst, payload[src] or 0)
-    for fld in ("frac_moa", "irac_moa", "ghs_description", "type", "toxicity"):
+    for fld in ("frac_moa", "irac_moa", "ghs_description", "type", "toxicity", "fairtrade_hml"):
         if fld in payload:
             doc.set(fld, payload[fld] or "")
+    if "phi_days" in payload:
+        doc.set("phi_days", payload["phi_days"] or 0)
     for payload_key in ("irac", "frac", "ghs"):
         if payload_key in payload:
             doc.set(payload_key, [])
@@ -606,12 +663,31 @@ def _save_product_fields(doc, payload):
             if pest or disease:
                 doc.append("default_targets", {"pest": pest, "disease": disease})
     if "active_ingredients" in payload:
+        # Keep each existing row's concentration/link (a names-only save used to wipe
+        # them); a row object from the editor may also carry concentration + unit.
+        keep = {}
+        for old in doc.active_ingredients or []:
+            keep[(old.ingredient or old.active_ingredient or "").strip().lower()] = old.as_dict()
         doc.set("active_ingredients", [])
         for row in payload.get("active_ingredients") or []:
+            if not row:
+                continue
             ing = (row.strip() if isinstance(row, str)
-                   else (row.get("ingredient") or "").strip()) if row else ""
-            if ing:
-                doc.append("active_ingredients", {"ingredient": ing})
+                   else (row.get("ingredient") or "").strip())
+            if not ing:
+                continue
+            new = {"ingredient": ing}
+            old = keep.get(ing.lower())
+            if old:
+                for k in ("active_ingredient", "concentration", "concentration_unit"):
+                    if old.get(k):
+                        new[k] = old[k]
+            if isinstance(row, dict):
+                if row.get("concentration") not in (None, ""):
+                    new["concentration"] = frappe.utils.flt(row.get("concentration"))
+                if "unit" in row:
+                    new["concentration_unit"] = row.get("unit") or None
+            doc.append("active_ingredients", new)
     doc.save(ignore_permissions=True)
 
 

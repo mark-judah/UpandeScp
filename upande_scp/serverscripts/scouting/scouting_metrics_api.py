@@ -16,6 +16,7 @@ from upande_scp.serverscripts.common.tank_mix import tank_mix_item_group
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope
 from upande_scp.serverscripts.common import farm_map
+from upande_scp.serverscripts.common.place_filter import parse_names
 
 from upande_scp.serverscripts.scouting import scouting_metrics
 from upande_scp.serverscripts.common.cache_utils import (
@@ -243,10 +244,14 @@ def list_tank_mixes(farm=None, q=None, active_only=1, limit=200):
     # every user saw every farm's mixes and the farm dropdown was built from
     # whatever happened to be on the page.
     visible = crop_scope.visible_farms(user=frappe.session.user)
-    if farm:
-        if visible is not None and farm not in visible:
-            return {"tank_mixes": [], "farms": []}
-        bom_filters.append(["BOM", "custom_farm", "=", farm])
+    # `farm` takes one name or several (JSON list / comma names).
+    wanted = parse_names(farm)
+    if wanted:
+        if visible is not None:
+            wanted = [f for f in wanted if f in visible]
+            if not wanted:
+                return {"tank_mixes": [], "farms": []}
+        bom_filters.append(["BOM", "custom_farm", "in", wanted])
     elif visible is not None:
         if not visible:
             return {"tank_mixes": [], "farms": []}
@@ -344,8 +349,12 @@ def list_application_work_orders(
         ["Work Order", "custom_scheduled_application_time", ">=", df],
         ["Work Order", "custom_scheduled_application_time", "<=", add_days(dt, 1)],
     ]
-    if greenhouse:
-        filters.append(["Work Order", "custom_greenhouse", "=", greenhouse])
+    from upande_scp.serverscripts.common.place_filter import parse_names
+
+    house_names = parse_names(greenhouse)
+    farm_names = parse_names(farm)
+    if house_names:
+        filters.append(["Work Order", "custom_greenhouse", "in", house_names])
     s = (status or "").lower()
     if s == "pending":
         filters.append(["Work Order", "docstatus", "=", 0])
@@ -381,8 +390,8 @@ def list_application_work_orders(
     # greenhouse name on " - " and fall back to a case-insensitive substring
     # test, which both hardcoded one site's naming convention and matched the
     # wrong farm whenever one farm's name is a substring of another's.
-    if farm:
-        farm_ghs = set(farm_map.greenhouses_for_farm(farm))
+    if farm_names:
+        farm_ghs = {g for f in farm_names for g in farm_map.greenhouses_for_farm(f)}
         rows = [w for w in rows if w.get("custom_greenhouse") in farm_ghs]
     for w in rows:
         ds = w.get("docstatus")
@@ -801,9 +810,9 @@ def get_block_areas(farm=None):
     "judged and found calm". Endebess's 64 coffee blocks are all in that state.
     """
     filters = {"warehouse_type": "Block", "disabled": 0}
-    farm = (farm or "").strip()
-    if farm:
-        filters["custom_farm"] = farm
+    farms = parse_names(farm)  # one farm or several
+    if farms:
+        filters["custom_farm"] = farms[0] if len(farms) == 1 else ["in", farms]
     rows = frappe.get_all(
         "Warehouse",
         filters=filters,

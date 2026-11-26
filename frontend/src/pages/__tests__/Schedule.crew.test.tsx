@@ -77,7 +77,7 @@ describe("Schedule crew availability (C2)", () => {
     expect(within(members[0]).getByText("Supervisor")).toBeTruthy();
     expect(within(members[1]).getByText("Leave pending")).toBeTruthy();
     expect(within(members[5]).getByText("Available")).toBeTruthy();
-    expect(pop.querySelector("img")?.getAttribute("src")).toBe("/files/p0.jpg");
+    expect(pop.querySelector("img")?.getAttribute("src")).toMatch(/thumbs\.thumb\?src=%2Ffiles%2Fp0\.jpg&w=96$/);
   });
 
   it("Gantt bars show the count (compact on short bars) and open the same popover", async () => {

@@ -12,9 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
+import { FilterSelect } from "@/components/FilterSelect";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BomPicker } from "@/components/BomPicker";
 import { CropChip } from "@/components/CropChip";
@@ -350,25 +348,23 @@ function BlockSection({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <Label className="text-xs">Spray team</Label>
-          <Select value={plan.team} onValueChange={(v) => set({ team: v })}>
-            <SelectTrigger className="h-9" aria-label="Spray team">
-              <SelectValue placeholder={teams.length ? "Pick a team" : "No teams yet"} />
-            </SelectTrigger>
-            <SelectContent>
-              {teams.map((t) => <SelectItem key={t.name} value={t.name}>{t.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <FilterSelect
+            label={teams.length ? "Pick a team" : "No teams yet"}
+            value={plan.team}
+            onChange={(v) => set({ team: v })}
+            options={teams.map((t) => t.name)}
+            disabled={!teams.length}
+          />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs">Kit</Label>
-          <Select value={plan.kit} onValueChange={(v) => set({ kit: v })}>
-            <SelectTrigger className="h-9" aria-label="Kit">
-              <SelectValue placeholder={kits.length ? "Pick a kit" : "No kits"} />
-            </SelectTrigger>
-            <SelectContent>
-              {kits.map((k) => <SelectItem key={k.kit} value={k.kit}>{k.kit}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <FilterSelect
+            label={kits.length ? "Pick a kit" : "No kits"}
+            value={plan.kit}
+            onChange={(v) => set({ kit: v })}
+            options={kits.map((k) => k.kit)}
+            disabled={!kits.length}
+          />
         </div>
       </div>
 

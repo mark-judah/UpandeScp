@@ -3,6 +3,8 @@
  * thresholds, gating flags, allowed farms, exclude keywords.
  */
 
+import { TimePicker } from "@/components/TimePicker";
+import { FilterSelect } from "@/components/FilterSelect";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -39,6 +41,8 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { TrapPhotoCard } from "@/components/settings/TrapPhotoCard";
 import { ReportSenderCard } from "@/components/settings/ReportSenderCard";
+import { WeeklyEmailsCard } from "@/components/settings/WeeklyEmailsCard";
+import { StaleSuggestionsLink } from "@/components/settings/StaleSuggestionsLink";
 import { ScoutCaptureCard, maxCountError } from "@/components/settings/ScoutCaptureCard";
 import {
   saveSprayPlanSettings,
@@ -514,7 +518,7 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
           </div>
 
           <div>
-            <Label className="text-[0.7rem]">Reservation window (days)</Label>
+            <Label className="text-[0.7rem]">Hold chemicals for (days)</Label>
             <Input
               type="number"
               min={1}
@@ -525,10 +529,9 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
               className="h-9 w-32"
             />
             <p className="mt-1 text-[0.65rem] text-muted-foreground leading-snug">
-              A plan reserves chemical stock only while its planned start is
-              within this many days of today. Older, never-issued plans stop
-              reserving and are listed as stale.
+              A plan holds its chemicals in the store for this many days after it is planned. After that it no longer holds them, and it is suggested for cancelling. Plans also cannot be dated further ahead than this.
             </p>
+            <StaleSuggestionsLink />
           </div>
         </CardContent>
       </Card>
@@ -548,13 +551,10 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
         <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
             <Label className="text-[0.7rem]">Daily cutoff time</Label>
-            <Input
-              type="time"
+            <TimePicker
+              label="Daily cutoff time"
               value={(draft.spray_cutoff_time || "10:00:00").slice(0, 5)}
-              onChange={(e) =>
-                set("spray_cutoff_time", `${e.target.value}:00`)
-              }
-              className="h-9 w-32"
+              onChange={(t) => set("spray_cutoff_time", `${t}:00`)}
             />
             <p className="mt-1 text-[0.65rem] leading-snug text-muted-foreground">
               Measured on the plan&apos;s <strong>own</strong> spray date. After it,
@@ -649,6 +649,71 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
                 (follows the mode above). Leave pending approval only ever warns.
               </p>
             </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <CardTitle className="text-base">Spray team checks</CardTitle>
+          <CardDescription>
+            What happens when a plan has no spray team, its supervisor cannot run the spray
+            on the phone, or a team member has not checked in. A team with no members, no
+            supervisor or more than two supervisors is always refused.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <Label className="text-[0.7rem]">Plans without a spray team</Label>
+            <div className="mt-1">
+              <FilterSelect
+                label="Plans without a spray team"
+                value={draft.spray_plan_requires_team || "Block"}
+                onChange={(v) =>
+                  set("spray_plan_requires_team", v as SprayPlanSettings["spray_plan_requires_team"])
+                }
+                options={["Off", "Warn", "Block"]}
+              />
+            </div>
+            <ul className="mt-1 space-y-0.5 text-[0.65rem] leading-snug text-muted-foreground">
+              <li><strong>Off:</strong> a plan may be saved without a team, e.g. open-field work done without a spray team.</li>
+              <li><strong>Warn:</strong> the plan saves, with a reminder to choose a team.</li>
+              <li><strong>Block:</strong> the plan cannot be saved until a team is chosen.</li>
+            </ul>
+          </div>
+          <div>
+            <Label className="text-[0.7rem]">Spray supervisor role check</Label>
+            <div className="mt-1">
+              <FilterSelect
+                label="Spray supervisor role check"
+                value={draft.spray_supervisor_role_check || "Warn"}
+                onChange={(v) =>
+                  set("spray_supervisor_role_check", v as SprayPlanSettings["spray_supervisor_role_check"])
+                }
+                options={["Off", "Warn", "Block"]}
+              />
+            </div>
+            <ul className="mt-1 space-y-0.5 text-[0.65rem] leading-snug text-muted-foreground">
+              <li><strong>Off:</strong> no check.</li>
+              <li><strong>Warn:</strong> the plan saves, with a message naming a supervisor who lacks the SCP Spray Supervisor role or a user account.</li>
+              <li><strong>Block:</strong> the plan cannot be saved until the role is assigned.</li>
+            </ul>
+          </div>
+          <div>
+            <Label className="text-[0.7rem]">Members who have not checked in (Time &amp; Attendance)</Label>
+            <div className="mt-1">
+              <FilterSelect
+                label="Members who have not checked in"
+                value={draft.spray_checkin_check || "Off"}
+                onChange={(v) =>
+                  set("spray_checkin_check", v as SprayPlanSettings["spray_checkin_check"])
+                }
+                options={["Off", "Warn", "Block"]}
+              />
+            </div>
+            <p className="mt-1 text-[0.65rem] leading-snug text-muted-foreground">
+              Prevent a spray from starting while a team member has no check-in today.
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -799,6 +864,14 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
           </div>
         </CardContent>
       </Card>
+
+      <WeeklyEmailsCard
+        value={draft}
+        onChange={(patch) => {
+          setDraft((d) => ({ ...d, ...patch }));
+          setOk(false);
+        }}
+      />
 
       <ReportSenderCard
         value={draft.report_email_account ?? ""}

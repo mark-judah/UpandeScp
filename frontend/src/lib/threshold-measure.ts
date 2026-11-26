@@ -15,6 +15,65 @@ export function bandsAscending(low: number, moderate: number, high: number): boo
   return set.every((v, i) => i === 0 || set[i - 1] < v);
 }
 
+/** Why bands that are on do not rise, said with the numbers ("Low 1.4 is not below
+ *  High 1"); "" when they rise. Zero / off bands are skipped, as when judging. */
+export function bandProblem(low: number, moderate: number, high: number): string {
+  const named = ([["Low", low], ["Moderate", moderate], ["High", high]] as const).map(
+    ([n, v]) => [n, Number(v) || 0] as const,
+  );
+  const neg = named.find(([, v]) => v < 0);
+  if (neg) return `${neg[0]} cannot be negative`;
+  const set = named.filter(([, v]) => v > 0);
+  for (let i = 1; i < set.length; i++)
+    if (set[i - 1][1] >= set[i][1])
+      return `${set[i - 1][0]} ${set[i - 1][1]} is not below ${set[i][0]} ${set[i][1]}`;
+  return "";
+}
+
+/** A band switch as the server reads it: absent = `dflt` (on, for the row's bands). */
+export function isOn(flag: boolean | null | undefined, dflt = true): boolean {
+  return flag == null ? dflt : !!flag;
+}
+
+export interface SwitchedBands {
+  low: number;
+  moderate: number;
+  high: number;
+  low_on?: boolean;
+  moderate_on?: boolean;
+  high_on?: boolean;
+}
+
+/** The bands in force: a switched-off band is zero, i.e. skipped when judging
+ *  (mirrors `threshold_bands.effective_bands`). All three off = measure off. */
+export function effectiveBands(b: SwitchedBands): { low: number; moderate: number; high: number } {
+  return {
+    low: isOn(b.low_on) ? Number(b.low) || 0 : 0,
+    moderate: isOn(b.moderate_on) ? Number(b.moderate) || 0 : 0,
+    high: isOn(b.high_on) ? Number(b.high) || 0 : 0,
+  };
+}
+
+/** The per-hectare bands of a row: High is the cumulative alert line; Low and
+ *  Moderate are opt-in (off unless switched on). */
+export function perHaBands(row: {
+  cumulative_per_ha?: number;
+  per_ha_low?: number;
+  per_ha_moderate?: number;
+  per_ha_low_on?: boolean;
+  per_ha_moderate_on?: boolean;
+  per_ha_high_on?: boolean;
+}): { low: number; moderate: number; high: number } {
+  return effectiveBands({
+    low: row.per_ha_low ?? 0,
+    moderate: row.per_ha_moderate ?? 0,
+    high: row.cumulative_per_ha ?? 0,
+    low_on: isOn(row.per_ha_low_on, false),
+    moderate_on: isOn(row.per_ha_moderate_on, false),
+    high_on: isOn(row.per_ha_high_on),
+  });
+}
+
 /** `readingType` omitted = the row's own figure. Under a Count row a tick-box
  *  (or range) stage is judged as a share: a tick is not a count. */
 export function effectiveMeasure(rowMeasure: Measure, readingType?: string | null): Measure {
@@ -58,11 +117,11 @@ export function thresholdMapFromBundle(bundle: ThresholdsBundle | null): Map<str
   };
   for (const p of bundle.pests) {
     const rowMeasure: Measure = p.measure === "Count" ? "Count" : "Percentage";
-    add(`pest::${p.pest}::`, p, rowMeasure);
+    add(`pest::${p.pest}::`, effectiveBands(p), rowMeasure);
     for (const s of p.stages) add(`pest::${p.pest}::${s.stage}`, s, effectiveMeasure(rowMeasure, s.reading_type));
   }
   for (const d of bundle.diseases) {
-    add(`disease::${d.disease}::`, d, "Percentage");
+    add(`disease::${d.disease}::`, effectiveBands(d), "Percentage");
     for (const s of d.stages) add(`disease::${d.disease}::${s.stage}`, s, "Percentage");
   }
   return m;

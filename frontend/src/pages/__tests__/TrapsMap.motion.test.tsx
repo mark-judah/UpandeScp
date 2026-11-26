@@ -139,7 +139,7 @@ describe("trap map motion", () => {
     });
     const card = await screen.findByTestId("trap-reading-card");
     await waitFor(() => expect(screen.getByTestId("trap-card-scout")).toHaveTextContent("IMELDA WANZA MUTUA"));
-    expect(card.querySelector('img[src="/private/files/100962.jpg"]')).not.toBeNull();
+    expect(card.querySelector('img[src*="100962.jpg"]')).not.toBeNull();
     expect(screen.getByTestId("trap-card-time")).toHaveTextContent("9 Oct 2026 · 14:35");
     expect(screen.getByTestId("trap-card-count")).toHaveTextContent("7");
     expect(fetchLatestTrapReading.mock.calls[0][0]).toBe("KR - T1");

@@ -58,7 +58,7 @@ describe("Scout plan grid (C4–C6)", () => {
     render(<ScoutPlanView crop="Rose" initialWeek="2026-10-08" />);
     const done = within(await screen.findByTestId(`scout-cell-${GH[0]}-${DAYS[0]}`)).getByTestId("plan-chip");
     expect(done.getAttribute("data-status")).toBe("Done");
-    expect(done.querySelector("img")?.getAttribute("src")).toBe("/files/s1.jpg");
+    expect(done.querySelector("img")?.getAttribute("src")).toMatch(/thumbs\.thumb\?src=%2Ffiles%2Fs1\.jpg&w=96$/);
     expect(within(cell(GH[2], DAYS[1])).getByTestId("unplanned-chip").textContent).toContain("Ben");
     expect(fetchMock).toHaveBeenCalledWith(expect.objectContaining({ week_start: "2026-10-05" }));
   });

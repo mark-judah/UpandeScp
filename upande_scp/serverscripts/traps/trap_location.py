@@ -22,6 +22,7 @@ import json
 import frappe
 from frappe.utils import now_datetime
 
+from upande_scp.serverscripts.common.place_filter import parse_names
 from upande_scp.serverscripts.traps import trap_geometry as G
 
 RUN_ROLES = ("System Manager", "SCP General Manager")
@@ -199,8 +200,9 @@ def get_trap_locations(farm=None):
     from upande_scp.serverscripts.traps.trap_units import trap_unit_payload
 
     filters = {}
-    if farm:
-        filters["farm"] = farm
+    farms = parse_names(farm)  # one farm or several
+    if farms:
+        filters["farm"] = farms[0] if len(farms) == 1 else ["in", farms]
     fields = ["name", "trap_number", "geojson", "location_source", "location_fixes",
               "location_spread_m", "location_flag"]
     has_unit = frappe.db.has_column("Trap", "unit")

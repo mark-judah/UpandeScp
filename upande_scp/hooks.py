@@ -274,6 +274,8 @@ doc_events = {
             "upande_scp.serverscripts.spray_plan_creator.reservations.enforce_stock_gate",
         ],
         "before_update_after_submit": "upande_scp.serverscripts.spray_compliance.api.stamp_overrides",
+        # The spray-window forecast, kept on the plan at submit (warn-only context).
+        "before_submit": "upande_scp.serverscripts.common.weather_window.stamp_snapshot",
         # Live Spray Plan Approvals: tell approvers a plan arrived / moved.
         "after_insert": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.after_insert",
         "on_submit": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_submit",
@@ -418,23 +420,12 @@ scheduler_events = {
         "0 22 * * 0": [
             "upande_scp.serverscripts.scouts.greeting.build_lifetime_baseline"
         ],
-        # Daily Scouting & Crop Protection Summary — 17:00 EAT (14:00 UTC)
-        "0 14 * * *": [
-            "upande_scp.serverscripts.reports.send_daily_scouting_report.send_daily_scouting_report"
-        ],
-        # Weekly Trap Scouting Report — Mondays 08:00 EAT (05:00 UTC)
-        "0 5 * * 1": [
-            "upande_scp.serverscripts.reports.send_weekly_trap_report.send_weekly_trap_report"
-        ],
-        # Weekly block report (cumulative per ha vs threshold, with the block
-        # workbook) for block-grown crops, last ISO week — Mondays 07:00 EAT
-        # (04:00 UTC), same clock convention as the entries above
-        "0 4 * * 1": [
-            "upande_scp.serverscripts.reports.block_weekly_email.send_weekly_block_report"
-        ],
-        # KEPHIS FCM Weekly Excel — Tuesdays 08:00
-        "0 8 * * 2": [
-            "upande_scp.serverscripts.reports.send_fcm_weekly_excel_report.send_fcm_weekly_excel_report"
+        # Every configurable report email (daily scouting summary, weekly trap,
+        # coverage, block, spray records, avocado scouts, KEPHIS FCM): one
+        # dispatcher reads each report's frequency / day / time from Settings
+        # (defaults = the old crons, EAT) and sends what is due, once.
+        "*/15 * * * *": [
+            "upande_scp.serverscripts.reports.schedule.dispatch"
         ],
         # Keep the dashboard aggregates warm. The invalidation stamp bumps at
         # most once per DASH_AGG_BUMP_DEBOUNCE (20 min); running every 10 min
@@ -457,8 +448,15 @@ scheduler_events = {
         # Refresh the sprayer register from Employees / teams / logsheets and
         # roll each sprayer's 30-day exposure window forward.
         "upande_scp.serverscripts.sprayers.register.daily",
+        # IT monitor: expire phone events past the retention window (setting
+        # it_event_retention_days, default 60) and refresh stored device statuses.
+        "upande_scp.serverscripts.it_monitor.ingest.daily",
     ],
     "hourly": [
+        # Greenhouse sensors: temperature minus dew point <= 2 C for 2 h raises
+        # one "scout for downy mildew" notice per greenhouse per day. A no-op
+        # on a site without the sensors app.
+        "upande_scp.serverscripts.common.condensation.hourly",
         # Keep the current + previous ISO week of scouting payload warm in Redis
         # all day (per-week cache TTL is 1h; writes bust the active week).
         "upande_scp.serverscripts.scouting.scouting_prewarm.hourly_prewarm",

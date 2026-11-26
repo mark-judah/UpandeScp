@@ -151,11 +151,23 @@ const Teams = lazy(() =>
 const Sprayers = lazy(() =>
   import("@/pages/Sprayers").then((m) => ({ default: m.Sprayers })),
 );
+const Supervisors = lazy(() =>
+  import("@/pages/Supervisors").then((m) => ({ default: m.Supervisors })),
+);
 const Scouts = lazy(() =>
   import("@/pages/Scouts").then((m) => ({ default: m.Scouts })),
 );
+const Biologicals = lazy(() =>
+  import("@/pages/Biologicals").then((m) => ({ default: m.Biologicals })),
+);
+const DewPoint = lazy(() =>
+  import("@/pages/DewPoint").then((m) => ({ default: m.DewPoint })),
+);
 const Coverage = lazy(() =>
   import("@/pages/Coverage").then((m) => ({ default: m.Coverage })),
+);
+const ITMonitor = lazy(() =>
+  import("@/pages/ITMonitor").then((m) => ({ default: m.ITMonitor })),
 );
 // Throwaway POC route — gated on a hash that the normal router doesn't
 // recognise so it never appears in the sidebar. Open with
@@ -203,7 +215,12 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/Teams"),
   () => import("@/pages/Sprayers"),
   () => import("@/pages/Scouts"),
+  () => import("@/pages/Supervisors"),
   () => import("@/pages/Coverage"),
+  () => import("@/pages/DewPoint"),
+  () => import("@/pages/Biologicals"),
+  // Last: only IT staff ever open it.
+  () => import("@/pages/ITMonitor"),
 ];
 
 /**
@@ -332,6 +349,8 @@ function renderView(crop: string, view: View): ReactNode {
       return <Procurement initialCrop={cropName} />;
     case "postponements":
       return <Postponements />;
+    case "biologicals":
+      return <Biologicals initialCrop={cropName} />;
     case "reentry":
       return <Reentry initialCrop={cropName} />;
     case "schedule":
@@ -346,9 +365,17 @@ function renderView(crop: string, view: View): ReactNode {
       return <Sprayers initialCrop={cropName} />;
     case "scouts":
       return <Scouts initialCrop={cropName} />;
+    case "supervisors":
+      return <Supervisors initialCrop={cropName} />;
+    // Scouting ▸ Dew point: greenhouse sensors, condensation (downy mildew) risk.
+    case "dew-point":
+      return <DewPoint initialCrop={cropName} />;
     // Reports ▸ Coverage: the scouting data-quality view.
     case "coverage":
       return <Coverage initialCrop={cropName} />;
+    // Not crop-scoped: the phone fleet (#/it).
+    case "it":
+      return <ITMonitor />;
     // Not crop-scoped: reached from the header bell, not a crop sidebar.
     case "notifications":
       return <Notifications />;
@@ -387,6 +414,7 @@ export function PageFallback({ crop, view }: { crop?: string; view?: View }) {
 /* Full-bleed map pages do not have KPI cards, so PageSkeleton would draw the
  * wrong silhouette and reflow on arrival. */
 const MAP_VIEWS = new Set<View>([
+  "application-plan",
   "scouting-map",
   "observations",
   "traps",
@@ -582,7 +610,7 @@ export function App() {
             const kView = k.slice(sep + 1) as View;
             const active = k === activeKey;
             const fallback =
-              kView === "application-plan" ? (
+              kView === "application-plan" && kCrop !== "avocado" ? (
                 <ApplicationPlanSkeleton />
               ) : (
                 <PageFallback crop={kCrop} view={kView} />

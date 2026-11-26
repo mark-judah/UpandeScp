@@ -43,10 +43,14 @@ export type View =
   | "notifications"
   | "finances"
   | "coverage"
+  | "dew-point"
   | "scouts"
   | "sprayers"
+  | "supervisors"
   | "teams"
-  | "reentry";
+  | "biologicals"
+  | "reentry"
+  | "it";
 
 const KNOWN_VIEWS: ReadonlySet<View> = new Set<View>([
   "notifications",
@@ -78,10 +82,14 @@ const KNOWN_VIEWS: ReadonlySet<View> = new Set<View>([
   "chemical-loaning",
   "finances",
   "coverage",
+  "dew-point",
   "scouts",
   "sprayers",
+  "supervisors",
   "teams",
+  "biologicals",
   "reentry",
+  "it",
 ]);
 
 export const DEFAULT_CROP_SLUG = "rose";
@@ -105,7 +113,7 @@ export function cropDisplayName(slug: string): string {
 }
 
 /** Retired routes and where they live now: the open-field Spray Plan merged into the
- *  Application Plan (spec 2026-10-29). */
+ *  avocado Application Floor Plan. */
 export const VIEW_ALIASES: Readonly<Record<string, View>> = {
   "open-field-plan": "application-plan",
 };
@@ -119,8 +127,8 @@ function parseHash(): Route {
   const parts = raw.split("?")[0].split("/").filter(Boolean);
 
   if (parts.length >= 2) {
-    const raw = parts[1].toLowerCase();
-    const view = VIEW_ALIASES[raw] ?? raw;
+    const rawView = parts[1].toLowerCase();
+    const view = VIEW_ALIASES[rawView] ?? rawView;
     return {
       crop: cropSlug(parts[0]),
       view: isKnownView(view) ? view : DEFAULT_VIEW,
@@ -142,7 +150,11 @@ export function routeCrop(): string {
   return cropDisplayName(parseHash().crop);
 }
 
+/** Views that are not crop-scoped: their hash carries no crop segment (#/it). */
+const CROPLESS_VIEWS: ReadonlySet<View> = new Set<View>(["it"]);
+
 export function routeHash(route: Route): string {
+  if (CROPLESS_VIEWS.has(route.view)) return `#/${route.view}`;
   return `#/${route.crop}/${route.view}`;
 }
 
@@ -152,8 +164,7 @@ export function useRoute(): [Route, (next: Partial<Route>) => void] {
   useEffect(() => {
     // A retired route's link lands on its new page, and the address bar says so.
     const canonical = () => {
-      const r = parseHash();
-      const h = routeHash(r);
+      const h = routeHash(parseHash());
       const raw = (window.location.hash || "").split("?")[0];
       if (raw !== h && Object.keys(VIEW_ALIASES).some((a) => raw.toLowerCase().endsWith(`/${a}`)))
         window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${h}`);

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { tintFor } from "@/components/people/PersonAvatar";
 import { TextSkeleton } from "@/components/Loading";
 import { initialsOf } from "@/lib/scouts-api";
+import { faceThumb } from "@/lib/thumbs";
 
 export interface Fact {
   label: string;
@@ -27,18 +28,21 @@ export function PersonPortrait({
   pill?: string;
   facts: Fact[];
 }) {
-  const [broken, setBroken] = useState(false);
-  const photo = !!image && !broken;
+  // 0 = the thumb, 1 = the original (thumb failed), 2 = no photograph.
+  const [tries, setTries] = useState(0);
+  const photo = !!image && tries < 2;
+  const src = tries === 0 ? faceThumb(image, 240) : image;
   const tone = tintFor(id || name);
   return (
     <div className="flex flex-col gap-4">
       <div className="relative aspect-[4/5] w-full overflow-hidden rounded-[var(--sd-radius-card)] bg-[var(--sd-bg-soft)] shadow-[var(--sd-shadow-1)]">
         {photo ? (
           <img
-            src={image!}
+            src={src!}
             alt={name}
+            decoding="async"
             className="h-full w-full object-cover"
-            onError={() => setBroken(true)}
+            onError={() => setTries((t) => (t === 0 && src !== image ? 1 : 2))}
           />
         ) : (
           <div

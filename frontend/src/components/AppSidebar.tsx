@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   Beaker,
   Bell,
+  Bug,
   CalendarClock,
   CalendarDays,
   CheckSquare,
@@ -11,9 +12,11 @@ import {
   ClipboardList,
   Crosshair,
   Droplets,
+  Thermometer,
   FileText,
   Flame,
   Gauge,
+  Smartphone,
   History,
   Images,
   Layers,
@@ -27,14 +30,16 @@ import {
   Search,
   Network,
   Settings,
+  ShieldCheck,
   ShieldAlert,
-  SprayCan,
   Sprout,
   UserRoundSearch,
+  ClipboardCheck,
   Truck,
   Users,
   Warehouse,
 } from "lucide-react";
+import { SprayerIcon } from "@/components/SprayerIcon";
 import {
   Sidebar,
   SidebarContent,
@@ -129,7 +134,14 @@ const PERSONNEL_SECTION: NavSection = {
       kind: "view",
       view: "sprayers",
       label: "Sprayers",
-      icon: SprayCan,
+      icon: SprayerIcon,
+      requireRoles: SPRAY_PERSONNEL_ROLES,
+    },
+    {
+      kind: "view",
+      view: "supervisors",
+      label: "Supervisors",
+      icon: ClipboardCheck,
       requireRoles: SPRAY_PERSONNEL_ROLES,
     },
     {
@@ -161,6 +173,22 @@ const REENTRY_ITEM: NavItem = {
     "SCP Spray Plan Creator",
     "SCP Spray Plan Approver",
     "SCP Spray Supervisor",
+    "System Manager",
+    "Administrator",
+  ],
+};
+
+// Predator releases and their expected mortality (roses only for now). The roles the
+// server's biologicals.release admits to read.
+const BIOLOGICALS_ITEM: NavItem = {
+  kind: "view",
+  view: "biologicals",
+  label: "Biologicals",
+  icon: Bug,
+  requireRoles: [
+    "SCP Spray Supervisor",
+    "SCP Spray Plan Creator",
+    "SCP General Manager",
     "System Manager",
     "Administrator",
   ],
@@ -229,6 +257,7 @@ const ROSE_NAV: NavSection[] = [
       { kind: "view", view: "observations", label: "Observations", icon: Search },
       { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
       { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
+      { kind: "view", view: "dew-point", label: "Dew point", icon: Thermometer },
       { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
     ],
   },
@@ -261,6 +290,7 @@ const ROSE_NAV: NavSection[] = [
         ],
       },
       REENTRY_ITEM,
+      BIOLOGICALS_ITEM,
       {
         kind: "view",
         view: "creator-stock",
@@ -371,7 +401,7 @@ const AVOCADO_NAV: NavSection[] = [
     label: "Crop Protection",
     items: [
       // One page to observe and plan: the pest map on the left, the blocks and a plan per
-      // block on the right, sent to approval together (the old Spray Plan merged in).
+      // block on the right, sent to approval together (the old Jobsheet + Spray Plan).
       { kind: "view", view: "application-plan", label: "Application Floor Plan", icon: ClipboardList },
       REENTRY_ITEM,
     ],
@@ -494,13 +524,53 @@ const DEFAULT_CROP_NAV: NavSection[] = [
   },
 ];
 
+// IT monitor: the phone fleet. Not crop-scoped, so every crop's rail carries the
+// same section; the roles are the ones serverscripts/it_monitor/dashboard admits.
+export const IT_VIEW_ROLES = ["SCP IT", "System Manager", "SCP General Manager", "Administrator"];
+const IT_SECTION: NavSection = {
+  label: "IT",
+  hideForRoles: [STORE_KEEPER_ROLE],
+  items: [
+    {
+      kind: "view",
+      view: "it",
+      label: "IT monitor",
+      icon: Smartphone,
+      requireRoles: IT_VIEW_ROLES,
+    },
+  ],
+};
+
+// Farm access (who creates plans and who supervises sprays, per farm) is a
+// site-wide admin page. It sits right under Settings wherever a crop's rail has
+// one, and only the roles the backend admits ever see it.
+export const FARM_ACCESS_ITEM: NavItem = {
+  kind: "view",
+  view: "spray-plan-access",
+  label: "Farm access",
+  icon: ShieldCheck,
+  requireRoles: ["SCP General Manager", "System Manager", "Administrator"],
+};
+
+function withFarmAccess(sections: NavSection[]): NavSection[] {
+  return sections.map((sec) => {
+    const at = sec.items.findIndex((it) => it.kind === "view" && it.view === "settings");
+    if (at < 0) return sec;
+    const items = [...sec.items];
+    items.splice(at + 1, 0, FARM_ACCESS_ITEM);
+    return { ...sec, items };
+  });
+}
+
 function navForCrop(crop: string): NavSection[] {
-  if (crop === "rose") return ROSE_NAV;
-  if (crop === "coffee") return COFFEE_NAV;
   // Any other block-grown crop (avocado, pivot vegetables) gets the block nav; the
   // crop's stations decide, not its name.
-  if (isBlockGrown(crop)) return AVOCADO_NAV;
-  return DEFAULT_CROP_NAV;
+  const base =
+    crop === "rose" ? ROSE_NAV
+    : crop === "coffee" ? COFFEE_NAV
+    : isBlockGrown(crop) ? AVOCADO_NAV
+    : DEFAULT_CROP_NAV;
+  return [...withFarmAccess(base), IT_SECTION];
 }
 
 function userHasAnyRole(required: string[] | undefined, userRoles: string[]): boolean {
@@ -571,7 +641,7 @@ export function canOpenView(view: View, crop: string, userRoles: string[]): bool
   //    without this `#/avocado/approvals` stayed open to everyone: the same
   //    hole, one URL along. A rule declared once should not have to be
   //    repeated per crop to keep working.
-  for (const nav of [ROSE_NAV, AVOCADO_NAV, COFFEE_NAV, DEFAULT_CROP_NAV]) {
+  for (const nav of [ROSE_NAV, AVOCADO_NAV, COFFEE_NAV, DEFAULT_CROP_NAV, [IT_SECTION]]) {
     for (const section of nav) {
       for (const item of section.items) {
         if (item.kind !== "view" || item.view !== view) continue;
@@ -595,7 +665,7 @@ export function viewNavMeta(
   view: View,
   crop: string,
 ): { label: string; section: string } | null {
-  for (const nav of [navForCrop(crop), ROSE_NAV, AVOCADO_NAV, COFFEE_NAV, DEFAULT_CROP_NAV]) {
+  for (const nav of [navForCrop(crop), ROSE_NAV, AVOCADO_NAV, COFFEE_NAV, DEFAULT_CROP_NAV, [IT_SECTION]]) {
     for (const section of nav) {
       for (const item of section.items) {
         if (item.kind === "view" && item.view === view) {

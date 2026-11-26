@@ -27,7 +27,7 @@ from urllib.parse import unquote
 import frappe
 from werkzeug.wrappers import Response
 
-WIDTHS = (240, 480, 960, 1600)
+WIDTHS = (96, 240, 480, 960, 1600)  # 96: people avatars (a 40 px circle at 2x)
 QUALITY = 70
 PUBLIC_DIR = "scp_thumbs"
 MAX_PIXELS = 100_000_000
@@ -165,4 +165,26 @@ def backfill(limit: int = 0, widths=(480, 960)):
             except Exception:
                 failed += 1
     print(f"thumbs built or present: {done}, skipped: {failed}")
+    return {"built": done, "skipped": failed}
+
+
+def backfill_people(widths=(96, 480)):
+    """Pre-build the avatar (96) and portrait (480) thumbs of every Employee photo, so
+    the people / KPI pages never wait on a first render. Safe to re-run (built ones
+    are skipped).
+
+    bench --site <site> execute upande_scp.serverscripts.common.thumbs.backfill_people
+    """
+    srcs = frappe.db.sql_list(
+        "SELECT DISTINCT image FROM `tabEmployee` WHERE IFNULL(image,'') LIKE '/%%files/%%'"
+    )
+    done = failed = 0
+    for src in srcs:
+        for w in widths:
+            try:
+                ensure_thumb(clean_src(src), clean_width(w), src.startswith("/private/"))
+                done += 1
+            except Exception:
+                failed += 1
+    print(f"people thumbs built or present: {done}, skipped: {failed}")
     return {"built": done, "skipped": failed}

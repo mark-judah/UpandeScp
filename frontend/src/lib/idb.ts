@@ -116,7 +116,7 @@ function toCoord(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function normalize(e: Record<string, any>): IdbEntry {
+export function normalize(e: Record<string, any>): IdbEntry {
   return {
     ...e,
     name: String(e.name),

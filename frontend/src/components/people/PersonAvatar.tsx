@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { initialsOf } from "@/lib/scouts-api";
 import { cn } from "@/lib/utils";
+import { faceThumb } from "@/lib/thumbs";
 
 export function tintFor(key: string): string {
   const tints = [
@@ -33,8 +34,10 @@ export function PersonAvatar({
   size?: number;
   className?: string;
 }) {
-  const [broken, setBroken] = useState(false);
-  const photo = !!image && !broken;
+  // 0 = the thumb, 1 = the original (thumb failed), 2 = initials.
+  const [tries, setTries] = useState(0);
+  const photo = !!image && tries < 2;
+  const src = tries === 0 ? faceThumb(image, size) : image;
   return (
     <span
       className={cn(
@@ -45,7 +48,14 @@ export function PersonAvatar({
       aria-hidden
     >
       {photo ? (
-        <img src={image!} alt="" className="h-full w-full object-cover" onError={() => setBroken(true)} />
+        <img
+          src={src!}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+          onError={() => setTries((t) => (t === 0 && src !== image ? 1 : 2))}
+        />
       ) : (
         <span
           className="flex h-full w-full items-center justify-center font-semibold text-white"

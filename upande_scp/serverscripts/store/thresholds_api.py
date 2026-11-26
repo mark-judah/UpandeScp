@@ -141,13 +141,35 @@ def _week_worst_per_ha(crop: str) -> dict:
         return {}
 
 
+#: Band switches on the row's count / percentage bands, and the per-ha band fields
+#: (High is PER_HA_FIELD). payload key -> (column, default when NULL).
+_ON = {"low_on": ("low_enabled", True), "moderate_on": ("moderate_enabled", True), "high_on": ("high_enabled", True)}
+_PER_HA = {
+    "per_ha_low": ("per_ha_low_threshold", None),
+    "per_ha_moderate": ("per_ha_moderate_threshold", None),
+    "per_ha_low_on": ("per_ha_low_enabled", False),
+    "per_ha_moderate_on": ("per_ha_moderate_enabled", False),
+    "per_ha_high_on": ("per_ha_high_enabled", True),
+}
+
+
+def _opt_cols(doctype: str, mapping: dict) -> str:
+    """Select-list for the columns of ``mapping`` that exist, NULL for those that do not."""
+    return ", ".join(
+        f"`{col}` AS `{key}`" if frappe.db.has_column(doctype, col) else f"NULL AS `{key}`"
+        for key, (col, _d) in mapping.items()
+    )
+
+
 def _filter_rows(crop: str, doctype: str, child: str, obs_col: str, kind: str, per_ha: dict | None = None) -> list:
     """``per_ha`` is None for a crop with no per-ha line, else this week's worst figures."""
     ha_col = PER_HA_FIELD if per_ha is not None and frappe.db.has_column(doctype, PER_HA_FIELD) else "0"
+    on_cols = _opt_cols(doctype, _ON)
+    ha_cols = _opt_cols(doctype, _PER_HA) if per_ha is not None else ", ".join(f"NULL AS `{k}`" for k in _PER_HA)
     measure_col = "measure" if frappe.db.has_column(doctype, "measure") else "'Percentage'"
     parents = frappe.db.sql(
         f"""
-        SELECT name, `{obs_col}` AS obs, {measure_col} AS measure, {ha_col} AS per_ha_line,
+        SELECT name, `{obs_col}` AS obs, {measure_col} AS measure, {ha_col} AS per_ha_line, {on_cols}, {ha_cols},
                low_threshold, moderate_threshold, high_threshold
         FROM `tab{doctype}`
         WHERE crop_scouted = %(crop)s
@@ -194,9 +216,18 @@ def _filter_rows(crop: str, doctype: str, child: str, obs_col: str, kind: str, p
             }
             for s in by_parent.get(r["name"], [])
         ]
-        row_invalid = not B.bands_ascending(
+        # Judged on the bands that are switched on: a disabled band's value is kept but ignored.
+        on = {k: B.is_on(r[k], d) for k, (_c, d) in _ON.items()}
+        row_invalid = not B.bands_ascending(*B.effective_bands(
             r["low_threshold"], r["moderate_threshold"], r["high_threshold"],
-        )
+            on["low_on"], on["moderate_on"], on["high_on"],
+        ))
+        ha_on = {k: B.is_on(r[k], d) for k, (_c, d) in _PER_HA.items() if k.endswith("_on")}
+        if per_ha is not None:
+            row_invalid = row_invalid or not B.bands_ascending(*B.effective_bands(
+                r["per_ha_low"], r["per_ha_moderate"], r["per_ha_line"],
+                ha_on["per_ha_low_on"], ha_on["per_ha_moderate_on"], ha_on["per_ha_high_on"],
+            ))
         out.append({
             "row": r["name"],
             obs_col: r["obs"],
@@ -205,10 +236,14 @@ def _filter_rows(crop: str, doctype: str, child: str, obs_col: str, kind: str, p
             "low": _f(r["low_threshold"]),
             "moderate": _f(r["moderate_threshold"]),
             "high": _f(r["high_threshold"]),
+            **on,
             "invalid": row_invalid or any(s["invalid"] for s in stage_rows),
             "stages": stage_rows,
             **({
                 "cumulative_per_ha": _f(r["per_ha_line"]),
+                "per_ha_low": _f(r["per_ha_low"]),
+                "per_ha_moderate": _f(r["per_ha_moderate"]),
+                **ha_on,
                 "week_per_ha": per_ha.get((kind, r["obs"])),
             } if per_ha is not None else {}),
         })
@@ -306,8 +341,21 @@ def _validate(payload: dict, crop: str | None = None) -> None:
                 errors.append(f"{label}: unknown measure {measure}.")
             elif measure == B.COUNT and not B.count_allowed(kind, reading_types.get(r["row"])):
                 errors.append(f"{label}: Count needs a stage scouts record as a number.")
-            if not B.bands_ascending(r.get("low"), r.get("moderate"), r.get("high")):
+            if not B.bands_ascending(*B.effective_bands(
+                r.get("low"), r.get("moderate"), r.get("high"),
+                r.get("low_on"), r.get("moderate_on"), r.get("high_on"),
+            )):
                 errors.append(f"{label}: bands must rise, Low < Moderate < High.")
+            if "cumulative_per_ha" in r and not B.bands_ascending(*B.effective_bands(
+                r.get("per_ha_low"), r.get("per_ha_moderate"), r.get("cumulative_per_ha"),
+                B.is_on(r.get("per_ha_low_on"), False), B.is_on(r.get("per_ha_moderate_on"), False),
+                r.get("per_ha_high_on"),
+            )):
+                errors.append(f"{label}: per hectare bands must rise, Low < Moderate < High.")
+            for fk in ("per_ha_low", "per_ha_moderate"):
+                problem = _per_ha_problem(r.get(fk)) if fk in r else ""
+                if problem:
+                    errors.append(f"{label}: {problem}")
             problem = _per_ha_problem(r.get("cumulative_per_ha")) if "cumulative_per_ha" in r else ""
             if problem:
                 errors.append(f"{label}: {problem}")
@@ -356,9 +404,15 @@ def save_thresholds(crop: str, payload: str | dict) -> dict:
             }
             if "measure" in r:
                 values["measure"] = r["measure"] or B.PERCENTAGE
+            for fk, (col, _d) in _ON.items():
+                if fk in r and frappe.db.has_column(doctype, col):
+                    values[col] = 1 if r[fk] else 0
             # Only a block-grown crop has the line; a stray key on a rose row is ignored.
             if per_ha_crop and "cumulative_per_ha" in r and frappe.db.has_column(doctype, PER_HA_FIELD):
                 values[PER_HA_FIELD] = _f(r.get("cumulative_per_ha"))
+                for fk, (col, default) in _PER_HA.items():
+                    if fk in r and frappe.db.has_column(doctype, col):
+                        values[col] = (1 if r[fk] else 0) if default is not None else _f(r[fk])
             frappe.db.set_value(doctype, r["row"], values, update_modified=True)
             updated[key] += 1
             for s in r.get("stages") or []:

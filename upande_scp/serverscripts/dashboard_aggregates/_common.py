@@ -10,6 +10,7 @@ import re
 
 import frappe
 
+from upande_scp.serverscripts.common.place_filter import parse_names
 from upande_scp.serverscripts.common import crop_catalog
 from upande_scp.serverscripts.common import stage_roles
 from upande_scp.serverscripts.common import threshold_bands as B
@@ -55,11 +56,22 @@ def resolve_greenhouse_scope(
     - explicit greenhouse wins → [greenhouse]
     - farm without greenhouse → farms_map[farm] (empty list if farm unknown)
     - both empty → None (i.e. no greenhouse filter)
+
+    ``greenhouse`` and ``farm`` may each name several (a JSON list, see
+    ``common.place_filter.parse_names``): several houses → those houses; several
+    farms → the union of their houses.
     """
-    if greenhouse:
-        return [greenhouse]
-    if farm:
-        return list(farms_map.get(farm, []))
+    houses = parse_names(greenhouse)
+    if houses:
+        return houses
+    farms = parse_names(farm)
+    if farms:
+        out: list = []
+        for f in farms:
+            for h in farms_map.get(f, []):
+                if h not in out:
+                    out.append(h)
+        return out
     return None
 
 
@@ -207,10 +219,16 @@ def _load_kind(out: dict, crop: str, *, parent_table: str, child_table: str, obs
     stage children comes back once with every ``s_*`` column NULL; that is not a
     stage entry. Count is honoured only for a pest with a counted stage (D1)."""
     measure_col = "pf.measure" if frappe.db.has_column(parent_table, "measure") else "'Percentage'"
+    # Band switches (low / moderate / high on the row); a site without the columns,
+    # or a row saved before them, has every band on.
+    on_cols = ", ".join(
+        f"pf.{c} AS {c}" if frappe.db.has_column(parent_table, c) else f"NULL AS {c}"
+        for c in ("low_enabled", "moderate_enabled", "high_enabled")
+    )
     rows = frappe.db.sql(
         f"""
         SELECT pf.name AS row_name, pf.`{obs_col}` AS obs, {measure_col} AS measure,
-               pf.low_threshold, pf.moderate_threshold, pf.high_threshold,
+               pf.low_threshold, pf.moderate_threshold, pf.high_threshold, {on_cols},
                s.stage AS s_stage, s.reading_type AS s_rt, s.low_threshold AS s_low,
                s.moderate_threshold AS s_mod, s.high_threshold AS s_high
         FROM `tab{parent_table}` pf
@@ -242,11 +260,16 @@ def _load_kind(out: dict, crop: str, *, parent_table: str, child_table: str, obs
             row_measure = B.PERCENTAGE
         shared = {"row_measure": row_measure, "reading_types": reading_types}
 
-        if _usable(head["low_threshold"], head["moderate_threshold"], head["high_threshold"]):
+        # A switched-off band is zeroed, i.e. skipped when judging; all three off = no spec.
+        h_low, h_mod, h_high = B.effective_bands(
+            head["low_threshold"], head["moderate_threshold"], head["high_threshold"],
+            head.get("low_enabled"), head.get("moderate_enabled"), head.get("high_enabled"),
+        )
+        if _usable(h_low, h_mod, h_high):
             out[(kind, obs, "")] = {
-                "low":  float(head["low_threshold"] or 0),
-                "mod":  float(head["moderate_threshold"] or 0),
-                "high": float(head["high_threshold"] or 0),
+                "low":  h_low,
+                "mod":  h_mod,
+                "high": h_high,
                 "measure": row_measure,
                 "count_stages": counted,
                 "count_weights": _count_weights(crop, obs, counted) if kind == "pest" else (),

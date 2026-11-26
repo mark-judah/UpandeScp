@@ -1,9 +1,11 @@
-"""Report sender suggestion and per-company resolution. Pure."""
+"""Report sender suggestion and the weekly greenhouse coverage rows. Pure."""
 
 import unittest
+from datetime import date
 from unittest import mock
 
 from upande_scp.serverscripts.reports import report_sender as R
+from upande_scp.serverscripts.reports import send_weekly_coverage_report as C
 
 
 def acct(name, last_hour=0, queued=0, failed=0, is_default=0):
@@ -74,6 +76,36 @@ class TestReportSenderPerCompany(unittest.TestCase):
             self.assertEqual(R.sender_for_farms(["F1", "F2"]), "Roses Co")
             self.assertEqual(R.sender_for_farms(["F1", "F3"]), "DEFAULT")
             self.assertEqual(R.sender_for_farms([]), "DEFAULT")
+
+
+class TestCoverageRows(unittest.TestCase):
+    MON = date(2026, 10, 5)
+
+    def test_rows(self):
+        week = [
+            {"station": "GH 1", "scout": "E1", "day": date(2026, 10, 5), "n": 30},
+            {"station": "GH 1", "scout": "E2", "day": date(2026, 10, 7), "n": 50},
+            {"station": "GH 1", "scout": "E1", "day": date(2026, 10, 7), "n": 5},
+            {"station": "Elsewhere", "scout": "E1", "day": date(2026, 10, 6), "n": 9},
+        ]
+        rows = C.build_rows(
+            ["GH 1", "GH 2", "GH 3"], self.MON, week,
+            {"GH 2": date(2026, 9, 28)}, {"E1": "Ann", "E2": "Ben"},
+        )
+        # Unscouted first, then by name; a house off the farm list is ignored.
+        self.assertEqual([r["station"] for r in rows], ["GH 2", "GH 3", "GH 1"])
+        gh1 = rows[2]
+        self.assertTrue(gh1["scouted"])
+        self.assertEqual(gh1["days"], [0, 2])
+        self.assertEqual(gh1["entries"], 85)
+        self.assertEqual(gh1["scouts"], [{"name": "Ben", "entries": 50}, {"name": "Ann", "entries": 35}])
+        self.assertEqual(rows[0]["last_seen"], date(2026, 9, 28))
+        self.assertIsNone(rows[1]["last_seen"])
+
+    def test_last_week_start_is_previous_monday(self):
+        self.assertEqual(C.last_week_start("2026-10-28"), date(2026, 10, 19))
+        self.assertEqual(C.last_week_start("2026-10-26"), date(2026, 10, 19))
+        self.assertEqual(C.last_week_start("2026-10-25"), date(2026, 10, 12))
 
 
 if __name__ == "__main__":

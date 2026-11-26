@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* The app has one (light) theme. Tailwind v4's default `dark:` follows the OS
+   (prefers-color-scheme), so on a laptop in dark mode every `dark:` colour fired
+   over the light page: pale amber text on cream, unreadable. Tie `dark:` to an
+   explicit .dark / data-theme="dark" instead, which the app never sets. */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
 /* Self-hosted Poppins (latin subset) — bundled by Vite from src/assets/fonts
    and served same-origin. Local @font-face url()s survive the build; an
    external @import does NOT (Tailwind v4 / Lightning CSS drops it), which is

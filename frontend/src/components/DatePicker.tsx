@@ -21,6 +21,10 @@ export interface DatePickerProps {
    * dropdowns on form pages (see the Application Plan scheduling row).
    */
   variant?: "pill" | "field";
+  /** YYYY-MM-DD; days before it are disabled (e.g. no planning in the past). */
+  minDate?: string;
+  /** YYYY-MM-DD; days after it are disabled (e.g. the planning window). */
+  maxDate?: string;
 }
 
 /** Borderless soft-shadow chip — the app-wide default look. */
@@ -44,6 +48,8 @@ export function DatePicker({
   className,
   disabled,
   variant = "pill",
+  minDate,
+  maxDate,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   const date = useMemo(() => (value ? parseYmd(value) : undefined), [value]);
@@ -71,10 +77,23 @@ export function DatePicker({
           {display}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent
+        role="dialog"
+        aria-label={`${label || "Date"} picker`}
+        className="w-auto max-w-[calc(100vw-1rem)] p-0"
+        align="start"
+      >
         <Calendar
           mode="single"
           selected={date}
+          disabled={
+            minDate || maxDate
+              ? [
+                  ...(minDate ? [{ before: parseYmd(minDate) }] : []),
+                  ...(maxDate ? [{ after: parseYmd(maxDate) }] : []),
+                ]
+              : undefined
+          }
           onSelect={(d) => {
             if (d) {
               onChange(ymd(d));

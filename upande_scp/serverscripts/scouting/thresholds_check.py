@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo
 import frappe
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope, notifications
+from upande_scp.serverscripts.common.place_filter import parse_names
 from upande_scp.serverscripts.common import prevalence as P
 from upande_scp.serverscripts.common import threshold_bands as B
 from upande_scp.serverscripts.dashboard_aggregates import _common
@@ -799,16 +800,21 @@ def open_alerts(crop: str, farm: str | None = None, greenhouse: str | None = Non
     crop_scope.assert_crop(crop)
     farms = crop_scope.scoped_farms(crop)
     filters = {"crop": crop, "status": ["in", list(OPEN_STATES)]}
-    if farm:
-        if farms is not None and farm not in farms:
-            return []
-        filters["farm"] = farm
+    # farm / greenhouse each take one name or several (JSON list / comma names).
+    want_farms = parse_names(farm)
+    if want_farms:
+        if farms is not None:
+            want_farms = [f for f in want_farms if f in farms]
+            if not want_farms:
+                return []
+        filters["farm"] = want_farms[0] if len(want_farms) == 1 else ["in", want_farms]
     elif farms is not None:
         if not farms:
             return []
         filters["farm"] = ["in", sorted(farms)]
-    if greenhouse:
-        filters["warehouse"] = greenhouse
+    houses = parse_names(greenhouse)
+    if houses:
+        filters["warehouse"] = houses[0] if len(houses) == 1 else ["in", houses]
     rows = frappe.get_all(DOCTYPE, filters=filters, fields=ALERT_FIELDS, 
                           limit_page_length=0)   # no cap: it would cut before the severity sort
     station = _common.station_word(crop)
@@ -892,11 +898,13 @@ def _per_ha_figures(crop, houses, to_date) -> dict:
                 continue
             thr = f["threshold_per_ha"]
             value = f["per_ha"]
-            band = None if (value is None or not thr) else ("high" if value >= thr else "")
+            spec = f.get("per_ha_bands") or ({"high": thr} if thr else None)
+            band = None if (value is None or not spec) else B.band_of(
+                value, spec.get("low"), spec.get("mod"), spec.get("high"))
             per[f["observation"]] = {
                 "measure": B.PER_HA, "unit": B.PER_HA_UNIT, "value": value, "margin": None,
                 "reliability": "Good", "sections_scouted": 0, "sections_total": 0,
-                "band": band, "action": B.SPRAY_ADVISED if band == "high" else None,
+                "band": band, "action": B.action_for(band, "Good"),
                 "week": C.iso_label(spans[i][0]), "threshold": thr or None, "area_ha": f["area_ha"],
                 "no_area": value is None,
             }

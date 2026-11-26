@@ -13,6 +13,13 @@ const data = (entries: any[]) => ({ entries }) as any;
 const col = (o: { name: string }) => ({ FCM: "#dc2626", Thrips: "#2563eb", Rust: "#c8a165" } as any)[o.name];
 
 describe("multi-colour overview", () => {
+  it("uses the one band left when the others are switched off", () => {
+    const top = scaleCuts(100, { measure: "Count", low: 0, moderate: 0, high: 12, unit: "per tree" } as any);
+    expect(top).toEqual({ moderate: 12, high: 12, fromThreshold: true });
+    const lowHigh = scaleCuts(100, { measure: "Count", low: 3, moderate: 0, high: 12, unit: "per tree" } as any);
+    expect(lowHigh).toEqual({ moderate: 3, high: 12, fromThreshold: true });
+  });
+
   it("colours each tree by its dominant observation", () => {
     const d = data([e("t1", [["FCM", 5], ["Thrips", 2]]), e("t2", [["Thrips", 4]]), e("t3", [], ["Rust"])]);
     const dom = dominantPerUnit(d);

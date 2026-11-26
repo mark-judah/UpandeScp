@@ -43,7 +43,7 @@ export interface SprayPlanSettings {
   auto_cancel_enabled: number;
   auto_cancel_apply_to_backlog: number;
   auto_cancel_dormant_days: number;
-  /** A plan reserves chemical stock only within this many days of its planned start. */
+  /** A plan holds its chemicals this many days after it is planned (also the planning window). */
   reservation_window_days: number;
   /** Read-only — stamped server-side when auto-cancel is first enabled. */
   auto_cancel_activated_on: string;
@@ -64,6 +64,15 @@ export interface SprayPlanSettings {
   crew_leave_check: "Off" | "Warn" | "Block";
   /** 1 = a crew member also needs an IN check-in on the spray date. */
   crew_require_checkin: number;
+  /**
+   * Does each spray supervisor on a plan hold the SCP Spray Supervisor role on their
+   * user? Off: no check. Warn (blank reads as Warn): saved with a message. Block: refused.
+   */
+  spray_supervisor_role_check: "Off" | "Warn" | "Block";
+  /** Plans saved with no spray team at all. Blank reads as Block. */
+  spray_plan_requires_team: "Off" | "Warn" | "Block";
+  /** A spray cannot start while a member has no check-in today. Blank reads as Off. */
+  spray_checkin_check: "Off" | "Warn" | "Block";
   loaning_enabled: number;
   /**
    * OFF (default): each farm's proportional share of a chemical purchase is
@@ -76,8 +85,18 @@ export interface SprayPlanSettings {
   loaning_timeout_hours: number;
   progress_email_enabled: number;
   progress_email_hour: number;
-  /** Email Account every SCP report, digest and notification email is sent from when a company has no row. "" = the site's default outgoing account. */
+  /** Email Account every SCP report, digest and notification email is sent from. "" = the site's default outgoing account. */
   report_email_account: string;
+  /** Weekly emails: on/off and the weekday each goes out (Monday..Sunday). */
+  spray_records_email_enabled?: number;
+  spray_records_email_day?: string;
+  avocado_scout_email_enabled?: number;
+  avocado_scout_email_day?: string;
+  /** Every report email's schedule (farm clock, EAT). The server fills defaults = the old crons. */
+  report_email_schedule?: Record<string, ReportSchedule>;
+  /** ISO local time each report last went out / is next due. Read-only. */
+  report_email_last_sent?: Record<string, string>;
+  report_email_next?: Record<string, string | null>;
   /** One sending account per company; a company with no row uses report_email_account. */
   report_sender_accounts?: ReportSenderRow[];
   /**
@@ -104,6 +123,18 @@ export interface SprayPlanSettings {
   csu_scan_verification: "labels" | "tick";
   allowed_farms: { farm: string }[];
   exclude_keywords: { keyword: string }[];
+}
+
+export type ReportFrequency = "Daily" | "Weekly" | "Every N days" | "Monthly";
+
+export interface ReportSchedule {
+  enabled: number;
+  frequency: ReportFrequency;
+  weekdays: string[];
+  /** HH:MM on the farm clock (EAT). */
+  time: string;
+  interval_days: number;
+  month_day: number;
 }
 
 export interface FarmCoord {
@@ -262,6 +293,11 @@ export interface ChemicalRow {
   ghs: string[];
   targets: ChemicalTarget[];
   active_ingredients: string[];
+  /** Per-ingredient concentration (drives the logsheet's % a.i and total a.i). */
+  active_ingredient_rows?: { ingredient: string; concentration: number; unit: string }[];
+  /** Fairtrade Hazardous Materials List category. */
+  custom_fairtrade_hml?: string | null;
+  custom_phi_days?: number | null;
 }
 
 export interface ChemicalsResponse {
@@ -303,7 +339,9 @@ export interface SaveChemicalPayload {
   irac_moa?: string;
   ghs_description?: string;
   targets?: ChemicalTarget[];
-  active_ingredients?: string[];
+  active_ingredients?: (string | { ingredient: string; concentration?: number | string; unit?: string })[];
+  fairtrade_hml?: string;
+  phi_days?: number;
 }
 
 export async function saveChemical(
@@ -397,4 +435,33 @@ export async function saveCropSettings(
     crop,
     payload: JSON.stringify(values),
   });
+}
+
+// ── Chemical setup worklist ───────────────────────────────────────────────
+// Chemicals actually sprayed lately whose master data is incomplete.
+
+export interface ChemicalSetupRow {
+  item_code: string;
+  item_name: string;
+  product: string | null;
+  type?: string | null;
+  times_sprayed: number;
+  gaps: string[];
+  no_product: number;
+}
+
+export interface ChemicalSetupResponse {
+  days: number;
+  chemicals_used: number;
+  with_gaps: number;
+  counts: Record<string, number>;
+  labels: Record<string, string>;
+  rows: ChemicalSetupRow[];
+}
+
+export async function fetchChemicalSetup(days = 90): Promise<ChemicalSetupResponse> {
+  return call<ChemicalSetupResponse>(
+    "upande_scp.serverscripts.spray_plan_creator.chemical_setup.get_chemical_setup",
+    { days },
+  );
 }

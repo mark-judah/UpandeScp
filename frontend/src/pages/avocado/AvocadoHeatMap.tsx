@@ -16,6 +16,7 @@
  *
  * The plans it creates are ordinary draft Work Orders, one per block (create_draft_plans_batch).
  */
+import { parseNames } from "@/lib/places";
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { ChevronDown, Layers } from "lucide-react";
@@ -54,6 +55,8 @@ import { unitKey } from "@/lib/unit-key";
 import { triadObsColors } from "@/lib/triad-colors";
 import { ObservationMultiPicker, obsOptionKey as obsKey } from "@/components/ObservationMultiPicker";
 import { computeMultiField, rankBlocks, type MultiField } from "@/lib/pest-heat-multi";
+import { sliceByWeek, weekLabel } from "@/lib/heat-weeks";
+import { HeatTimeline, HeatTimelineOpener, useHeatPlayback } from "@/components/maps/HeatTimeline";
 import { multiUnitColors } from "@/lib/triad-multi";
 import { addFieldLayers, blockColors, paintFieldColors, pointFeatures, setFieldVisibility } from "../maps/field-layers";
 import { addTrapMarkers, drawTrapUnits, flyToTrap } from "../maps/trap-layers";
@@ -116,10 +119,11 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     // Crop-scoped, a week per request: open on the last quarter, widen with the range.
     ...lastMonthsRange(BLOCK_MAP_MONTHS),
   }));
+  const ghList = useMemo(() => parseNames(filters.greenhouse), [filters.greenhouse]);
   const { data, loading, progress, error } = useScouting({
     from: filters.from,
     to: filters.to,
-    greenhouse: filters.greenhouse === ALL ? undefined : filters.greenhouse,
+    greenhouses: ghList.length ? ghList : undefined,
     crop: filters.crop,
   });
 
@@ -179,7 +183,9 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   // Rows and hexagons: compact, versioned, cached locally; drawn only once zoomed in.
   useEffect(() => {
     let alive = true;
-    fetchFieldLayers(filters.farm === ALL ? "" : filters.farm)
+    // The field-layer endpoint takes one farm or all; several farms load all and the map scopes them.
+    const farms = parseNames(filters.farm);
+    fetchFieldLayers(farms.length === 1 ? farms[0] : "")
       .then((r) => alive && setField(r))
       .catch(() => alive && setField(null));
     return () => {
@@ -232,6 +238,55 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, selected, styles, traps, obsColor, pestColor, diseaseColor]);
   const heat = fieldResult?.kind === "ok" ? fieldResult : null;
+
+  // Week-by-week playback: one field per scouted week, all on the window's grid,
+  // eased from one week into the next. Worked out only once it is opened, a few
+  // weeks per tick so the page stays responsive.
+  const [timeline, setTimeline] = useState(false);
+  const [weekFrames, setWeekFrames] = useState<{
+    labels: string[];
+    rgba: Uint8ClampedArray[];
+    stats: Array<{ samples: number; hits: number }>;
+  } | null>(null);
+  const [weekProgress, setWeekProgress] = useState<string | null>(null);
+  useEffect(() => {
+    setWeekFrames(null);
+    if (!timeline || !data || !styles || !heat || !selected.length) return;
+    const weeks = sliceByWeek(data.entries);
+    const size = heat.grid.cols * heat.grid.rows * 4;
+    const out = { labels: [] as string[], rgba: [] as Uint8ClampedArray[], stats: [] as Array<{ samples: number; hits: number }> };
+    let i = 0;
+    let cancelled = false;
+    const step = () => {
+      if (cancelled) return;
+      const end = Math.min(weeks.length, i + 3);
+      for (; i < end; i++) {
+        const w = weeks[i];
+        const f =
+          selected.length === 1
+            ? computeField(w.entries, selected[0], styles.smear, traps, blockTag, [obsColor, obsColor, obsColor], FIELD_ALPHAS, data.entries)
+            : computeMultiField(w.entries, selected, styles.smear, traps, blockTag, (o) => colorOfObs(o), NO_OBS, FIELD_ALPHAS, data.entries);
+        const ok = f.kind === "ok" && f.rgba.length === size;
+        out.labels.push(weekLabel(w.start));
+        out.rgba.push(ok ? f.rgba : new Uint8ClampedArray(size));
+        out.stats.push(ok ? { samples: f.samples, hits: f.hits } : { samples: 0, hits: 0 });
+      }
+      if (i < weeks.length) {
+        setWeekProgress(`Preparing weeks ${i} / ${weeks.length}`);
+        timer = window.setTimeout(step, 0);
+      } else {
+        setWeekProgress(null);
+        setWeekFrames(out);
+      }
+    };
+    let timer = window.setTimeout(step, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setWeekProgress(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeline, data, styles, heat, selected, traps, obsColor, pestColor, diseaseColor]);
   const multiHeat = heat && "share" in heat ? (heat as Extract<MultiField, { kind: "ok" }>) : null;
   const solidEntries = useMemo(
     () => (data && styles ? data.entries.filter((e) => e.block && styles.solid.has(e.block)) : []),
@@ -322,6 +377,8 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   pickedRef.current = picked;
   const plannableRef = useRef(plannable);
   plannableRef.current = plannable;
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
 
@@ -383,6 +440,15 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
 
   // ---------------------------------------------------------------- map layers
 
+  const playback = useHeatPlayback(
+    mapRef.current,
+    mapReady,
+    timeline ? (weekFrames?.rgba ?? null) : null,
+    heat?.grid ?? null,
+    { below: "tree-dots", replaces: "heat" },
+  );
+  const weekStat = timeline && weekFrames ? weekFrames.stats[playback.idx] : null;
+
   // The smear: the IDW grid as a canvas image over its bounding box, under the tree dots.
   useEffect(() => {
     const map = mapRef.current;
@@ -414,7 +480,8 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
       );
     } else {
       src.updateImage({ url, coordinates });
-      map.setLayoutProperty("heat", "visibility", "visible");
+      // The weekly playback draws its own layer in this one's place while it is open.
+      map.setLayoutProperty("heat", "visibility", timelineRef.current ? "none" : "visible");
     }
   }, [heat, mapReady]);
 
@@ -551,7 +618,8 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !blocks) return;
-    const feats = filters.farm === ALL ? blocks.features : blocks.features.filter((f) => f.properties?.farm === filters.farm);
+    const farms = parseNames(filters.farm);
+    const feats = !farms.length ? blocks.features : blocks.features.filter((f) => farms.includes(String(f.properties?.farm ?? "")));
     const b = boundsOf(feats.length ? feats : blocks.features);
     if (b) map.fitBounds(b, { padding: 60, duration: 800 });
   }, [blocks, mapReady, filters.farm]);
@@ -699,12 +767,31 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
           <MapKpiPill>
             {first ? (
               <TextSkeleton width="24ch" />
+            ) : weekStat ? (
+              `${weekFrames!.labels[playback.idx]} · ${weekStat.samples} samples (${weekStat.hits} with ${obsLabel || "it"})`
             ) : heat ? (
               `${heat.samples} samples (${heat.hits} with ${obsLabel || "it"}${heat.traps ? `, ${heat.traps} traps` : ""})${view3d ? ` · ${spheres.length} spheres` : ""}`
             ) : (
               `${unitTones.size} units scouted${view3d ? ` · ${spheres.length} spheres` : ""}`
             )}
           </MapKpiPill>
+
+          {heat && !timeline && <HeatTimelineOpener onOpen={() => setTimeline(true)} />}
+          {timeline && (
+            <HeatTimeline
+              labels={weekFrames?.labels ?? []}
+              idx={playback.idx}
+              playing={playback.playing}
+              onPlay={playback.play}
+              onPause={playback.pause}
+              onSeek={playback.seek}
+              onClose={() => {
+                playback.pause();
+                setTimeline(false);
+              }}
+              note={weekProgress ?? (weekFrames && !weekFrames.labels.length ? "No scouted weeks" : undefined)}
+            />
+          )}
 
           {detail?.kind === "trap" ? (
             <TrapReadingCard

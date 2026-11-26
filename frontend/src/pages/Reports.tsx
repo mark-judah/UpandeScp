@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PlaceMultiPicker } from "@/components/PlaceMultiPicker";
+import { EMPTY_PLACE_SET, encodeNames, isEmptyPlaceSet, type PlaceSet } from "@/lib/places";
 import {
   Mail,
   Download,
@@ -25,6 +27,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/PageHeader";
 import { BlockWeeklyReport } from "./BlockWeeklyReport";
+import { WeeklyEmailCards } from "@/components/WeeklyEmailCards";
 import { LoadingStrip } from "@/components/LoadingStrip";
 import { TextSkeleton } from "@/components/Loading";
 import { call } from "@/lib/frappe";
@@ -32,6 +35,25 @@ import { cropProfile, useCropProfiles } from "@/lib/crop-profile";
 import { cropSlug } from "@/lib/router";
 import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+
+/** One download per farm: a plain navigation would keep only the last, so each goes
+ *  through its own hidden link a moment apart. */
+function downloadEach(farms: string[], url: (farm: string) => string) {
+  if (farms.length === 1) {
+    window.location.href = url(farms[0]);
+    return;
+  }
+  farms.forEach((f, i) =>
+    window.setTimeout(() => {
+      const a = document.createElement("a");
+      a.href = url(f);
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, i * 700),
+  );
+}
 
 type Status = { kind: "ok" | "err"; text: string } | null;
 
@@ -93,6 +115,16 @@ const REPORTS: ReportSpec[] = [
       "/api/method/upande_scp.serverscripts.reports.send_weekly_trap_report.download_weekly_pdf",
   },
   {
+    key: "weekly_coverage",
+    title: "Weekly Greenhouse Coverage",
+    description:
+      "Last week, house by house: was it scouted, on which days, and by whom. Unscouted houses are listed first — emailed every Monday morning, or trigger now.",
+    emailMethod:
+      "upande_scp.serverscripts.reports.send_weekly_coverage_report.trigger_coverage_email",
+    downloadUrl: () =>
+      "/api/method/upande_scp.serverscripts.reports.send_weekly_coverage_report.download_coverage_pdf",
+  },
+  {
     key: "fcm",
     title: "KEPHIS FCM Weekly",
     description:
@@ -118,9 +150,19 @@ export function Reports({ initialCrop }: { initialCrop?: string } = {}) {
   useCropProfiles();
   const profile = cropProfile(cropSlug(initialCrop || ""));
   if (profile?.block_grown) {
-    return <BlockWeeklyReport crop={profile.crop} />;
+    return (
+      <>
+        <BlockWeeklyReport crop={profile.crop} />
+        <WeeklyEmailCards show={profile.slug === "avocado" ? ["spray_records", "avocado_scout"] : ["spray_records"]} />
+      </>
+    );
   }
-  return <RoseReports />;
+  return (
+    <>
+      <RoseReports />
+      <WeeklyEmailCards show={["spray_records"]} />
+    </>
+  );
 }
 
 function RoseReports() {
@@ -129,7 +171,15 @@ function RoseReports() {
   // while their options load — never "No weeks with data" before we know.
   const [farmsLoading, setFarmsLoading] = useState(true);
   const [weeksLoading, setWeeksLoading] = useState(false);
-  const [farm, setFarm] = useState<string>("");
+  // Every farm has its own workbook, so a report for several farms is one per farm.
+  const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
+  const picked = useRef(false);
+  const farmNames = useMemo(() => farms.map((f) => f.farm), [farms]);
+  const selFarms = useMemo(
+    () => (isEmptyPlaceSet(places) ? farmNames : farmNames.filter((f) => places.farms.includes(f))),
+    [places, farmNames],
+  );
+  const farm = encodeNames(selFarms);
   const [weeks, setWeeks] = useState<WeekOption[]>([]);
   const [week, setWeek] = useState<string>("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -143,7 +193,8 @@ function RoseReports() {
       .then((r: any) => {
         const arr: FarmOption[] = Array.isArray(r) ? r : Array.isArray(r?.message) ? r.message : [];
         setFarms(arr);
-        if (arr.length && !farm) setFarm(arr[0].farm);
+        // Open on the first farm; Select all picks every one.
+        if (arr.length && !picked.current) setPlaces({ farms: [arr[0].farm], greenhouses: [] });
       })
       .catch(() => {})
       .finally(() => setFarmsLoading(false));
@@ -182,7 +233,11 @@ function RoseReports() {
     setBusy(`${spec.key}:email`);
     setStatus(null);
     try {
-      await call(spec.emailMethod, spec.needsFarm ? { farm, week } : {});
+      if (spec.needsFarm) {
+        for (const f of selFarms) await call(spec.emailMethod, { farm: f, week });
+      } else {
+        await call(spec.emailMethod, {});
+      }
       setStatus({ kind: "ok", text: `${spec.title} emailed.` });
     } catch (e: any) {
       setStatus({ kind: "err", text: errorText(e, "Email failed.") });
@@ -197,7 +252,7 @@ function RoseReports() {
       return;
     }
     if (!spec.downloadUrl) return;
-    window.location.href = spec.downloadUrl({ farm, week });
+    downloadEach(selFarms, (f) => spec.downloadUrl!({ farm: f, week }));
     setStatus({ kind: "ok", text: `${spec.title} download started.` });
   };
 
@@ -213,7 +268,7 @@ function RoseReports() {
       setStatus({ kind: "err", text: "Pick a week first." });
       return;
     }
-    window.location.href = spec.extraDownload.url({ farm, week });
+    downloadEach(selFarms, (f) => spec.extraDownload!.url({ farm: f, week }));
     setStatus({
       kind: "ok",
       text: `${spec.extraDownload.label} download started.`,
@@ -264,25 +319,23 @@ function RoseReports() {
                 <div className="contents" aria-busy={farmsLoading || weeksLoading || undefined}>
                   <div className="flex flex-col gap-1">
                     <Label>Farm</Label>
-                    <Select
-                      value={farm}
-                      onValueChange={setFarm}
+                    <PlaceMultiPicker
+                      remember={false}
+                      farms={farmNames}
+                      label={`${r.title} farm`}
+                      value={places}
+                      onChange={(p) => {
+                        picked.current = true;
+                        setPlaces(p);
+                      }}
                       disabled={!farms.length}
-                    >
-                      <SelectTrigger className="h-9">
-                        <SelectValue
-                          placeholder={farmsLoading ? <TextSkeleton width="14ch" /> : "Pick a farm"}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {farms.map((f) => (
-                          <SelectItem key={f.farm} value={f.farm}>
-                            {f.display}
-                            {f.kephis_farm_id ? ` — ${f.kephis_farm_id}` : ""}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    />
+                    {(() => {
+                      const k = selFarms.length === 1 ? farms.find((f) => f.farm === selFarms[0])?.kephis_farm_id : "";
+                      return k ? (
+                        <span className="text-xs text-muted-foreground">KEPHIS farm ID {k}</span>
+                      ) : null;
+                    })()}
                   </div>
                   <div className="flex flex-col gap-1">
                     <Label>ISO week (Mon–Sun)</Label>

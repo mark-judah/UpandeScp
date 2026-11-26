@@ -3,6 +3,7 @@ import { FilterSelect } from "@/components/FilterSelect";
 import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
 import { StationCardBody } from "@/components/scouting/StationCard";
 import { captureStamp } from "@/lib/capture-time";
+import { parseNames } from "@/lib/places";
 import { triadCentroids } from "@/lib/hex-centroids";
 import { unitKey, POINT_PREFIX } from "@/lib/unit-key";
 import {
@@ -134,7 +135,11 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     // Fetched crop-scoped, a week at a time: open on the last quarter, widen with the range.
     ...lastMonthsRange(BLOCK_MAP_MONTHS),
   }));
-  const scopedGreenhouse = filters.greenhouse === ALL ? undefined : filters.greenhouse;
+  // The header picks one farm or several (a JSON list); the field-layer endpoint takes one farm or all.
+  const selFarms = useMemo(() => parseNames(filters.farm), [filters.farm]);
+  const oneFarm = selFarms.length === 1 ? selFarms[0] : "";
+  const ghList = useMemo(() => parseNames(filters.greenhouse), [filters.greenhouse]);
+  const scopedGreenhouse = ghList.length === 1 ? ghList[0] : undefined;
   // The Scouting Map asks the server for one row per hexagon / visit point (one request) and only
   // falls back to the raw per-week entries when the farm has orchard trees.
   const summary = useScoutingSummary({
@@ -147,7 +152,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const raw = useScouting({
     from: filters.from,
     to: filters.to,
-    greenhouse: scopedGreenhouse,
+    greenhouses: ghList.length ? ghList : undefined,
     crop: filters.crop,
     enabled: summary.state === "off" || summary.state === "raw",
   });
@@ -220,8 +225,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   // the trees: blocks and the map paint first.
   useEffect(() => {
     let alive = true;
-    const farm = filters.farm === ALL ? "" : filters.farm;
-    fetchFieldLayers(farm)
+    fetchFieldLayers(oneFarm)
       .then((r) => alive && setField(r))
       .catch(() => alive && setField(null));
     return () => {
@@ -304,12 +308,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       [
         ...new Set(
           (blocks?.features ?? [])
-            .filter((f) => filters.farm === ALL || f.properties?.farm === filters.farm)
+            .filter((f) => !selFarms.length || selFarms.includes(String(f.properties?.farm ?? "")))
             .map((f) => String(f.properties?.block ?? ""))
             .filter(Boolean),
         ),
       ].sort(),
-    [blocks, filters.farm],
+    [blocks, selFarms],
   );
   // What each block is growing, so the picker names the crop beside a pivot's blocks.
   const [blockCrops, setBlockCrops] = useState<Record<string, BlockCrop>>({});
@@ -741,7 +745,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !blocks) return;
-    if (filters.farm === ALL) {
+    if (!selFarms.length) {
       // Fit to all blocks present.
       let minX = Infinity,
         minY = Infinity,
@@ -766,11 +770,17 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       }
       return;
     }
+    // One farm → its bounds; several → the union of theirs.
     const farmBounds = farmBoundsFromBlocks(blocks);
-    const b = farmBounds[filters.farm];
-    if (b)
+    const bs = selFarms.map((f) => farmBounds[f]).filter(Boolean);
+    if (bs.length) {
+      const b: [[number, number], [number, number]] = [
+        [Math.min(...bs.map((x) => x[0][0])), Math.min(...bs.map((x) => x[0][1]))],
+        [Math.max(...bs.map((x) => x[1][0])), Math.max(...bs.map((x) => x[1][1]))],
+      ];
       map.fitBounds(b, { padding: 80, pitch: tiltRef.current, duration: 1000, bearing: 0 });
-  }, [filters.farm, blocks, mapReady]);
+    }
+  }, [selFarms, blocks, mapReady]);
 
   // Click a block → fly into it.
   const onMapReady = (map: maplibregl.Map) => {

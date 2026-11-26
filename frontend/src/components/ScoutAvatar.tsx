@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { faceThumb } from "@/lib/thumbs";
 
 export interface Scout {
   employee: string;
@@ -45,8 +46,10 @@ export function ScoutAvatar({
 }) {
   // A broken/absent file shouldn't leave a torn image icon — fall through to
   // initials if the photo fails to load.
-  const [broken, setBroken] = useState(false);
-  const showImage = !!scout.image && !broken;
+  // 0 = the thumb, 1 = the original (thumb failed), 2 = initials.
+  const [tries, setTries] = useState(0);
+  const showImage = !!scout.image && tries < 2;
+  const src = tries === 0 ? faceThumb(scout.image, size) : scout.image;
 
   return (
     <span
@@ -59,10 +62,12 @@ export function ScoutAvatar({
     >
       {showImage ? (
         <img
-          src={scout.image}
+          src={src || undefined}
           alt={scout.name}
+          loading="lazy"
+          decoding="async"
           className="h-full w-full object-cover"
-          onError={() => setBroken(true)}
+          onError={() => setTries((t) => (t === 0 && src !== scout.image ? 1 : 2))}
         />
       ) : (
         <span

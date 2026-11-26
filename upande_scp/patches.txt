@@ -87,3 +87,5 @@ upande_scp.patches.v1_0.seed_predators_and_biologicals
 upande_scp.patches.v1_0.seed_predator_impacts
 # Report email schedule: seed each report's frequency/day/time from the old weekday settings and crons (EAT).
 upande_scp.patches.v1_0.seed_report_email_schedule
+# Spray rates are stock UOM per an amount of Water/Area; product types become a list.
+upande_scp.patches.v1_0.spray_rates_per_uom

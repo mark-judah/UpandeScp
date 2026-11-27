@@ -446,14 +446,53 @@ export class FarmLattice {
   }
 }
 
+/** Ground height per full-triangle instance, in instance order (as ``held.inst``): its hexa's
+ *  height in metres, 0 when the hexa has none. Pure. */
+export function instanceHeights(held: HeldLattice, byHexa: Record<number, number> | undefined): Float32Array {
+  const out = new Float32Array(held.inst.size);
+  if (!byHexa) return out;
+  const { cells } = held;
+  let k = 0;
+  for (let i = 0; i < cells.n; i++) {
+    const f = cells.full[i];
+    if (!f) continue;
+    const h = byHexa[cells.no[i]] ?? 0;
+    for (let m = f; m; m &= m - 1) out[k++] = h;
+  }
+  return out;
+}
+
+/** Ground height (metres) of each edge / off-lattice piece with a known hexa height: clip feature
+ *  id -> height (for its ``h`` property or feature-state). Pure. */
+export function clipHeights(held: HeldLattice, byHexa: Record<number, number> | undefined): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!byHexa) return out;
+  const { enc, cells } = held;
+  for (const [i, t] of enc.e) {
+    const h = byHexa[cells.no[i]];
+    const id = held.clip.get(i * 8 + t);
+    if (h !== undefined && id !== undefined) out.set(id, h);
+  }
+  for (const [own] of enc.x ?? []) {
+    const m = NAME_RE.exec(own);
+    const h = m ? byHexa[Number(m[2])] : undefined;
+    const id = held.clip.get(own);
+    if (h !== undefined && id !== undefined) out.set(id, h);
+  }
+  return out;
+}
+
 const fmt = (v: number) => v.toFixed(7);
 
 /** The edge (clipped) and off-lattice pieces of some held blocks as GeoJSON text, with the
- *  feature ids FarmLattice gave them. Pure. */
-export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
+ *  feature ids FarmLattice gave them; with ``heights`` ({block: {hexaNo: metres}}) each piece of a
+ *  known hexa carries its ground height as property ``h``. Pure. */
+export function edgePiecesGeojsonText(blocks: HeldLattice[], heights?: Record<string, Record<number, number>>): string {
   const out: string[] = [];
   for (const b of blocks) {
     const { enc, cells } = b;
+    const hs = clipHeights(b, heights?.[b.name]);
+    const props = (id: number | undefined) => (id !== undefined && hs.has(id) ? `{"h":${hs.get(id)}}` : "{}");
     for (const [i, t, ring] of enc.e) {
       const pts: string[] = [];
       for (let j = 0; j + 1 < ring.length; j += 2) {
@@ -461,7 +500,8 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
         pts.push(`[${fmt(lng)},${fmt(lat)}]`);
       }
       pts.push(pts[0]);
-      out.push(`{"type":"Feature","id":${b.clip.get(i * 8 + t)},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      const id = b.clip.get(i * 8 + t);
+      out.push(`{"type":"Feature","id":${id},"properties":${props(id)},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
     for (const [own, delta] of enc.x ?? []) {
       const pts: string[] = [];
@@ -472,7 +512,8 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
         y += delta[j + 1];
         pts.push(`[${fmt(x / 1e7)},${fmt(y / 1e7)}]`);
       }
-      out.push(`{"type":"Feature","id":${b.clip.get(own)},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      const id = b.clip.get(own);
+      out.push(`{"type":"Feature","id":${id},"properties":${props(id)},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
   }
   return `{"type":"FeatureCollection","features":[${out.join(",")}]}`;

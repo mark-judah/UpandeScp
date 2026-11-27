@@ -51,6 +51,12 @@ describe("scout-walks", () => {
     expect(v.map((x) => x.scout).sort()).toEqual(["A", "B"]);
     expect(v[0].stamp).toBe("2026-11-01 09:00:00");
   });
+  it("pinVisits keeps every entry of a repeated hexa", () => {
+    const es = [e("A", 1, "9:00:00"), e("A", 1, "9:02:00"), e("A", 1, "9:04:00")];
+    expect(buildWalks(es)[0].keys).toEqual(["GH1|1"]);
+    expect(pinVisits(es).get("GH1|1")!.map((v) => v.stamp)).toEqual([
+      "2026-11-01 09:00:00", "2026-11-01 09:02:00", "2026-11-01 09:04:00"]);
+  });
   it("pressure counts matches; none matching gives empty, walks unchanged", () => {
     const es = [e("A", 1, "9:00:00"), e("A", 1, "9:01:00"), e("A", 2, "9:02:00")];
     const p = hexaPressure(es, (x) => (x.time_of_capture === "9:02:00" ? 0 : 2));

@@ -32,8 +32,11 @@ const toMin = (stamp: string): number => {
 
 type Step = { scout: string; block: string; day: string; key: string; stamp: string };
 
-/** Walks as runs of steps (collapsed repeats), shared by buildWalks and pinVisits. */
-function runs(entries: WalkEntry[], gapMin: number): Step[][] {
+const byStamp = (a: { stamp: string }, b: { stamp: string }): number =>
+  a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0;
+
+/** Valid entries grouped by scout+day+block, each group sorted by capture time. */
+function groupSteps(entries: WalkEntry[]): Step[][] {
   const groups = new Map<string, Step[]>();
   for (const e of entries) {
     const k = hexaKeyOf(e.triad || "");
@@ -44,9 +47,15 @@ function runs(entries: WalkEntry[], gapMin: number): Step[][] {
     if (!g) groups.set(gk, (g = []));
     g.push({ scout: e.scouts_name, block: k.block, day, key: k.key, stamp: captureStamp(e) });
   }
+  const gs = [...groups.values()];
+  for (const g of gs) g.sort(byStamp);
+  return gs;
+}
+
+/** Walks as runs of steps (collapsed repeats). */
+function runs(entries: WalkEntry[], gapMin: number): Step[][] {
   const out: Step[][] = [];
-  for (const g of groups.values()) {
-    g.sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0));
+  for (const g of groupSteps(entries)) {
     let cur: Step[] = [];
     let prev: Step | null = null;
     for (const s of g) {
@@ -82,14 +91,14 @@ export function hexaPressure<E extends PressureEntry>(entries: E[], matches: (e:
 
 export function pinVisits(entries: WalkEntry[]): Map<string, { scout: string; stamp: string }[]> {
   const out = new Map<string, { scout: string; stamp: string }[]>();
-  for (const r of runs(entries, WALK_GAP_MIN)) {
-    for (const s of r) {
+  for (const g of groupSteps(entries)) {
+    for (const s of g) {
       let l = out.get(s.key);
       if (!l) out.set(s.key, (l = []));
       l.push({ scout: s.scout, stamp: s.stamp });
     }
   }
-  for (const l of out.values()) l.sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0));
+  for (const l of out.values()) l.sort(byStamp);
   return out;
 }
 

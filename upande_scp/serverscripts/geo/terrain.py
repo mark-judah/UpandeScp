@@ -141,8 +141,22 @@ def compute_farm_heights(farm: str, fetch: Callable = default_fetch) -> dict:
 
 
 def _cache_path(farm: str, version: str) -> str:
-	slug = frappe.scrub(farm).replace("_", "-")
-	return frappe.get_site_path("private", "scp_geo_cache", f"heights-{slug}-{version}.json")
+	return os.path.join(_cache_dir(), f"heights-{_slug(farm)}-{version}.json")
+
+
+def _slug(farm: str) -> str:
+	return re.sub(r"[^a-z0-9]+", "-", str(farm).lower()).strip("-") or "farm"
+
+
+def _cache_dir() -> str:
+	return frappe.get_site_path("private", "scp_geo_cache")
+
+
+def _check_farm(farm: str, write: bool = False) -> None:
+	if not farm or not frappe.db.exists("Farm", farm):
+		frappe.throw(f"Farm {farm} does not exist", frappe.DoesNotExistError)
+	if not write:
+		frappe.has_permission("Farm", doc=farm, throw=True)
 
 
 def _write_cache(path: str, payload: dict) -> None:
@@ -155,6 +169,7 @@ def _write_cache(path: str, payload: dict) -> None:
 
 @frappe.whitelist()
 def get_hexa_heights(farm: str) -> dict:
+	_check_farm(farm)
 	version = _version(farm)
 	path = _cache_path(farm, version)
 	if os.path.exists(path):
@@ -169,13 +184,22 @@ def get_hexa_heights(farm: str) -> dict:
 
 
 def build_heights(farm: str) -> None:
+	_check_farm(farm, write=True)
 	payload = compute_farm_heights(farm)
-	_write_cache(_cache_path(farm, payload["version"]), payload)
+	path = _cache_path(farm, payload["version"])
+	_write_cache(path, payload)
+	prefix = f"heights-{_slug(farm)}-"
+	for name in os.listdir(os.path.dirname(path)):
+		full = os.path.join(os.path.dirname(path), name)
+		# the version is hex, so another farm sharing this prefix cannot match
+		if name.startswith(prefix) and name.endswith(".json") and re.fullmatch(r"[0-9a-f]+", name[len(prefix):-5] or "x") and full != path:
+			os.remove(full)
 
 
 @frappe.whitelist(methods=["POST"])
 def run_heights(farm: str) -> dict:
 	frappe.only_for("System Manager")
+	_check_farm(farm)
 	job = frappe.enqueue(
 		"upande_scp.serverscripts.geo.terrain.build_heights", queue="long", timeout=3600, farm=farm,
 	)

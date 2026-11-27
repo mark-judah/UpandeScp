@@ -117,6 +117,7 @@ class TestTerrain(unittest.TestCase):
 
 	def test_get_hexa_heights_pending_enqueues(self):
 		with patch.object(T, "_version", return_value="nocache-test"), \
+			patch.object(T, "_check_farm"), \
 			patch.object(T.frappe, "enqueue") as enq:
 			out = T.get_hexa_heights("_Test No Cache Farm")
 		self.assertTrue(out["pending"])
@@ -126,7 +127,7 @@ class TestTerrain(unittest.TestCase):
 
 	def test_get_hexa_heights_reads_cache(self):
 		payload = {"version": "cachetest", "base_m": 5, "blocks": {"A": {"1": 0.5}}, "unavailable": []}
-		with patch.object(T, "_version", return_value="cachetest"):
+		with patch.object(T, "_version", return_value="cachetest"), patch.object(T, "_check_farm"):
 			path = T._cache_path("_Test Cache Farm", "cachetest")
 			T._write_cache(path, payload)
 			try:
@@ -138,3 +139,32 @@ class TestTerrain(unittest.TestCase):
 			finally:
 				import os
 				os.remove(path)
+
+	def test_unknown_farm_refused(self):
+		with patch.object(T.frappe, "enqueue") as enq:
+			with self.assertRaises(frappe.DoesNotExistError):
+				T.get_hexa_heights("_No Such Farm")
+			with self.assertRaises(frappe.DoesNotExistError):
+				T.build_heights("_No Such Farm")
+		enq.assert_not_called()
+
+	def test_slug_is_filename_safe(self):
+		path = T._cache_path("../Evil/Farm \\ x", "abc123")
+		name = path.rsplit("/", 1)[1]
+		self.assertRegex(name, r"^heights-[a-z0-9-]+-abc123\.json$")
+		self.assertEqual(path.rsplit("/", 1)[0], T._cache_dir())
+
+	def test_build_prunes_older_versions(self):
+		import os
+		old = T._cache_path("_Test Prune Farm", "aaaa")
+		T._write_cache(old, {})
+		new_payload = {"version": "bbbb", "base_m": 0, "blocks": {}, "unavailable": []}
+		with patch.object(T, "_check_farm"), patch.object(T, "compute_farm_heights", return_value=new_payload):
+			T.build_heights("_Test Prune Farm")
+		new = T._cache_path("_Test Prune Farm", "bbbb")
+		try:
+			self.assertFalse(os.path.exists(old))
+			self.assertTrue(os.path.exists(new))
+		finally:
+			if os.path.exists(new):
+				os.remove(new)

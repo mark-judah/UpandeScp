@@ -430,6 +430,17 @@ def _totals(plans):
 # --------------------------------------------------------------------------- apply
 
 
+def _enqueue_heights(farm):
+	"""Ground heights follow the new geometry; one background job per apply."""
+	try:
+		frappe.enqueue(
+			"upande_scp.serverscripts.geo.terrain.build_heights",
+			queue="long", timeout=3600, enqueue_after_commit=True, farm=farm,
+		)
+	except Exception:
+		frappe.log_error(title="Hexa heights enqueue failed")
+
+
 def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 	frappe.only_for("System Manager")
 	if not int(confirm or 0):
@@ -439,6 +450,7 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 	names = explicit or _farm_blocks(farm)
 	foreign = _foreign(farm, explicit) if explicit else set()
 	results = []
+	applied_any = False
 	for block in names:
 		if block in foreign:
 			results.append(_not_in_farm(block, farm))
@@ -452,11 +464,14 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 			frappe.db.commit()
 			bump_geo_version()
 			summary["status"] = "applied"
+			applied_any = True
 		except Exception:
 			frappe.db.rollback()
 			summary["status"] = "failed"
 			summary["reason"] = traceback.format_exc(limit=3)
 		results.append(summary)
+	if applied_any:
+		_enqueue_heights(farm)
 	return {"side_m": side, "blocks": results}
 
 

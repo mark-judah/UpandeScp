@@ -8,7 +8,7 @@ from frappe.model.document import Document
 class ScoutingEntry(Document):
 	def validate(self):
 		greenhouse_flow = any([self.greenhouse, self.bed, self.zone])
-		block_flow = any([self.block, self.row, self.tree])
+		block_flow = any([self.block, self.row, self.tree, self.triad])
 
 		if greenhouse_flow and block_flow:
 			frappe.throw(

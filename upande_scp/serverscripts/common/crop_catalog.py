@@ -174,6 +174,57 @@ def crop_for_greenhouse(wh) -> str | None:
     return crop_for_farm(farm)
 
 
+def bed_crops() -> list[str]:
+    """Crops whose farms hold Greenhouse-type warehouses (greenhouse -> bed layout).
+
+    Every other crop is planned block by block (Application Floor Plan on a block
+    map), including a new crop that has no places yet. Decided from the warehouse
+    type, not from the crop's name."""
+    farm_crop = catalog().get("farm_crop", {})
+    if not farm_crop:
+        return []
+    farms = frappe.db.sql_list(
+        """select distinct custom_farm from `tabWarehouse`
+           where is_group = 0 and warehouse_type = 'Greenhouse'
+             and ifnull(custom_farm, '') != ''"""
+    )
+    return sorted({farm_crop[f] for f in farms if f in farm_crop})
+
+
+def crops_for_greenhouses(whs) -> dict:
+    """``{warehouse: crop or None}`` by the `crop_for_greenhouse` rule (warehouse's
+    farm -> that farm's crop), in one query however many warehouses (an approval
+    list can hold hundreds)."""
+    whs = [w for w in dict.fromkeys(whs or []) if w]
+    if not whs:
+        return {}
+    farms = dict(
+        frappe.get_all(
+            "Warehouse",
+            filters={"name": ["in", whs]},
+            fields=["name", "custom_farm"],
+            as_list=True,
+            limit_page_length=0,
+        )
+    )
+    return {w: crop_for_farm(farms.get(w)) for w in whs}
+
+
+def keep_crop(rows, crop, field: str = "custom_greenhouse") -> list:
+    """The rows whose warehouse (``row[field]``) grows ``crop``. A blank crop keeps
+    everything (the back-compat "no crop section" call); an unknown crop keeps
+    nothing. Work Orders carry no crop, so a plan belongs to the crop of the place
+    it is for."""
+    rows = list(rows or [])
+    if not (crop or "").strip():
+        return rows
+    canon = canonical(crop)
+    if not canon:
+        return []
+    crops = crops_for_greenhouses(r.get(field) for r in rows)
+    return [r for r in rows if crops.get(r.get(field)) == canon]
+
+
 def entry_crop_condition(alias: str = "se") -> str:
     """D5: the crop's entries plus crop-less entries in the crop's greenhouses/blocks.
 

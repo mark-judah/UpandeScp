@@ -17,7 +17,7 @@ import {
   primeAvocadoGeo,
 } from "@/lib/scouting-api";
 import { loadObservationColors } from "@/lib/observation-colors";
-import { bootstrap } from "@/lib/frappe";
+import { bootstrap, usesBedLayout } from "@/lib/frappe";
 
 const STORE_KEEPER_ROLE = "SCP Chemical Store Keeper";
 
@@ -69,11 +69,6 @@ const AvocadoTraps = lazy(() =>
 const AvocadoHeatMap = lazy(() =>
   import("@/pages/avocado/AvocadoHeatMap").then((m) => ({
     default: m.AvocadoHeatMap,
-  })),
-);
-const CoffeeTriadMap = lazy(() =>
-  import("@/pages/coffee/CoffeeTriadMap").then((m) => ({
-    default: m.CoffeeTriadMap,
   })),
 );
 const Varieties = lazy(() =>
@@ -190,7 +185,6 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/avocado/AvocadoObservations"),
   () => import("@/pages/avocado/AvocadoTraps"),
   () => import("@/pages/avocado/AvocadoHeatMap"),
-  () => import("@/pages/coffee/CoffeeTriadMap"),
   () => import("@/pages/Spraying"),
   () => import("@/pages/Varieties"),
   () => import("@/pages/Reports"),
@@ -295,7 +289,10 @@ function renderView(crop: string, view: View): ReactNode {
       return crop === "rose" ? (
         <RoseScouting />
       ) : crop === "coffee" ? (
-        <CoffeeTriadMap />
+        // Endebess blocks are surveyed into Hexa -> Triad (5 m): the block-grown
+        // scouting map draws them from field_geo. The AOI tessellation harness
+        // (CoffeeTriadMap) stays in the tree, unrouted.
+        <AvocadoScouting crop="Coffee" />
       ) : (
         <AvocadoScouting />
       );
@@ -322,12 +319,12 @@ function renderView(crop: string, view: View): ReactNode {
     case "spray-plan-access":
       return <SprayPlanAccess />;
     case "application-plan":
-      // Avocado's Application Floor Plan is the heat-map page (it kept that component when
-      // the Jobsheet was renamed), so #/avocado/application-plan lands there.
-      return crop === "avocado" ? (
-        <AvocadoHeatMap initialCrop={cropName} />
-      ) : (
+      // Block-grown crops (avocado, coffee) plan on the heat-map page (it kept that
+      // component when the Jobsheet was renamed); greenhouse crops use the bed plan.
+      return usesBedLayout(crop) ? (
         <ApplicationPlan initialCrop={cropName} />
+      ) : (
+        <AvocadoHeatMap initialCrop={cropName} />
       );
     case "chemical-dashboard":
       return <ChemicalDashboard />;
@@ -603,7 +600,7 @@ export function App() {
             const kView = k.slice(sep + 1) as View;
             const active = k === activeKey;
             const fallback =
-              kView === "application-plan" && kCrop !== "avocado" ? (
+              kView === "application-plan" && usesBedLayout(kCrop) ? (
                 <ApplicationPlanSkeleton />
               ) : (
                 <PageFallback crop={kCrop} view={kView} />

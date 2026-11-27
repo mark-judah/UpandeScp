@@ -12,7 +12,7 @@ Whitelisted endpoints:
 import frappe
 from frappe.utils import add_days, cstr, flt, now_datetime, today
 
-from upande_scp.serverscripts.common import crop_scope
+from upande_scp.serverscripts.common import crop_catalog, crop_scope
 from upande_scp.serverscripts.common import farm_map
 from upande_scp.serverscripts.common.place_filter import parse_names
 from upande_scp.serverscripts.store.spray_stock_types import SE_TYPE_TRANSFER
@@ -119,7 +119,7 @@ def _approver_allowed_greenhouses(user: str) -> list[str] | None:
 
 @frappe.whitelist()
 def get_pending_work_orders(
-    from_date=None, to_date=None, farm=None, greenhouse=None, date_basis=None
+    from_date=None, to_date=None, farm=None, greenhouse=None, date_basis=None, crop=None
 ):
     _ensure_approval_role()
     """
@@ -142,6 +142,9 @@ def get_pending_work_orders(
     Anything unrecognised falls back to ``scheduled``, so an older caller that
     sends nothing keeps exactly the behaviour it had.
     """
+    # The crop section the page is open in (`#/avocado/approvals`): only plans for
+    # places growing that crop. Blank keeps every crop, as older callers expect.
+    crop = crop_catalog.resolve_crop(crop)
     params = {"type": AFP_TYPE}
     where = [
         "custom_type = %(type)s",
@@ -218,6 +221,8 @@ def get_pending_work_orders(
         params,
         as_dict=1,
     )
+    if crop:
+        wos = crop_catalog.keep_crop(wos, crop)
 
     if not wos:
         return {"work_orders": [], "farms": []}

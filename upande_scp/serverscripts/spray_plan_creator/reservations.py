@@ -396,12 +396,16 @@ def _stale_filters_sql(farm):
 
 
 @frappe.whitelist()
-def get_stale_plans(farm=None):
+def get_stale_plans(farm=None, crop=None):
     """AFPs whose hold (from planning, or the last approved postponement) is older
     than the window, still live and not issued: they no longer hold chemicals and
     are suggested for cancelling. Nothing here cancels them; ``stop_stale_plans``
-    does, when a person picks them."""
+    does, when a person picks them. ``crop`` keeps plans for places growing that
+    crop; blank keeps every crop."""
     _check_roles()
+    from upande_scp.serverscripts.common import crop_catalog
+
+    crop = crop_catalog.resolve_crop(crop)
     farm_names = parse_names(farm)
     farm = tuple(farm_names) if farm_names else None
     rows = frappe.db.sql(
@@ -425,6 +429,8 @@ def get_stale_plans(farm=None):
         as_dict=True,
     )
     rows = [r for r in rows if is_stale(r, _cutoff())]
+    if crop:
+        rows = crop_catalog.keep_crop(rows, crop)
     # Re-plan needs the chemicals too: one query for every stale plan's items.
     items: dict[str, list[str]] = {}
     held: dict[str, list[dict]] = {}

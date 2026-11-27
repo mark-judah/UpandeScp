@@ -15,6 +15,7 @@
   "block",
   "row",
   "tree",
+  "triad",
   "column_break_frpc",
   "time_of_capture",
   "date_of_capture",
@@ -116,6 +117,15 @@
    "fieldtype": "Link",
    "label": "Tree",
    "options": "Orchard Tree"
+  },
+  {
+   "depends_on": "eval:doc.block",
+   "description": "The triangle (Triad) scouted, where the block is surveyed into Hexa beds and triads; the row holds its Hexa.",
+   "fieldname": "triad",
+   "fieldtype": "Link",
+   "label": "Triad",
+   "options": "Triad",
+   "search_index": 1
   },
   {
    "fieldname": "column_break_frpc",

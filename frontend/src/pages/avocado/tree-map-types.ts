@@ -16,10 +16,16 @@ export interface MarkerPoint {
   latest?: { date: string; time: string; scout: string; count: number; pest: string };
 }
 
+/** What a farm's map is drawn in: orchard trees, Hexas and their triangles, or block outlines only. */
+export type MapUnitKind = "trees" | "triads" | "blocks";
+
 /** What a view (Scouting / Observations / Traps / …) supplies to the shell. */
 export interface AvocadoView {
   title: string;
   subtitle: string;
+  /** The subtitle worded for what the farm is mapped in (null while that is not known yet);
+   *  overrides ``subtitle`` when given. */
+  subtitleFor?: (unit: MapUnitKind | null) => string;
   /** Per-tree tint from the cached entries. Empty → all trees unscouted. */
   deriveColors: (data: ProcessedData | null) => Map<string, string>;
   /** Optional point overlay (traps). Omit for tree-only views. */

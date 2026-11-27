@@ -10,7 +10,8 @@ or when explicitly cleared via clear_zone_cache().
 import json
 import time
 import frappe
-from shapely.geometry import Point, LineString
+from shapely.geometry import Point, LineString, shape
+from shapely.strtree import STRtree
 from shapely.ops import transform
 from pyproj import Transformer
 
@@ -28,6 +29,19 @@ _tree_cache: dict = {}
 
 DEFAULT_TREE_RADIUS_M = 0.5
 
+# Per-block tree index used only by nearest_unit_in_block:
+# { (utm_epsg, block): { "built_at": float, "used_at": float, "trees": [ {name,row,point_utm} ] } }
+# Built on demand with one query for ONE block (not the farm-wide tree cache),
+# kept while in use (TTL counted from last use) but rebuilt at least every
+# BLOCK_TREE_MAX_AGE_SECONDS so edited trees are picked up.
+_block_tree_cache: dict = {}
+BLOCK_TREE_TTL_SECONDS = 300
+BLOCK_TREE_MAX_AGE_SECONDS = 3600
+
+# Per-block Triad index (UTM polygons in an STRtree), same TTLs as the tree index:
+# { (utm_epsg, block): { "built_at", "used_at", "triads": [ {name,hexa,poly_utm,centroid} ], "tree" } }
+_block_triad_cache: dict = {}
+
 
 def clear_zone_cache():
     """Call this from a Zone doctype hook to invalidate immediately on save."""
@@ -37,6 +51,8 @@ def clear_zone_cache():
 def clear_tree_cache():
     """Call this from a Tree doctype hook to invalidate immediately on save."""
     _tree_cache.clear()
+    _block_tree_cache.clear()
+    _block_triad_cache.clear()
 
 
 def get_dynamic_utm_epsg(latitude, longitude):
@@ -447,6 +463,225 @@ def get_tree_from_coordinates(latitude, longitude, row, accuracy, block=None):
         error_msg = f"Error in get_tree_from_coordinates: {str(e)}"
         frappe.log_error("Error", error_msg)
         return None, 0.0, error_msg
+
+
+def _project_point(latitude, longitude, accuracy):
+    """(utm_epsg, project_to_utm, point_utm, buffer_m) for a scouted point."""
+    lat = float(latitude)
+    lon = float(longitude)
+    accuracy_m = float(accuracy)
+    utm_epsg = get_dynamic_utm_epsg(lat, lon)
+    project_to_utm = Transformer.from_crs("EPSG:4326", utm_epsg, always_xy=True).transform
+    point_utm = transform(project_to_utm, Point(lon, lat))
+    return utm_epsg, project_to_utm, point_utm, max(3.0, min(accuracy_m, 50.0))
+
+
+def _get_block_trees(utm_epsg, project_to_utm, block):
+    """Trees of one block as UTM points; one filtered query per (re)build."""
+    key = (utm_epsg, block)
+    now = time.monotonic()
+    entry = _block_tree_cache.get(key)
+    if (
+        entry
+        and now - entry["used_at"] < BLOCK_TREE_TTL_SECONDS
+        and now - entry["built_at"] < BLOCK_TREE_MAX_AGE_SECONDS
+    ):
+        entry["used_at"] = now
+        return entry["trees"]
+
+    built = []
+    for tree in frappe.get_all(
+        "Orchard Tree",
+        filters={"block": block, "geojson": ["is", "set"]},
+        fields=["name", "row", "geojson as raw_geojson"],
+    ):
+        try:
+            geometry, _props = feature_geometry(json.loads(tree.raw_geojson))
+            if not geometry or geometry.get("type") != "Point":
+                continue
+            coords = geometry.get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            built.append({
+                "name": tree.name,
+                "row": tree.row or "",
+                "point_utm": transform(project_to_utm, Point(coords[0], coords[1])),
+            })
+        except Exception as e:
+            frappe.log_error(f"geo_utils: skipping tree {tree.name} in block index", str(e))
+    _block_tree_cache[key] = {"built_at": now, "used_at": now, "trees": built}
+    return built
+
+
+def block_has_triads(block):
+    """True when the block holds at least one Triad (Triad doctype present on the site)."""
+    try:
+        if not block or not frappe.db.exists("DocType", "Triad"):
+            return False
+        return bool(frappe.db.exists("Triad", {"block": block}))
+    except Exception:
+        return False
+
+
+def _geo_stamp():
+    """The shared field-geometry stamp (bumped by a Hexa/Triad regenerate, which may run
+    in another process and so cannot clear this process's memory)."""
+    try:
+        from upande_scp.serverscripts.geo.field_geo import K_GEO_STAMP
+
+        return frappe.cache().get_value(K_GEO_STAMP) or ""
+    except Exception:
+        return ""
+
+
+def clear_triad_cache_on_event(doc=None, method=None):
+    """Triad doc_events hook: drop this process's per-block Triad index."""
+    _block_triad_cache.clear()
+
+
+def _get_block_triads(utm_epsg, project_to_utm, block):
+    """Triads of one block as UTM polygons plus an STRtree; one query per (re)build."""
+    key = (utm_epsg, block)
+    now = time.monotonic()
+    stamp = _geo_stamp()
+    entry = _block_triad_cache.get(key)
+    if (
+        entry
+        and entry.get("stamp") == stamp
+        and now - entry["used_at"] < BLOCK_TREE_TTL_SECONDS
+        and now - entry["built_at"] < BLOCK_TREE_MAX_AGE_SECONDS
+    ):
+        entry["used_at"] = now
+        return entry
+
+    triads = []
+    for t in frappe.get_all(
+        "Triad",
+        filters={"block": block, "geojson": ["is", "set"]},
+        fields=["name", "row", "geojson as raw_geojson"],
+        order_by="name asc",
+    ):
+        try:
+            geometry, _props = feature_geometry(json.loads(t.raw_geojson))
+            if not geometry or geometry.get("type") != "Polygon":
+                continue
+            poly = transform(project_to_utm, shape(geometry))
+            if poly.is_empty:
+                continue
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            triads.append({
+                "name": t.name,
+                "hexa": t.row or "",
+                "poly_utm": poly,
+                "centroid": poly.centroid,
+            })
+        except Exception as e:
+            frappe.log_error(f"geo_utils: skipping triad {t.name} in block index", str(e))
+    tree = STRtree([t["poly_utm"] for t in triads]) if triads else None
+    entry = {"built_at": now, "used_at": now, "triads": triads, "tree": tree, "stamp": stamp}
+    _block_triad_cache[key] = entry
+    return entry
+
+
+def triad_in_block(latitude, longitude, accuracy, block):
+    """Map a GPS point inside a block to ``(triad, hexa)``.
+
+    The containing Triad polygon wins (a point on a shared edge goes to the lowest
+    name); otherwise the nearest Triad centroid within max(3, min(accuracy, 50)) m;
+    otherwise ``(None, None)``. Never searches outside the block.
+    """
+    try:
+        if not block:
+            return None, None
+        utm_epsg, project_to_utm, point_utm, buffer_m = _project_point(latitude, longitude, accuracy)
+        entry = _get_block_triads(utm_epsg, project_to_utm, block)
+        triads = entry["triads"]
+        if not triads:
+            return None, None
+
+        hits = [triads[i] for i in entry["tree"].query(point_utm, predicate="intersects")]
+        if hits:
+            best = min(hits, key=lambda t: t["name"])
+            return best["name"], best["hexa"] or None
+
+        best, best_d = None, float("inf")
+        for t in triads:
+            d = point_utm.distance(t["centroid"])
+            if d < best_d or (d == best_d and best is not None and t["name"] < best["name"]):
+                best, best_d = t, d
+        if best is not None and best_d <= buffer_m:
+            return best["name"], best["hexa"] or None
+        return None, None
+    except Exception as e:
+        frappe.log_error(f"Triad lookup failed in block {block}", f"Error in triad_in_block: {e}")
+        return None, None
+
+
+def _nearest_zone_among(zones, point_utm, buffer_m):
+    best, best_d = None, float("inf")
+    for zone in zones:
+        d = point_utm.distance(zone["line_utm"])
+        if d <= buffer_m and d < best_d:
+            best, best_d = zone, d
+    return best
+
+
+def nearest_unit_in_block(latitude, longitude, accuracy, block):
+    """Map a GPS point inside a block to ``(tree, row)`` without the scout picking a row.
+
+    Nearest Orchard Tree of the block, from a per-block index (see _get_block_trees; its row is the tree's row). A block with
+    no mapped trees falls back to the nearest Zone line whose bed is one of the
+    block's rows (Beds with ``greenhouse`` = block). Only candidates within the
+    same buffer ``get_zone_from_coordinates`` uses, max(3, min(accuracy, 50)) m,
+    count; otherwise ``(None, None)``. Never searches outside the block.
+    """
+    try:
+        if not block:
+            return None, None
+        utm_epsg, project_to_utm, point_utm, buffer_m = _project_point(latitude, longitude, accuracy)
+
+        trees = _get_block_trees(utm_epsg, project_to_utm, block)
+        if trees:
+            best, best_d = None, float("inf")
+            for t in trees:
+                d = point_utm.distance(t["point_utm"])
+                if d < best_d:
+                    best, best_d = t, d
+            if best is not None and best_d <= buffer_m:
+                return best["name"], best["row"] or None
+            return None, None
+
+        rows = set(frappe.get_all("Bed", filters={"greenhouse": block}, pluck="name"))
+        if not rows:
+            return None, None
+        zones = [z for z in _get_cached_zones(utm_epsg, project_to_utm) if z["bed"] in rows]
+        zone = _nearest_zone_among(zones, point_utm, buffer_m)
+        return (None, zone["bed"]) if zone else (None, None)
+    except Exception as e:
+        frappe.log_error("Error", f"Error in nearest_unit_in_block: {e}")
+        return None, None
+
+
+def nearest_zone_in_greenhouse(latitude, longitude, accuracy, greenhouse):
+    """Nearest Zone (a bed's line) of a greenhouse within the GPS buffer, else None.
+
+    The zone's ``bed`` is the bed to record. Candidates are restricted to beds
+    whose ``greenhouse`` is this one.
+    """
+    try:
+        if not greenhouse:
+            return None
+        utm_epsg, project_to_utm, point_utm, buffer_m = _project_point(latitude, longitude, accuracy)
+        beds = set(frappe.get_all("Bed", filters={"greenhouse": greenhouse}, pluck="name"))
+        if not beds:
+            return None
+        zones = [z for z in _get_cached_zones(utm_epsg, project_to_utm) if z["bed"] in beds]
+        zone = _nearest_zone_among(zones, point_utm, buffer_m)
+        return zone["name"] if zone else None
+    except Exception as e:
+        frappe.log_error("Error", f"Error in nearest_zone_in_greenhouse: {e}")
+        return None
 
 
 #: Kept as the old private name: this helper is shared with the web endpoint now

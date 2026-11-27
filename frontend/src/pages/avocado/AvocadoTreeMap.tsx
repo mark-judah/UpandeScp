@@ -21,6 +21,42 @@ import { HEADER_PILL } from "@/components/header-controls";
 import { ALL, MapHeader, type MapFilterValue } from "../maps/MapHeader";
 import { TreesLayer } from "../maps/TreesLayer";
 import {
+  BIG_TRI_ZOOM,
+  CHUNK_PREFIX,
+  FADE_DZ,
+  HEXA_LINE_ZOOM,
+  TRI_ZOOM,
+  addFieldChunk,
+  addFieldLayers,
+  blockColors,
+  paintLatticeColors,
+  paintFieldColors,
+  pointFeatures,
+  removeFieldChunks,
+  setChunkVisibility,
+  setFieldTriBlocks,
+  setFieldTriZoom,
+  setFieldVisibility,
+  visitedUnits,
+} from "../maps/field-layers";
+import {
+  FULL_LOAD_MAX_TRIADS,
+  FarmLattice,
+  StaleFieldIndex,
+  chunkBlocks,
+  edgePiecesGeojsonText,
+  fetchFieldIndex,
+  geometryBBox,
+  loadLatticeBlocks,
+  type HeldLattice,
+  resetFieldIndexCache,
+  type BBox,
+  type FieldIndex,
+} from "@/lib/field-geo";
+import { warmBasemapTiles } from "../maps/warm-basemap";
+import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
+import { useCropFarms } from "@/hooks/use-crop-farms";
+import {
   fetchBlocksGeojson,
   fetchOrchardTreeRows,
   fetchScoutLookup,
@@ -28,8 +64,8 @@ import {
   type GeoJsonFC,
   type OrchardTreePoints,
 } from "@/lib/scouting-api";
-import { lastMonthsRange } from "@/lib/utils";
-import type { AvocadoView, MarkerPoint } from "./tree-map-types";
+import { BLOCK_MAP_MONTHS, lastMonthsRange } from "@/lib/utils";
+import type { AvocadoView, MapUnitKind, MarkerPoint } from "./tree-map-types";
 import { deriveScoutColorMap } from "./derive-scouts";
 import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
 import { StationCardBody } from "@/components/scouting/StationCard";
@@ -88,6 +124,10 @@ function geometryBounds(
   ];
 }
 
+const EMPTY_FC = { type: "FeatureCollection" as const, features: [] as never[] };
+
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
 function farmBoundsFromBlocks(
   blocks: GeoJsonFC,
 ): Record<string, [[number, number], [number, number]]> {
@@ -119,14 +159,13 @@ function farmBoundsFromBlocks(
   return out;
 }
 
-export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
+export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; crop?: string }) {
   const [filters, setFilters] = useState<MapFilterValue>(() => ({
-    crop: "Avocado",
+    crop,
     farm: ALL,
     greenhouse: ALL,
-    // Avocado is sparse (~0.4% of all scouting) and fetched crop-scoped, so a
-    // long default window is cheap — default to the last 10 months.
-    ...lastMonthsRange(10),
+    // Fetched crop-scoped, a week at a time: open on the last quarter, widen with the range.
+    ...lastMonthsRange(BLOCK_MAP_MONTHS),
   }));
   const selFarms = useMemo(() => parseNames(filters.farm), [filters.farm]);
   const ghList = useMemo(() => parseNames(filters.greenhouse), [filters.greenhouse]);
@@ -147,7 +186,11 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
   // Layer visibility toggles (Boundary/blocks + Tanks), like the greenhouse
   // picker but as show/hide checkboxes. Both start hidden — the first view of
   // the map is just the trees; boundaries/tanks are opt-in via the Layers menu.
-  const [showBlocks, setShowBlocks] = useState(false);
+  // Block boundaries are on from the first frame: they are what orients you on a farm whose
+  // trees are not mapped (Mutara), and they cost almost nothing. Hexagons and rows are layers
+  // in their own right and only draw once you are zoomed in (see maps/field-layers).
+  // Kaitet keeps avocado opening on the trees alone (boundaries opt-in).
+  const [showBlocks, setShowBlocks] = useState(crop !== "Avocado");
   const [showTanks, setShowTanks] = useState(false);
   // Stations (where a scout took a record): on by default on the scouting map.
   // "Top view" levels the map to pitch 0 so the markers read as a plan.
@@ -163,6 +206,18 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
     if (view.showTracks) fetchScoutLookup().then(setScoutNames);
   }, [view.showTracks]);
   const nameOf = (k: string) => scoutNames[k] || k;
+  const [showHex, setShowHex] = useState(true);
+  const [showRows, setShowRows] = useState(true);
+  // A single-farm crop is switched to its farm by MapHeader once the farm list is in: until
+  // then the farm is not settled, and the per-farm geometry waits (no "All farms" fetch first).
+  const cropFarms = useCropFarms(filters.crop);
+  const farmSettled =
+    filters.farm !== ALL || (!cropFarms.loading && Object.keys(cropFarms.farms).length !== 1);
+  const farmKey = filters.farm === ALL ? "" : filters.farm;
+  const [fieldIndex, setFieldIndex] = useState<FieldIndex | null>(null);
+  // Background load of the whole farm's Hexas and triangles (null when done / nothing to load).
+  const [farmLoad, setFarmLoad] = useState<{ done: number; total: number } | null>(null);
+  const paintedRef = useRef<{ units: Map<string, string> | null; blocks: Map<string, string> | null }>({ units: null, blocks: null });
 
   // Keep map + layer refs across renders so updateColors is cheap.
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -191,11 +246,33 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
       .finally(() => setLoadingGeo(false));
   }, [filters.farm]);
 
+  // Hexas and triangles: first only an index (per block, how many), off the critical path; then
+  // the whole farm in the background (see the chunk loader below). A big farm (more than
+  // FULL_LOAD_MAX_TRIADS) shows its triangles from BIG_TRI_ZOOM, a small one from TRI_ZOOM.
+  const [indexEpoch, setIndexEpoch] = useState(0);
+  useEffect(() => {
+    if (!farmSettled) return;
+    let alive = true;
+    setFieldIndex(null);
+    fetchFieldIndex(farmKey)
+      .then((r) => alive && setFieldIndex(r))
+      .catch(() => alive && setFieldIndex(null));
+    return () => {
+      alive = false;
+    };
+  }, [farmKey, farmSettled, indexEpoch]);
+  const bigField = (fieldIndex?.triads ?? 0) > FULL_LOAD_MAX_TRIADS;
+  const triBlockNames = useMemo(
+    () => Object.entries(fieldIndex?.counts ?? {}).filter(([, c]) => c[0] > 0).map(([b]) => b),
+    [fieldIndex],
+  );
+
   // Orchard trees can be huge (every tree on every avocado block), so fetch
   // them OFF the critical path — the map paints from blocks/tanks + scouting
   // immediately and the trees stream in when ready, instead of blocking the
   // whole load behind one big request.
   useEffect(() => {
+    if (!farmSettled) return;
     const farm = filters.farm === ALL ? undefined : filters.farm;
     let cancelled = false;
     setTreesPlacing(true);
@@ -209,7 +286,7 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
     return () => {
       cancelled = true;
     };
-  }, [filters.farm]);
+  }, [filters.farm, farmSettled]);
 
   // Build the per-tree color map from scouting entries, per the view.
   const treeColors = useMemo(() => view.deriveColors(data), [data, view]);
@@ -343,6 +420,15 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
   // Scout movement tracks — per scout, tree-to-tree in time order, cut when
   // the day or block changes (so a line never jumps across the orchard). Each
   // track carries the scout's colour, drawn faint like the rose/spray trails.
+  // Visits per triangle in the range (the click card on a triangle).
+  const triadVisits = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of data?.entries ?? []) if (e.triad) m.set(e.triad, (m.get(e.triad) || 0) + 1);
+    return m;
+  }, [data]);
+  const triadVisitsRef = useRef(triadVisits);
+  triadVisitsRef.current = triadVisits;
+
   const tracks = useMemo<GeoJsonFC>(() => {
     const features: GeoJsonFC["features"] = [];
     if (!data?.entries?.length || treeCoords.size === 0) {
@@ -399,7 +485,7 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
     if (!blocks) return;
 
     if (!map.getSource("blocks")) {
-      map.addSource("blocks", { type: "geojson", data: blocks });
+      map.addSource("blocks", { type: "geojson", data: blocks, promoteId: "block" });
       // Block boundaries in the page's warm-paper/ink palette (mirrors the
       // --sd-* design tokens; MapLibre paint takes literal colors, not CSS
       // vars). Kept subtle: a faint ink wash + a low-opacity ink hairline so
@@ -485,6 +571,150 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
   useEffect(() => {
     treesLayerRef.current?.updateColors(treeColors);
   }, [treeColors]);
+
+  // Hexas / triangles / visit points under the block outline, then coloured by the view.
+  const blockBoxes = useMemo(() => {
+    const m = new Map<string, BBox>();
+    const want = new Set(triBlockNames);
+    for (const f of blocks?.features ?? []) {
+      const b = String(f.properties?.block ?? "");
+      if (!want.has(b)) continue;
+      const box = geometryBBox(f.geometry as never);
+      if (!box) continue;
+      const had = m.get(b);
+      m.set(b, had ? [Math.min(had[0], box[0]), Math.min(had[1], box[1]), Math.max(had[2], box[2]), Math.max(had[3], box[3])] : box);
+    }
+    return m;
+  }, [blocks, triBlockNames]);
+  const farmFieldRef = useRef<FarmLattice>(new FarmLattice());
+  const latticeRef = useRef<FieldLatticeLayer | null>(null);
+  const setInstance = (held: unknown, i: number, c: string | null) =>
+    latticeRef.current?.setColor(held as HeldLattice, i, c);
+  const visRef = useRef({ tri: showHex, hexa: showRows });
+  visRef.current = { tri: showHex, hexa: showRows };
+  const treeColorsRef = useRef(treeColors);
+  treeColorsRef.current = treeColors;
+
+  // The whole farm, once it is picked: every block's lattice, nearest the view first, a chunk
+  // (~CHUNK_TRIADS triangles) at a time in the background. Full triangles and Hexa outlines go to
+  // the GPU instanced layer (FieldLatticeLayer: a few bytes per triangle); the clipped edge pieces
+  // to one small GeoJSON source per chunk (passed to MapLibre's worker as a blob URL). Nothing is
+  // dropped while the farm stays picked, so once it is in, zooming and panning fetch nothing.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !blocks || !fieldIndex) return;
+    addFieldLayers(map, { fc: EMPTY_FC }, EMPTY_FC, triBlockNames); // visit points + block wash
+    setFieldTriBlocks(map, triBlockNames);
+    const triZoom = bigField ? BIG_TRI_ZOOM : TRI_ZOOM;
+    setFieldTriZoom(map, triZoom);
+    setFieldVisibility(map, visRef.current);
+    removeFieldChunks(map);
+    if (map.getLayer(LATTICE_LAYER_ID)) map.removeLayer(LATTICE_LAYER_ID);
+    const field = (farmFieldRef.current = new FarmLattice());
+    const layer = (latticeRef.current = new FieldLatticeLayer(triZoom));
+    layer.setVisible(visRef.current);
+    map.addLayer(layer, map.getLayer("blocks-line") ? "blocks-line" : undefined);
+    paintedRef.current = { units: null, blocks: null };
+    const c = map.getCenter();
+    const dist = (b: string) => {
+      const x = blockBoxes.get(b);
+      if (!x) return Infinity;
+      const dx = Math.max(x[0] - c.lng, 0, c.lng - x[2]);
+      const dy = Math.max(x[1] - c.lat, 0, c.lat - x[3]);
+      return dx * dx + dy * dy;
+    };
+    const order = [...triBlockNames].sort((a, b) => dist(a) - dist(b) || a.localeCompare(b));
+    const chunks = chunkBlocks(order, fieldIndex.counts);
+    const total = order.length;
+    setFarmLoad(total ? { done: 0, total } : null);
+    let alive = true;
+    const pending = new Map<string, string>(); // source -> blob URL, revoked once loaded
+    const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+      const url = pending.get(e.sourceId);
+      if (url && e.sourceDataType === "metadata") {
+        URL.revokeObjectURL(url);
+        pending.delete(e.sourceId);
+      }
+    };
+    map.on("sourcedata", onSourceData);
+    (async () => {
+      let done = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        let got: Awaited<ReturnType<typeof loadLatticeBlocks>>;
+        try {
+          got = await loadLatticeBlocks(farmKey, fieldIndex.version, chunks[i]);
+        } catch (e) {
+          if (!alive) return;
+          if (e instanceof StaleFieldIndex) {
+            resetFieldIndexCache();
+            setIndexEpoch((n) => n + 1);
+          } else setFarmLoad(null);
+          return;
+        }
+        if (!alive || mapRef.current !== map) return;
+        // Full triangles and Hexa outlines go to the GPU layer; the clipped edge pieces (about a
+        // tenth) to a small GeoJSON source of their own.
+        const source = `${CHUNK_PREFIX}${i}`;
+        const held = chunks[i].map((b) => field.add(b, got.get(b)!, source));
+        layer.addBlocks(held);
+        const url = URL.createObjectURL(new Blob([edgePiecesGeojsonText(held)], { type: "application/json" }));
+        pending.set(source, url);
+        addFieldChunk(map, String(i), url, triZoom, visRef.current);
+        // Colour this chunk's visited triangles (the rest were coloured as their chunks came).
+        const mine = new Set(held);
+        const here = new Map(
+          [...treeColorsRef.current].filter(([k]) => {
+            const at = field.lookup(k);
+            return !!at && (at.kind === "clip" ? at.source === source : mine.has(at.held));
+          }),
+        );
+        paintLatticeColors(map, (n) => field.lookup(n), setInstance, null, here);
+        layer.repaint();
+        done += chunks[i].length;
+        setFarmLoad({ done, total });
+        await new Promise((r) => window.setTimeout(r, 0)); // let the page paint between chunks
+        if (!alive) return;
+      }
+      setFarmLoad(null);
+      // Then the basemap tiles under the farm, so moving around it never waits on them either.
+      const box = [...blockBoxes.values()].reduce<BBox | null>(
+        (u, x) => (u ? [Math.min(u[0], x[0]), Math.min(u[1], x[1]), Math.max(u[2], x[2]), Math.max(u[3], x[3])] : x),
+        null,
+      );
+      if (box) warmBasemapTiles(map, box);
+    })();
+    return () => {
+      alive = false;
+      map.off("sourcedata", onSourceData);
+      for (const url of pending.values()) URL.revokeObjectURL(url);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldIndex, blocks, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getSource("fg-tri")) return;
+    const perBlock = blockColors(data?.entries ?? [], treeColors);
+    const field = farmFieldRef.current;
+    paintLatticeColors(map, (n) => field.lookup(n), setInstance, paintedRef.current.units, treeColors);
+    latticeRef.current?.repaint();
+    paintFieldColors(map, { idByName: new Map() }, null, new Map(), {
+      prev: paintedRef.current.blocks,
+      next: perBlock,
+    });
+    paintedRef.current = { units: treeColors, blocks: perBlock };
+    (map.getSource("fg-pts") as maplibregl.GeoJSONSource | undefined)?.setData(
+      pointFeatures(data?.entries ?? [], treeColors) as never,
+    );
+  }, [treeColors, data, fieldIndex, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    setFieldVisibility(map, { tri: showHex, hexa: showRows });
+    setChunkVisibility(map, { tri: showHex, hexa: showRows });
+    latticeRef.current?.setVisible({ tri: showHex, hexa: showRows });
+  }, [showHex, showRows, mapReady, fieldIndex]);
 
   // Optional marker overlay (e.g. trap catches), driven by the view. Each is a
   // DOM marker: the same polygon + pulse ring as the rose map (lib/trap-pulse),
@@ -678,16 +908,22 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
         map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
     };
     setVis("blocks-fill", showBlocks);
+    setVis("blocks-heat", showBlocks);
+    setVis("blocks-heat-tri", showBlocks);
     setVis("blocks-line", showBlocks);
     setVis("blocks-labels", showBlocks);
     setVis("tanks-circle", showTanks);
   }, [showBlocks, showTanks, mapReady, blocks, tanks]);
 
   // Fly-to. Whenever the farm filter changes, fly to the farm's bounds; the
-  // user can click a block on the map to drill in further.
+  // user can click a block on the map to drill in further. The first fit jumps (no flight from
+  // the default centre: nothing to see on the way, and its tiles cost seconds).
+  const fittedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !blocks) return;
+    if (!map || !mapReady || !blocks || !farmSettled) return;
+    const duration = fittedRef.current ? 1000 : 0;
+    fittedRef.current = true;
     if (!selFarms.length) {
       // Fit to all blocks present.
       let minX = Infinity,
@@ -708,7 +944,7 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
             [minX, minY],
             [maxX, maxY],
           ],
-          { padding: 80, pitch: topViewRef.current ? 0 : 60, duration: 1000 },
+          { padding: 80, pitch: topViewRef.current ? 0 : 60, duration },
         );
       }
       return;
@@ -721,18 +957,34 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
         [Math.min(...bs.map((x) => x[0][0])), Math.min(...bs.map((x) => x[0][1]))],
         [Math.max(...bs.map((x) => x[1][0])), Math.max(...bs.map((x) => x[1][1]))],
       ];
-      map.fitBounds(b, { padding: 80, pitch: topViewRef.current ? 0 : 60, duration: 1000, bearing: 0 });
+      map.fitBounds(b, { padding: 80, pitch: topViewRef.current ? 0 : 60, duration, bearing: 0 });
     }
-  }, [selFarms, blocks, mapReady]);
+  }, [selFarms, blocks, mapReady, farmSettled]);
 
   // Click a block → fly into it.
   const onMapReady = (map: maplibregl.Map) => {
     mapRef.current = map;
-    map.on("load", () => {
-      setMapReady(true);
-    });
+    // Our layers only need the style, not the basemap tiles of the opening view (MapLibre's
+    // `load` waits for those too: seconds on a slow laptop, for a place we fly away from).
+    const ready = () => setMapReady(true);
+    map.once("style.load", ready);
+    map.on("load", ready);
+    if (map.isStyleLoaded()) ready();
     map.on("click", "blocks-fill", (e) => {
       if (drawRef.current.active) return;
+      // Close enough to see Hexas: a click names the triangle under it (lattice maths, the
+      // same the grid was cut with) instead of flying to the block.
+      if (map.getZoom() >= HEXA_LINE_ZOOM - FADE_DZ) {
+        const triad = farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat);
+        if (triad) {
+          const visits = triadVisitsRef.current.get(triad);
+          new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
+            .setLngLat(e.lngLat)
+            .setText(`${triad} · ${visits ? `${visits} visit${visits === 1 ? "" : "s"} in range` : "not scouted in range"}`)
+            .addTo(map);
+          return;
+        }
+      }
       const f = e.features?.[0];
       if (!f) return;
       const name = (f.properties as Record<string, unknown> | null)?.block;
@@ -780,14 +1032,32 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
   // A failed load ends the skeletons and says so (below), rather than pulsing on.
   const first = firstLoad(loading || (!data && !error), !!data);
   const treeCount = treePoints?.names.length || 0;
-  const blockCount = blocks?.features.length || 0;
-  const scoutedTreeCount = treeColors.size;
+  // The blocks drawn for the farm(s) picked (all of them on "All farms").
+  const shownBlocks = useMemo(() => {
+    const out = new Set<string>();
+    for (const f of blocks?.features ?? []) {
+      if (selFarms.length && !selFarms.includes(String(f.properties?.farm ?? ""))) continue;
+      const b = String(f.properties?.block ?? "");
+      if (b) out.add(b);
+    }
+    return out;
+  }, [blocks, selFarms]);
+  const blockCount = shownBlocks.size;
+  const visited = useMemo(
+    () => visitedUnits(data?.entries ?? [], treeColors, selFarms.length ? (b) => shownBlocks.has(b) : undefined),
+    [data, treeColors, shownBlocks, selFarms],
+  );
+  const hexaTotal = fieldIndex?.hexas ?? 0;
+  const triadTotal = fieldIndex?.triads ?? 0;
+  // What this farm is mapped in: trees, Hexas/triangles, or only block outlines (null = not known yet).
+  const unitKind: MapUnitKind | null =
+    !farmSettled || !treePoints || !fieldIndex ? null : treeCount ? "trees" : triadTotal ? "triads" : "blocks";
 
   return (
     <div className="flex flex-col h-svh overflow-hidden">
       <MapHeader
         title={view.title}
-        subtitle={view.subtitle}
+        subtitle={view.subtitleFor ? view.subtitleFor(unitKind) : view.subtitle}
         value={filters}
         onChange={setFilters}
         showGreenhouse={false}
@@ -809,6 +1079,20 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
                     onCheckedChange={(v) => setShowBlocks(!!v)}
                   />
                   Boundary
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
+                  <Checkbox
+                    checked={showHex}
+                    onCheckedChange={(v) => setShowHex(!!v)}
+                  />
+                  Triangles
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
+                  <Checkbox
+                    checked={showRows}
+                    onCheckedChange={(v) => setShowRows(!!v)}
+                  />
+                  Hexas
                 </label>
                 <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
                   <Checkbox
@@ -935,8 +1219,13 @@ export function AvocadoTreeMap({ view }: { view: AvocadoView }) {
               <TextSkeleton width="26ch" />
             ) : (
               <>
-                {blockCount} blocks · {treeCount} trees · {scoutedTreeCount} visited
+                {plural(blockCount, "block", "blocks")}
+                {treeCount ? ` · ${plural(treeCount, "tree", "trees")}` : ""}
+                {hexaTotal ? ` · ${plural(hexaTotal, "hexa", "hexas")} · ${plural(triadTotal, "triangle", "triangles")}` : ""}
+                {treeCount || !triadTotal ? ` · ${plural(visited.trees, "visited tree", "visited trees")}` : ""}
+                {triadTotal ? ` · ${plural(visited.triads, "visited triangle", "visited triangles")}` : ""}
                 {treesPlacing && treeCount > 0 ? " · drawing trees…" : ""}
+                {farmLoad ? ` · Loading farm ${farmLoad.done}/${farmLoad.total} blocks` : ""}
               </>
             )}
           </MapKpiPill>

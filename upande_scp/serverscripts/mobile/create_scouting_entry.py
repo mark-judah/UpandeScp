@@ -2,7 +2,12 @@ import frappe
 
 from upande_scp.serverscripts.mobile import greenhouse_alias
 from datetime import datetime, timedelta
-from .geo_utils import get_zone_from_coordinates, get_tree_from_coordinates
+from .geo_utils import (
+    get_zone_from_coordinates,
+    get_tree_from_coordinates,
+    triad_in_block,
+    block_has_triads,
+)
 
 
 FUTURE_TOLERANCE_MINUTES = 5
@@ -310,6 +315,15 @@ def createScoutingEntry():
                         latitude, longitude, row_for_tree, accuracy, block=block
                     )
 
+                # No row/tree sent on a block surveyed into Hexa -> Triad: map the
+                # point to its triangle (row holds the Hexa), within the GPS buffer.
+                mapped_row = mapped_triad = None
+                if latitude and longitude and accuracy:
+                    if is_block_flow and block and not row and not tree and block_has_triads(block):
+                        mapped_triad, mapped_row = triad_in_block(
+                            latitude, longitude, accuracy, block
+                        )
+
                 # Normalize zone_message to a dict
                 if not isinstance(zone_message, dict):
                     zone_message = {"distance": "0.0", "buffer": "0.0", "fallback": False}
@@ -378,8 +392,9 @@ def createScoutingEntry():
                 scout_doc.scouts_name     = employee_name
                 if is_block_flow:
                     scout_doc.block = block
-                    scout_doc.row   = row
+                    scout_doc.row   = row or mapped_row
                     scout_doc.tree  = determined_tree or tree
+                    scout_doc.triad = mapped_triad
                 else:
                     scout_doc.greenhouse = greenhouse
                     scout_doc.bed        = bed
@@ -473,6 +488,9 @@ def createScoutingEntry():
                     "gps_accuracy": accuracy,
                     "quality_level": quality_level,
                     "zone_detection_details": zone_message,
+                    # What the server settled on for a block entry sent without a row.
+                    "triad": scout_doc.triad if is_block_flow else None,
+                    "row": scout_doc.row if is_block_flow else None,
                 }
 
                 if requires_review:

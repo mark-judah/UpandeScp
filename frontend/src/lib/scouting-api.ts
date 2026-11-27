@@ -41,6 +41,7 @@ export function normalizeScoutingEntries(raw: RawEntry[]): ScoutingEntry[] {
         block: row?.block || "",
         row: row?.row || "",
         tree: row?.tree || "",
+        triad: row?.triad || "",
         crop_scouted: row?.crop_scouted || "",
         owner: row?.owner || "",
         modified_by: row?.modified_by || "",
@@ -64,6 +65,7 @@ export function normalizeScoutingEntries(raw: RawEntry[]): ScoutingEntry[] {
       fill("block", row?.block);
       fill("row", row?.row);
       fill("tree", row?.tree);
+      fill("triad", row?.triad);
       fill("crop_scouted", row?.crop_scouted);
       fill("owner", row?.owner);
       fill("modified_by", row?.modified_by);
@@ -958,11 +960,11 @@ export interface StalePlan {
   held?: { item: string; warehouse: string | null; qty: number }[];
 }
 
-export async function getStalePlans(farm?: string): Promise<StalePlan[]> {
+export async function getStalePlans(farm?: string, crop?: string): Promise<StalePlan[]> {
   return (
     (await call<StalePlan[]>(
       "upande_scp.serverscripts.spray_plan_creator.reservations.get_stale_plans",
-      { farm: farm || undefined },
+      { farm: farm || undefined, crop: crop || undefined },
     )) || []
   );
 }

@@ -89,14 +89,18 @@ describe("setChunkRelief", () => {
     expect(ext.paint["fill-extrusion-base"]).toEqual(base);
     expect(ext.paint["fill-extrusion-height"]).toEqual(["+", base, 0.2]);
     expect(ext.layout.visibility).toBe("visible");
-    expect(f.paint).toEqual([["fg-c-0-tline", "line-opacity", 0]]); // flat outlines hidden under the slabs
+    expect(f.paint).toEqual([
+      ["fg-c-0-tline", "line-opacity", 0],
+      ["fg-c-0-hexa", "line-opacity", 0],
+    ]); // flat outlines hidden under the slabs
     setChunkRelief(f.map, null, 17.5);
     expect(f.layers.map((l) => [l.id, l.type])).toEqual([
       ["fg-c-0-fill", "fill"],
       ["fg-c-0-tline", "line"],
       ["fg-c-0-hexa", "line"],
     ]);
-    expect(f.paint.at(-1)?.[2]).toEqual(["interpolate", ["linear"], ["zoom"], 17.5, 0, 18, 0.35]);
+    expect(f.paint.at(-2)?.[2]).toEqual(["interpolate", ["linear"], ["zoom"], 17.5, 0, 18, 0.35]);
+    expect(f.paint.at(-1)?.[0]).toBe("fg-c-0-hexa");
   });
 });
 

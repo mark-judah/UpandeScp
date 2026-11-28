@@ -336,10 +336,11 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
  * Relief on the edge pieces: each chunk's triangle fill becomes a thin ``fill-extrusion`` slab at
  * its hexa's ground height (``h`` metres, feature-state or property) times ``ex``, 0.2 m thick, in
  * place of the flat fill (same id, same place, same colours); ``ex`` null puts the flat fill back.
- * Their flat outlines would sit on the ground under the slabs, so they are hidden meanwhile.
+ * Their flat outlines (triangle and Hexa) would sit on the ground under the slabs, so they are hidden
+ * meanwhile.
  */
 export function setChunkRelief(map: maplibregl.Map, ex: number | null, triZoom: number): void {
-  const { fill, line } = chunkLayerIds(map);
+  const { fill, line, hexa } = chunkLayerIds(map);
   const lineZoom = Math.max(TRI_LINE_ZOOM, triZoom);
   const color = ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never;
   for (const id of fill) {
@@ -374,6 +375,7 @@ export function setChunkRelief(map: maplibregl.Map, ex: number | null, triZoom: 
     }
   }
   for (const id of line) map.setPaintProperty(id, "line-opacity", (ex === null ? fadeIn(lineZoom, 0.35) : 0) as never);
+  for (const id of hexa) map.setPaintProperty(id, "line-opacity", (ex === null ? fadeIn(HEXA_LINE_ZOOM, 0.55) : 0) as never);
 }
 
 /** Remove every chunk (another farm picked). */

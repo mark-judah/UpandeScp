@@ -101,7 +101,7 @@ vi.mock("../../maps/ScoutPinsLayer", () => ({
     setVisible(on: boolean) {
       pins.visible.push(on);
     }
-    setPulse(on: boolean) {
+    setMover(on: boolean) {
       pins.pulse.push(on);
     }
     projectedPins() {
@@ -287,14 +287,22 @@ describe("hexa 3D on the block scouting map", () => {
     expect(MAP.layers.has("hexa-columns")).toBe(false);
   });
 
-  it("dev switches: triads on, pins off, pulse off by default; each flips its layer and is remembered", async () => {
+  it("the top chip shows two plain numbers and no internal jargon", async () => {
+    await renderMap();
+    // 2 of the 5 mapped cells visited, 2 stations
+    await waitFor(() => expect(screen.getByText(/Area visited: 40%/)).toBeInTheDocument());
+    expect(screen.getByText(/Stations covered: 2/)).toBeInTheDocument();
+    expect(screen.queryByText(/triad|triangle|hexa/i)).toBeNull();
+  });
+
+  it("dev switches: scouted area on, pins off, moving marker off by default; each flips its layer and is remembered", async () => {
     const user = userEvent.setup();
     await renderMap();
     const dev = screen.getByTestId("dev-switches");
     expect(dev).toHaveAccessibleName("Dev");
-    const triads = screen.getByRole("button", { name: "Raised triads" });
+    const triads = screen.getByRole("button", { name: "Scouted area" });
     const pinsBtn = screen.getByRole("button", { name: "Pins" });
-    const pulse = screen.getByRole("button", { name: "Pulse" });
+    const pulse = screen.getByRole("button", { name: "Moving marker" });
     expect([triads, pinsBtn, pulse].map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     // pins off => pins and string hidden
     expect(pins.visible.at(-1)).toBe(false);
@@ -308,7 +316,7 @@ describe("hexa 3D on the block scouting map", () => {
     await waitFor(() => expect(pins.pulse.at(-1)).toBe(true));
     await user.click(triads);
     await waitFor(() => expect(tri3.visible.at(-1)).toBe(false));
-    expect(JSON.parse(window.localStorage.getItem("scp.hexa3d.dev")!)).toEqual({ triads: false, pins: true, pulse: true });
+    expect(JSON.parse(window.localStorage.getItem("scp.hexa3d.dev")!)).toEqual({ triads: false, pins: true, mover: true });
   });
 
   it("clicking a scout in the Scouts legend narrows the raised triads to theirs; clicking again clears", async () => {
@@ -319,8 +327,15 @@ describe("hexa 3D on the block scouting map", () => {
     await user.click(screen.getByRole("button", { name: /scout E1/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /\(picked\)/ })).toBeInTheDocument());
     expect(raised()).toBe(2); // E1 scouted both
+    // the picked scout's path and moving marker show although both dev switches are off; the camera eases 800 ms
+    expect(pins.visible.at(-1)).toBe(true);
+    expect(pins.pulse.at(-1)).toBe(true);
+    const fit = MAP.fitBounds.mock.calls.at(-1)!;
+    expect(fit[1].duration).toBe(800);
     await user.click(screen.getByRole("button", { name: /scout E1/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /\(picked\)/ })).toBeNull());
+    expect(pins.visible.at(-1)).toBe(false);
+    await waitFor(() => expect(MAP.fitBounds.mock.calls.at(-1)![1].duration).toBe(800)); // back to the farm
   });
 
   it("navigation stays within 1 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {

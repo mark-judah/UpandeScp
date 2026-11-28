@@ -7,7 +7,7 @@ import { RowsSkeleton } from "@/components/Loading";
 
 const UNIT_WORDS: Record<MapUnitKind, string> = {
   trees: "Orchard trees",
-  triads: "Hexas and triangles",
+  triads: "Mapped fields",
   blocks: "Blocks",
 };
 

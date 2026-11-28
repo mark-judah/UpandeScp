@@ -60,6 +60,7 @@ import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, type TriadItem } from "../
 import { entryPoint } from "@/lib/unit-key";
 import { pickPin } from "../maps/pins-geometry";
 import { DEFAULT_EXAGGERATION, buildHexa3d } from "./hexa-3d";
+import { formatPct, scopeStats } from "./scope-stats";
 import { TogglePill } from "@/components/TogglePill";
 import { loadDevSwitches, saveDevSwitches, type DevSwitches } from "./dev-switches";
 import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
@@ -855,9 +856,32 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     }
     // Pins off => no string either (setVisible hides both); pulse off => static strings, no frame loop.
     pinsRef.current.setData(h3d.pins, h3d.strings);
-    pinsRef.current.setVisible(dev.pins);
-    pinsRef.current.setPulse(dev.pulse);
-  }, [h3d, mapReady, dev]);
+    // A picked scout always shows their own path and moving marker, whatever the dev switches say.
+    const mine = !!stationScout;
+    pinsRef.current.setVisible(dev.pins || mine);
+    (pinsRef.current as { setMover?: (on: boolean) => void }).setMover?.(dev.mover || mine);
+  }, [h3d, mapReady, dev, stationScout]);
+  // Pick a scout: ease (800 ms) to the box of their stations; clear: ease back to the farm. The
+  // map's max bounds (1 km around the farm) clamp the flight.
+  const fittedScoutRef = useRef("");
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !hexa3d) return;
+    if (stationScout) {
+      if (!h3d || fittedScoutRef.current === stationScout || !h3d.pins.length) return;
+      fittedScoutRef.current = stationScout;
+      let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+      for (const p of h3d.pins) {
+        w = Math.min(w, p.lngLat[0]); e = Math.max(e, p.lngLat[0]);
+        s = Math.min(s, p.lngLat[1]); n = Math.max(n, p.lngLat[1]);
+      }
+      map.fitBounds([[w, s], [e, n]], { padding: 90, pitch: topViewRef.current ? 0 : 60, bearing: 0, duration: 800, maxZoom: 19 });
+    } else if (fittedScoutRef.current) {
+      fittedScoutRef.current = "";
+      if (openBounds) map.fitBounds(openBounds, { padding: 80, pitch: topViewRef.current ? 0 : 60, bearing: 0, duration: 800 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stationScout, h3d, mapReady, hexa3d]);
   // Hover a pin: scout visits and findings by pest (picked on the pin heads' screen positions).
   const [hoverPin, setHoverPin] = useState<{ key: string; x: number; y: number } | null>(null);
   useEffect(() => {
@@ -1173,7 +1197,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           if (visits)
             new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
               .setLngLat(e.lngLat)
-              .setText(`${triad} · ${visits} visit${visits === 1 ? "" : "s"} in range`)
+              .setText(`${triad.replace(/ - Hexa .*$/, "")} · ${visits} visit${visits === 1 ? "" : "s"}`)
               .addTo(map);
           return; // an unscouted triad has nothing to say
         }
@@ -1240,7 +1264,11 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     () => visitedUnits(data?.entries ?? [], treeColors, selFarms.length ? (b) => shownBlocks.has(b) : undefined),
     [data, treeColors, shownBlocks, selFarms],
   );
-  const hexaTotal = fieldIndex?.hexas ?? 0;
+  // Top chip: scouted share of the area in scope (the block picked, else the farm) and stations covered.
+  const stats = useMemo(
+    () => scopeStats(data?.entries ?? [], fieldIndex?.counts ?? {}, block && shownBlocks.has(block) ? new Set([block]) : shownBlocks),
+    [data, fieldIndex, shownBlocks, block],
+  );
   const triadTotal = fieldIndex?.triads ?? 0;
   // What this farm is mapped in: trees, Hexas/triangles, or only block outlines (null = not known yet).
   const unitKind: MapUnitKind | null =
@@ -1377,9 +1405,9 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               className="absolute left-3 top-3 z-10 flex flex-col gap-1.5 rounded-2xl border border-border bg-card/90 p-2 shadow-[var(--sd-shadow-1)]"
             >
               <span className="px-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Dev</span>
-              <TogglePill pressed={dev.triads} onPressedChange={(v) => setDevSwitch("triads", v)}>Raised triads</TogglePill>
+              <TogglePill pressed={dev.triads} onPressedChange={(v) => setDevSwitch("triads", v)}>Scouted area</TogglePill>
               <TogglePill pressed={dev.pins} onPressedChange={(v) => setDevSwitch("pins", v)}>Pins</TogglePill>
-              <TogglePill pressed={dev.pulse} onPressedChange={(v) => setDevSwitch("pulse", v)}>Pulse</TogglePill>
+              <TogglePill pressed={dev.mover} onPressedChange={(v) => setDevSwitch("mover", v)}>Moving marker</TogglePill>
             </div>
           ) : null}
           {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} maxBounds={openBounds ? bufferBounds(openBounds) : null} /> : null}
@@ -1392,16 +1420,16 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               style={{ left: hoverPin.x, top: hoverPin.y - 10 }}
             >
               <div className="font-medium">
-                {hoverInfo.block} · Hexa {hoverInfo.hexa} · Triangle {hoverInfo.t}
+                {hoverInfo.block} · {plural(hoverInfo.visits.length, "visit", "visits")}
               </div>
-              {hoverInfo.visits.slice(0, 6).map((v, i) => (
+              {hoverInfo.visits.slice(0, 4).map((v, i) => (
                 <div key={i} className="flex justify-between gap-2 text-muted-foreground">
                   <span className="truncate">{nameOf(v.scout)}</span>
                   <span className="tabular-nums">{v.stamp.slice(5, 16)}</span>
                 </div>
               ))}
-              {hoverInfo.visits.length > 6 ? (
-                <div className="text-muted-foreground">and {hoverInfo.visits.length - 6} more visits</div>
+              {hoverInfo.visits.length > 4 ? (
+                <div className="text-muted-foreground">and {hoverInfo.visits.length - 4} more</div>
               ) : null}
               {hoverInfo.byObs.size ? (
                 <div className="mt-1 border-t border-border pt-1">
@@ -1425,11 +1453,18 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               <TextSkeleton width="26ch" />
             ) : (
               <>
-                {plural(blockCount, "block", "blocks")}
-                {treeCount ? ` · ${plural(treeCount, "tree", "trees")}` : ""}
-                {hexaTotal ? ` · ${plural(hexaTotal, "hexa", "hexas")} · ${plural(triadTotal, "triangle", "triangles")}` : ""}
-                {treeCount || !triadTotal ? ` · ${plural(visited.trees, "visited tree", "visited trees")}` : ""}
-                {triadTotal ? ` · ${plural(visited.triads, "visited triangle", "visited triangles")}` : ""}
+                {triadTotal && !treeCount ? (
+                  <>
+                    {stats.areaPct !== null ? `Area visited: ${formatPct(stats.areaPct)} · ` : ""}
+                    Stations covered: {stats.stations.toLocaleString()}
+                  </>
+                ) : (
+                  <>
+                    {plural(blockCount, "block", "blocks")}
+                    {treeCount ? ` · ${plural(treeCount, "tree", "trees")}` : ""}
+                    {` · ${plural(visited.trees, "visited tree", "visited trees")}`}
+                  </>
+                )}
                 {treesPlacing && treeCount > 0 ? " · drawing trees…" : ""}
                 {farmLoad ? ` · Loading farm ${farmLoad.done}/${farmLoad.total} blocks` : ""}
               </>

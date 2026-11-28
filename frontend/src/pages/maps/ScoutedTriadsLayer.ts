@@ -17,7 +17,7 @@
  * (TRI_LIFT_M), so the two never z-fight.
  *
  * Colour: one colour for all raised triads (``setColor``). ``setHighlight(scout)`` keeps that scout's
- * triads in the colour and DIMS the others (pale, toward the paper) — a per-instance byte, refilled
+ * triads in the colour and DIMS the others (pale, toward the paper) — a per-instance float, refilled
  * on change, never geometry.
  */
 import type maplibregl from "maplibre-gl";
@@ -118,8 +118,8 @@ export function buildTriadInstances(items: TriadItem[], ref?: [number, number]):
 }
 
 /** 1 per highlighted instance, 0 dimmed; every instance 1 when no scout is highlighted. */
-export function highlightMask(scouts: string[], scout: string | null, out?: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
-  const m = out && out.length === scouts.length ? out : new Uint8Array(scouts.length);
+export function highlightMask(scouts: string[], scout: string | null, out?: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
+  const m = out && out.length === scouts.length ? out : new Float32Array(scouts.length);
   for (let i = 0; i < scouts.length; i++) m[i] = !scout || scouts[i] === scout ? 1 : 0;
   return m;
 }
@@ -218,7 +218,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   private instBuf: WebGLBuffer | null = null;
   private hlBuf: WebGLBuffer | null = null;
   private inst: TriadInstances = buildTriadInstances([]);
-  private hl: Uint8Array<ArrayBuffer> = new Uint8Array(0);
+  private hl: Float32Array<ArrayBuffer> = new Float32Array(0);
   private instDirty = false;
   private hlDirty = false;
   private visible = false;
@@ -261,7 +261,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     attr(this.instBuf, LOC.a_p1, 2, gl.FLOAT, false, S, 8, 1);
     attr(this.instBuf, LOC.a_p2, 2, gl.FLOAT, false, S, 16, 1);
     attr(this.instBuf, LOC.a_raise, 1, gl.FLOAT, false, S, 24, 1);
-    attr(this.hlBuf, LOC.a_hl, 1, gl.UNSIGNED_BYTE, true, 1, 0, 1);
+    attr(this.hlBuf, LOC.a_hl, 1, gl.FLOAT, false, 4, 0, 1); // float: a 1-byte stride is not honoured everywhere (ANGLE)
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     this.instDirty = this.hlDirty = true;

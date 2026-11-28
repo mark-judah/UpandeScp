@@ -171,14 +171,14 @@ describe("ScoutedTriadsLayer", () => {
     const floatUploads = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 3 * FLOATS_PER_INSTANCE);
     expect(floatUploads.length).toBe(1);
   });
-  it("highlight rewrites the per-instance byte buffer and the colour uniforms", () => {
+  it("highlight rewrites the per-instance highlight buffer and the colour uniforms", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
     layer.setColor("#2BA6E0");
     layer.setHighlight("Bo");
     layer.render({} as never, I16);
-    const hl = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Uint8Array).pop();
-    expect(Array.from(hl![2] as Uint8Array)).toEqual([0, 1, 0]);
+    const hl = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 3).pop();
+    expect(Array.from(hl![2] as Float32Array)).toEqual([0, 1, 0]);
     const on = calls.find((c) => c[0] === "uniform3fv" && String(c[1]).endsWith(":u_on"));
     expect((on![2] as number[]).map((v) => Math.round(v * 255))).toEqual([0x2b, 0xa6, 0xe0]);
   });

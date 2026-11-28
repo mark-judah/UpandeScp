@@ -26,3 +26,24 @@ describe("mapHomeSync", () => {
     expect(home()).toBeNull();
   });
 });
+
+describe("farmsBoundsSync", () => {
+  async function load(map_settings: unknown) {
+    vi.resetModules();
+    (window as unknown as { SCP: unknown }).SCP = { prefetch: { map_settings } };
+    return (await import("@/lib/scouting-api")).farmsBoundsSync;
+  }
+  it("frames one farm's mapped blocks", async () => {
+    const fb = await load({ lat: 0, lon: 0, default_zoom: 16, farms: { E: { lat: 1.06, lon: 34.81, zoom: 15, bounds: [34.79, 1.05, 34.83, 1.07] } } });
+    expect(fb(["E"])).toEqual([[34.79, 1.05], [34.83, 1.07]]);
+  });
+  it("unions several farms and skips those without blocks", async () => {
+    const fb = await load({
+      lat: 0, lon: 0, default_zoom: 16,
+      farms: { A: { lat: 1, lon: 30, zoom: 16, bounds: [30, 1, 30.1, 1.1] }, B: { lat: 2, lon: 31, zoom: 16, bounds: [31, 2, 31.2, 2.2] }, C: { lat: 3, lon: 32, zoom: 16 } },
+    });
+    expect(fb(["A", "B", "C"])).toEqual([[30, 1], [31.2, 2.2]]);
+    expect(fb(["C"])).toBeNull();
+    expect(fb([])).toBeNull();
+  });
+});

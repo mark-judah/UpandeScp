@@ -61,6 +61,7 @@ import {
   fetchOrchardTreeRows,
   fetchScoutLookup,
   fetchTanksValvesGeojson,
+  farmsBoundsSync,
   type GeoJsonFC,
   type OrchardTreePoints,
 } from "@/lib/scouting-api";
@@ -159,6 +160,11 @@ function farmBoundsFromBlocks(
   return out;
 }
 
+/** The bounds a block map opens on: the picked farms', else every farm of the crop. */
+export function openingBounds(selFarms: readonly string[], cropFarms: readonly string[]) {
+  return farmsBoundsSync(selFarms.length ? selFarms : cropFarms);
+}
+
 export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; crop?: string }) {
   const [filters, setFilters] = useState<MapFilterValue>(() => ({
     crop,
@@ -214,6 +220,10 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const farmSettled =
     filters.farm !== ALL || (!cropFarms.loading && Object.keys(cropFarms.farms).length !== 1);
   const farmKey = filters.farm === ALL ? "" : filters.farm;
+  // Where the map opens: framed on the picked farm(s), or every farm of the crop, from the Map
+  // Settings shipped with the page. The map is only created once the farm is settled, so its
+  // first frame is the farm itself, not a national default with a fly-in.
+  const openBounds = farmSettled ? openingBounds(selFarms, Object.keys(cropFarms.farms)) : null;
   const [fieldIndex, setFieldIndex] = useState<FieldIndex | null>(null);
   // Background load of the whole farm's Hexas and triangles (null when done / nothing to load).
   const [farmLoad, setFarmLoad] = useState<{ done: number; total: number } | null>(null);
@@ -1212,7 +1222,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           className="relative h-full w-full min-h-0 overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)]"
           aria-busy={first || undefined}
         >
-          <Map3D onReady={onMapReady} />
+          {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} /> : null}
 
           <MapKpiPill>
             {first || !blocks ? (

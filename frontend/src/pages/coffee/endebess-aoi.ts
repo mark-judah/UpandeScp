@@ -228,4 +228,12 @@ export const ENDEBESS_AOI: Ring = [
   [34.825823, 1.069894],
 ];
 
-export const ENDEBESS_CENTER: [number, number] = [34.813480, 1.064281];
+/** LngLat bounds of an AOI ring: the harness opens framed on it (no fixed centre, no fly-in). */
+export function aoiBounds(ring: readonly (readonly [number, number] | number[])[]): [[number, number], [number, number]] {
+  const xs = ring.map((p) => p[0]);
+  const ys = ring.map((p) => p[1]);
+  return [
+    [Math.min(...xs), Math.min(...ys)],
+    [Math.max(...xs), Math.max(...ys)],
+  ];
+}

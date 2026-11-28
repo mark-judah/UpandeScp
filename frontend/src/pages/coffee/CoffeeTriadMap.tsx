@@ -19,7 +19,7 @@ import maplibregl from "maplibre-gl";
 import { Map3D } from "@/components/Map3D";
 import { Input } from "@/components/ui/input";
 import { buildTriadIndex, tessellate, deriveBands } from "@/lib/triad";
-import { ENDEBESS_AOI, ENDEBESS_CENTER } from "./endebess-aoi";
+import { ENDEBESS_AOI, aoiBounds } from "./endebess-aoi";
 
 // One flat colour for every unit — no palette.
 const UNIT_COLOR = "#5BB45D";
@@ -187,15 +187,6 @@ export function CoffeeTriadMap() {
         },
       });
     }
-    const lons = ENDEBESS_AOI.map((p) => p[0]);
-    const lats = ENDEBESS_AOI.map((p) => p[1]);
-    map.fitBounds(
-      [
-        [Math.min(...lons), Math.min(...lats)],
-        [Math.max(...lons), Math.max(...lats)],
-      ],
-      { padding: 40, duration: 500 },
-    );
     generate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady]);
@@ -289,7 +280,7 @@ export function CoffeeTriadMap() {
 
       <div className="flex-1 min-h-0 px-4 pb-4 md:px-6 md:pb-6">
         <div className="h-full w-full overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)]">
-          <Map3D onReady={onMapReady} initialPitch={0} initialCenter={ENDEBESS_CENTER} initialZoom={14} />
+          <Map3D onReady={onMapReady} initialPitch={0} initialBounds={aoiBounds(ENDEBESS_AOI)} />
         </div>
       </div>
     </div>

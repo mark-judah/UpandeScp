@@ -236,15 +236,15 @@ describe("hexa 3D on the block scouting map", () => {
     expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 9500.6 })])); // 1900 m × 5 + raise
   });
 
-  it("navigation stays within 4 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
+  it("navigation stays within 1 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
     await renderMap();
     await waitFor(() => expect(MAP.maxBounds).not.toBeNull());
     const [[w, s], [e, n]] = MAP.maxBounds as [[number, number], [number, number]];
     const kmLng = (d: number) => d * 111.32 * Math.cos((0.0405 * Math.PI) / 180);
-    expect(kmLng(36.67 - w)).toBeCloseTo(4, 1);
-    expect(kmLng(e - 36.671)).toBeCloseTo(4, 1);
-    expect((0.04 - s) * 111.32).toBeCloseTo(4, 1);
-    expect((n - 0.041) * 111.32).toBeCloseTo(4, 1);
+    expect(kmLng(36.67 - w)).toBeCloseTo(1, 1);
+    expect(kmLng(e - 36.671)).toBeCloseTo(1, 1);
+    expect((0.04 - s) * 111.32).toBeCloseTo(1, 1);
+    expect((n - 0.041) * 111.32).toBeCloseTo(1, 1);
     expect(MAP.minZoom).toBeGreaterThan(10);
     expect(MAP.fitBounds).toHaveBeenCalled();
     for (const c of MAP.fitBounds.mock.calls) expect(c[1].duration).toBe(0);

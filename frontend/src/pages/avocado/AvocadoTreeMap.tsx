@@ -1058,7 +1058,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   }, [showBlocks, showTanks, mapReady, blocks, tanks]);
 
   // Fit. Whenever the farm filter changes, jump to the farm's bounds (never a flight from far away)
-  // and limit navigation to 4 km around it; the user can click a block to drill in further.
+  // and limit navigation to 1 km around it; the user can click a block to drill in further.
   const fittedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;

@@ -1,5 +1,5 @@
 /** How far beyond a farm's blocks the block map may pan or zoom out (metres). */
-export const FARM_PAN_LIMIT_M = 4000;
+export const FARM_PAN_LIMIT_M = 1000;
 
 type LL = [number, number];
 

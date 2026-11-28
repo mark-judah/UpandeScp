@@ -470,6 +470,21 @@ export async function fetchHexaHeights(farm: string): Promise<HexaHeights> {
   return { version: r?.version ?? "", base_m: r?.base_m, blocks: r?.blocks ?? {}, unavailable: r?.unavailable ?? [], pending: !!r?.pending };
 }
 
+/** Each block's heights measured from its own lowest Hexa (that Hexa at 0), so a block's grid
+ *  sits on the flat basemap where its outline is and only rises within the block; the server
+ *  sends them from the farm's lowest Hexa. Idempotent. Pure. */
+export function blockRelative(h: HexaHeights): HexaHeights {
+  const blocks: HexaHeights["blocks"] = {};
+  for (const [b, by] of Object.entries(h.blocks)) {
+    const vals = Object.values(by);
+    const min = vals.length ? Math.min(...vals) : 0;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(by)) out[k] = Math.round((v - min) * 100) / 100;
+    blocks[b] = out;
+  }
+  return { ...h, blocks };
+}
+
 /** Ground height per full-triangle instance, in instance order (as ``held.inst``): its hexa's
  *  height in metres, 0 when the hexa has none. Pure. */
 export function instanceHeights(held: HeldLattice, byHexa: Record<number, number> | undefined): Float32Array {

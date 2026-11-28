@@ -12,7 +12,9 @@ import { buildWalks, columnHeightM, hexaKeyOf, hexaPressure, pinVisits } from "@
 import type { PinDatum, StringDatum } from "../maps/pins-geometry";
 
 export const EXAGGERATIONS = [1, 3, 5] as const;
-export const DEFAULT_EXAGGERATION = 3;
+/** ×1 by default: within a block (measured from its own lowest Hexa) that is a few metres to a few
+ *  tens; ×3 / ×5 are for reading gentle slopes. */
+export const DEFAULT_EXAGGERATION = 1;
 /** How long to wait before asking again for heights still being worked out. */
 export const HEIGHTS_RETRY_MS = 20_000;
 
@@ -169,4 +171,34 @@ export function buildHexa3d(args: {
     .map((w) => ({ color: scoutColor(w.scout), keys: w.keys.filter((k) => pinned.has(k)) }))
     .filter((s) => s.keys.length >= 2);
   return { columns: { type: "FeatureCollection", features }, pins, strings, info };
+}
+
+/**
+ * Where a screen ray meets the relief: MapLibre unprojects a pointer onto the flat ground (z = 0),
+ * but the lattice is drawn lifted, so what is under the cursor lies along the camera ray, short of
+ * that ground point. March down the ray from ``maxHeight`` (the highest drawn ground) to the ground
+ * and return the first point at or below the relief there; the ground point when nothing is hit.
+ * ``camera`` = the camera's mercator position (z = altitude); ``heightAt`` = drawn height at a
+ * mercator x, y; all heights in mercator units. Pure.
+ */
+export function pickOnRelief(
+  camera: [number, number, number],
+  ground: [number, number],
+  heightAt: (x: number, y: number) => number,
+  maxHeight: number,
+  steps = 48,
+): [number, number] {
+  const [cx, cy, cz] = camera;
+  if (!(cz > 0) || !(maxHeight > 0)) return ground;
+  const top = Math.min(maxHeight, cz * 0.999);
+  const at = (z: number): [number, number] => {
+    const t = 1 - z / cz;
+    return [cx + (ground[0] - cx) * t, cy + (ground[1] - cy) * t];
+  };
+  for (let i = 0; i <= steps; i++) {
+    const z = top * (1 - i / steps);
+    const p = at(z);
+    if (heightAt(p[0], p[1]) >= z) return p;
+  }
+  return ground;
 }

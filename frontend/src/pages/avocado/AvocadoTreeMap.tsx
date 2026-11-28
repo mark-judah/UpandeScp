@@ -48,6 +48,7 @@ import {
   clipHeights,
   edgePiecesGeojsonText,
   fetchFieldIndex,
+  blockRelative,
   fetchHexaHeights,
   type HexaHeights,
   geometryBBox,
@@ -68,8 +69,11 @@ import {
   HEIGHTS_RETRY_MS,
   buildHexa3d,
   chunkHeightsFor,
+  groundOf,
+  pickOnRelief,
   reliefFor,
 } from "./hexa-3d";
+import { hexaKeyOf } from "@/lib/scout-walks";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -763,7 +767,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       fetchHexaHeights(heightsFarm)
         .then((h) => {
           if (!alive) return;
-          setHeights(h);
+          // Each block from its own lowest Hexa: the grid sits on the map where the block's outline is.
+          setHeights(blockRelative(h));
           // Still being worked out: drawn flat meanwhile, asked again later.
           if (h.pending) timer = window.setTimeout(ask, HEIGHTS_RETRY_MS);
         })
@@ -885,6 +890,33 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     };
   }, [h3d, mapReady]);
   const hoverInfo = hoverPin ? h3d?.info.get(hoverPin.key) ?? null : null;
+  // The triangle under the cursor: on the flat map, where MapLibre unprojects it; with relief, where
+  // the camera ray meets the lifted lattice (pickOnRelief), so a click names what it is drawn over.
+  // highest drawn ground (metres, before exaggeration): where a pick starts down the ray
+  const reliefMaxM = useMemo(() => {
+    let m = 0;
+    if (heights && !heights.pending)
+      for (const [b, by] of Object.entries(heights.blocks)) if (!heights.unavailable.includes(b)) for (const v of Object.values(by)) if (v > m) m = v;
+    return m;
+  }, [heights]);
+  const pickAtRef = useRef<(lng: number, lat: number) => string | null>(() => null);
+  pickAtRef.current = (lng, lat) => {
+    const field = farmFieldRef.current;
+    const map = mapRef.current;
+    if (!hexa3d || !heights || heights.pending || !map || !(reliefMaxM > 0)) return field.pick(lng, lat);
+    const cam = maplibregl.MercatorCoordinate.fromLngLat(map.transform.getCameraLngLat(), map.transform.getCameraAltitude());
+    const g = maplibregl.MercatorCoordinate.fromLngLat([lng, lat]);
+    const mpm = g.meterInMercatorCoordinateUnits();
+    const toLngLat = (x: number, y: number) => new maplibregl.MercatorCoordinate(x, y, 0).toLngLat();
+    const heightAt = (x: number, y: number) => {
+      const ll = toLngLat(x, y);
+      const k = hexaKeyOf(field.pick(ll.lng, ll.lat) ?? "");
+      return k ? groundOf(heights, k.block, k.hexa) * ex * mpm : 0;
+    };
+    const [x, y] = pickOnRelief([cam.x, cam.y, cam.z], [g.x, g.y], heightAt, reliefMaxM * ex * mpm);
+    const ll = toLngLat(x, y);
+    return field.pick(ll.lng, ll.lat);
+  };
   const unavailableBlocks = hexa3d && heights && !heights.pending ? heights.unavailable : [];
 
   // Optional marker overlay (e.g. trap catches), driven by the view. Each is a
@@ -1146,7 +1178,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       // Close enough to see Hexas: a click names the triangle under it (lattice maths, the
       // same the grid was cut with) instead of flying to the block.
       if (map.getZoom() >= HEXA_LINE_ZOOM - FADE_DZ) {
-        const triad = farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat);
+        const triad = pickAtRef.current(e.lngLat.lng, e.lngLat.lat);
         if (triad) {
           const visits = triadVisitsRef.current.get(triad);
           new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })

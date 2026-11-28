@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FarmLattice, type LatticeBlock } from "@/lib/field-geo";
-import { buildHexa3d, entryFindings, groundOf, hexaRing, reliefFor } from "../hexa-3d";
+import { FarmLattice, blockRelative, type LatticeBlock } from "@/lib/field-geo";
+import { DEFAULT_EXAGGERATION, buildHexa3d, entryFindings, groundOf, hexaRing, pickOnRelief, reliefFor } from "../hexa-3d";
 
 const R = 6378137;
 const X0 = ((34.81 * Math.PI) / 180) * R;
@@ -66,5 +66,33 @@ describe("hexa 3D model", () => {
     const ring = hexaRing(f.get("A1")!, 0);
     expect(ring).toHaveLength(7);
     expect(ring[0]).toEqual(ring[6]);
+  });
+});
+
+describe("the grid sits on the map", () => {
+  it("measures each block from its own lowest hexa (idempotent)", () => {
+    const h = { version: "v", base_m: 1900, blocks: { A: { "1": 40, "2": 47.5 }, B: { "1": 0, "2": 3 } }, unavailable: [] };
+    const r = blockRelative(h);
+    expect(r.blocks).toEqual({ A: { "1": 0, "2": 7.5 }, B: { "1": 0, "2": 3 } });
+    expect(blockRelative(r).blocks).toEqual(r.blocks);
+    expect(r.base_m).toBe(1900);
+  });
+  it("defaults to ×1", () => expect(DEFAULT_EXAGGERATION).toBe(1));
+});
+
+describe("pickOnRelief", () => {
+  const cam: [number, number, number] = [0, 0, 1];
+  it("flat ground: the pointer's ground point", () => {
+    expect(pickOnRelief(cam, [1, 0], () => 0, 0.5)).toEqual([1, 0]);
+  });
+  it("lifted ground: where the camera ray meets that height, short of the ground point", () => {
+    const [x, y] = pickOnRelief(cam, [1, 0], () => 0.25, 0.5, 400);
+    expect(x).toBeCloseTo(0.75, 2);
+    expect(y).toBeCloseTo(0);
+  });
+  it("settles on the step it is drawn on when heights change by hexa", () => {
+    // a raised hexa covers x < 0.9 (height 0.2); beyond it the ground is flat
+    const p = pickOnRelief(cam, [1, 0], (x) => (x < 0.9 ? 0.2 : 0), 0.5, 400);
+    expect(p[0]).toBeCloseTo(0.8, 2); // the ray meets the raised hexa at height 0.2, short of x = 1
   });
 });

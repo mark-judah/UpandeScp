@@ -188,21 +188,22 @@ beforeEach(() => {
 });
 
 describe("hexa 3D on the block scouting map", () => {
-  it("opens tilted on the relief at ×3, columns only where filtered findings are, pins on every walked hexa", async () => {
+  it("opens tilted on the relief at ×1 (each block from its own lowest hexa), columns only where filtered findings are, pins on every walked hexa", async () => {
     await renderMap();
     expect(fetchHexaHeights).toHaveBeenCalledWith("Endebess");
     await waitFor(() => expect(lastRelief()?.[0]).not.toBeNull());
     const [h, ex] = lastRelief()!;
-    expect(ex).toBe(3);
-    expect([...[...h!.values()][0]]).toEqual([2, 2, 4, 4]);
-    expect(chunkRelief).toHaveBeenLastCalledWith(MAP, 3, expect.any(Number));
+    expect(ex).toBe(1);
+    // the server's farm-relative 2 / 4 m become block-relative 0 / 2 m: the block's lowest hexa is on the map
+    expect([...[...h!.values()][0]]).toEqual([0, 0, 2, 2]);
+    expect(chunkRelief).toHaveBeenLastCalledWith(MAP, 1, expect.any(Number));
     expect(MAP.layers.get("hexa-columns")?.type).toBe("fill-extrusion");
     const cols = MAP.sources.get("hexa-columns").data.features;
     expect(cols.map((f: any) => f.properties.key)).toEqual(["B|7"]);
-    expect(cols[0].properties.base).toBe(6); // ground 2 m × 3
-    expect(cols[0].properties.top).toBeCloseTo(6 + 4); // + 2·√4
+    expect(cols[0].properties.base).toBe(0); // the block's lowest hexa: on the map
+    expect(cols[0].properties.top).toBeCloseTo(4); // + 2·√4
     const [p, s] = pins.data.at(-1)! as [Array<{ key: string; topM: number }>, Array<{ keys: string[] }>];
-    expect(p.map((x) => [x.key, x.topM])).toEqual([["B|7", 10], ["B|9", 12]]); // hexa 9: pin on the ground
+    expect(p.map((x) => [x.key, x.topM])).toEqual([["B|7", 4], ["B|9", 2]]); // hexa 9: pin on its ground (2 m × 1)
     expect(s).toEqual([expect.objectContaining({ keys: ["B|7", "B|9"] })]);
     expect(MAP.layers.has("scout-pins")).toBe(true);
     expect(screen.getByText("Column height: findings (√ scale)")).toBeInTheDocument();
@@ -212,12 +213,12 @@ describe("hexa 3D on the block scouting map", () => {
     const user = userEvent.setup();
     await renderMap();
     const pill = screen.getByRole("combobox", { name: "Ground exaggeration" });
-    expect(pill).toHaveTextContent("Ground ×3");
+    expect(pill).toHaveTextContent("Ground ×1");
     await user.click(pill);
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Ground ×1", "Ground ×3", "Ground ×5"]);
     await user.click(screen.getByRole("option", { name: "Ground ×5" }));
     await waitFor(() => expect(lastRelief()?.[1]).toBe(5));
-    expect(MAP.sources.get("hexa-columns").data.features[0].properties.base).toBe(10);
+    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B|9", topM: 10 })])); // 2 m × 5
   });
 
   it("an unavailable block is drawn flat and named", async () => {

@@ -33,6 +33,7 @@ import {
   paintFieldColors,
   pointFeatures,
   removeFieldChunks,
+  setChunkRelief,
   setChunkVisibility,
   setFieldTriBlocks,
   setFieldTriZoom,
@@ -44,8 +45,11 @@ import {
   FarmLattice,
   StaleFieldIndex,
   chunkBlocks,
+  clipHeights,
   edgePiecesGeojsonText,
   fetchFieldIndex,
+  fetchHexaHeights,
+  type HexaHeights,
   geometryBBox,
   loadLatticeBlocks,
   type HeldLattice,
@@ -55,6 +59,17 @@ import {
 } from "@/lib/field-geo";
 import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
+import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
+import { pickPin } from "../maps/pins-geometry";
+import { observationColor } from "@/lib/observation-colors";
+import {
+  DEFAULT_EXAGGERATION,
+  EXAGGERATIONS,
+  HEIGHTS_RETRY_MS,
+  buildHexa3d,
+  chunkHeightsFor,
+  reliefFor,
+} from "./hexa-3d";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -726,6 +741,152 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     latticeRef.current?.setVisible({ tri: showHex, hexa: showRows });
   }, [showHex, showRows, mapReady, fieldIndex]);
 
+  // Hexa 3D (spec 2026-11-27): on a farm with Hexas, the tilted view lifts the lattice onto the
+  // ground (heights worked out once on the server), stands a pressure column on each hexa with
+  // findings, a pin on every walked hexa, and strings + a pulse along each scout's walks. The top
+  // view (2D) is unchanged. The map keeps opening framed on the farm (openBounds above).
+  const hexa3d = !topView && (fieldIndex?.triads ?? 0) > 0;
+  const [rawHeights, setHeights] = useState<HexaHeights | null>(null);
+  const [ex, setEx] = useState<number>(DEFAULT_EXAGGERATION);
+  // The farm whose heights are wanted: set the first time its 3D view shows, kept afterwards
+  // (toggling the top view does not ask again).
+  const [heightsFarm, setHeightsFarm] = useState<string | null>(null);
+  useEffect(() => {
+    if (hexa3d && farmKey && heightsFarm !== farmKey) setHeightsFarm(farmKey);
+  }, [hexa3d, farmKey, heightsFarm]);
+  useEffect(() => {
+    setHeights(null);
+    if (!heightsFarm) return;
+    let alive = true;
+    let timer = 0;
+    const ask = () =>
+      fetchHexaHeights(heightsFarm)
+        .then((h) => {
+          if (!alive) return;
+          setHeights(h);
+          // Still being worked out: drawn flat meanwhile, asked again later.
+          if (h.pending) timer = window.setTimeout(ask, HEIGHTS_RETRY_MS);
+        })
+        .catch(() => {});
+    ask();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [heightsFarm]);
+  const heights = heightsFarm === farmKey ? rawHeights : null;
+  const loadedBlocks = farmLoad?.done ?? -1; // re-run as each chunk of the farm arrives
+  // Relief on the lattice (GPU, one float per triangle) and on the edge pieces (feature-state h).
+  const lifted = useRef(new WeakSet<object>());
+  const liftedFor = useRef<HexaHeights | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = latticeRef.current;
+    if (!map || !mapReady || !layer) return;
+    const triZoom = bigField ? BIG_TRI_ZOOM : TRI_ZOOM;
+    const field = farmFieldRef.current;
+    const relief = hexa3d ? reliefFor(field, heights) : null;
+    if (!relief || !relief.size) {
+      layer.setRelief(null, ex);
+      setChunkRelief(map, null, triZoom);
+      return;
+    }
+    layer.setRelief(relief, ex);
+    setChunkRelief(map, ex, triZoom);
+    if (liftedFor.current !== heights) {
+      liftedFor.current = heights;
+      lifted.current = new WeakSet();
+    }
+    for (const [held, by] of chunkHeightsFor(field, heights)) {
+      if (lifted.current.has(held) || !map.getSource(held.clipSource)) continue;
+      lifted.current.add(held);
+      for (const [id, h] of clipHeights(held, by)) map.setFeatureState({ source: held.clipSource, id }, { h });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hexa3d, heights, ex, mapReady, fieldIndex, loadedBlocks]);
+
+  const findingFilter = view.findingFilter;
+  const h3d = useMemo(() => {
+    if (!hexa3d || !data?.entries?.length) return null;
+    return buildHexa3d({
+      entries: data.entries,
+      field: farmFieldRef.current,
+      heights,
+      ex,
+      filter: findingFilter,
+      colorOf: (o) => observationColor(o.name, o.kind),
+      scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hexa3d, data, heights, ex, findingFilter, scoutColors, fieldIndex, loadedBlocks]);
+  const pinsRef = useRef<ScoutPinsLayer | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (!h3d) {
+      if (map.getLayer("hexa-columns")) map.removeLayer("hexa-columns");
+      if (map.getSource("hexa-columns")) map.removeSource("hexa-columns");
+      if (map.getLayer(SCOUT_PINS_LAYER_ID)) map.removeLayer(SCOUT_PINS_LAYER_ID);
+      pinsRef.current = null;
+      return;
+    }
+    const src = map.getSource("hexa-columns") as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData(h3d.columns as never);
+    else {
+      map.addSource("hexa-columns", { type: "geojson", data: h3d.columns as never });
+      map.addLayer(
+        {
+          id: "hexa-columns",
+          type: "fill-extrusion",
+          source: "hexa-columns",
+          paint: {
+            "fill-extrusion-color": ["get", "color"] as never,
+            "fill-extrusion-base": ["get", "base"] as never,
+            "fill-extrusion-height": ["get", "top"] as never,
+            "fill-extrusion-opacity": 0.9,
+          },
+        },
+        belowStations(map),
+      );
+    }
+    if (!pinsRef.current || !map.getLayer(SCOUT_PINS_LAYER_ID)) {
+      pinsRef.current = new ScoutPinsLayer(prefersReducedMotion());
+      map.addLayer(pinsRef.current, belowStations(map));
+    }
+    pinsRef.current.setData(h3d.pins, h3d.strings);
+  }, [h3d, mapReady]);
+  // Hover a pin: scout visits and findings by pest (picked on the pin heads' screen positions).
+  const [hoverPin, setHoverPin] = useState<{ key: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !h3d) {
+      setHoverPin(null);
+      return;
+    }
+    let raf = 0;
+    const onMove = (e: maplibregl.MapMouseEvent) => {
+      if (raf) return;
+      const at: [number, number] = [e.point.x, e.point.y];
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const proj = pinsRef.current?.projectedPins() ?? [];
+        const key = pickPin(at, proj);
+        const p = key ? proj.find((q) => q.key === key) : null;
+        setHoverPin((cur) => (p ? (cur?.key === p.key ? cur : { key: p.key, x: p.xy[0], y: p.xy[1] }) : null));
+      });
+    };
+    const onLeave = () => setHoverPin(null);
+    map.on("mousemove", onMove);
+    map.on("mouseout", onLeave);
+    return () => {
+      map.off("mousemove", onMove);
+      map.off("mouseout", onLeave);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, [h3d, mapReady]);
+  const hoverInfo = hoverPin ? h3d?.info.get(hoverPin.key) ?? null : null;
+  const unavailableBlocks = hexa3d && heights && !heights.pending ? heights.unavailable : [];
+
   // Optional marker overlay (e.g. trap catches), driven by the view. Each is a
   // DOM marker: the same polygon + pulse ring as the rose map (lib/trap-pulse),
   // sized by the catch count, sides from the highest single catch, colour =
@@ -1153,6 +1314,24 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         <span className="flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-[#7c8b6a]" /> Unscouted
         </span>
+        {hexa3d ? (
+          <div className="flex flex-wrap items-center gap-2" data-testid="hexa3d-legend">
+            <span>Column height: findings (√ scale)</span>
+            <FilterSelect
+              label="Ground exaggeration"
+              value={`${ex}`}
+              onChange={(v) => setEx(Number(v) || DEFAULT_EXAGGERATION)}
+              options={EXAGGERATIONS.map(String)}
+              format={(o) => `Ground ×${o}`}
+            />
+            {heights?.pending ? <span>Ground heights are being worked out · drawn flat for now</span> : null}
+            {unavailableBlocks.length ? (
+              <span role="note" title={unavailableBlocks.join(", ")}>
+                Ground height unavailable: {unavailableBlocks.length <= 3 ? unavailableBlocks.join(", ") : plural(unavailableBlocks.length, "block", "blocks")} (drawn flat)
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         {view.showTracks && showStations ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1.5">
@@ -1223,6 +1402,42 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           aria-busy={first || undefined}
         >
           {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} /> : null}
+
+          {hoverPin && hoverInfo ? (
+            <div
+              role="tooltip"
+              data-testid="pin-tooltip"
+              className="pointer-events-none absolute z-10 w-60 -translate-x-1/2 -translate-y-full rounded-xl border border-border bg-card px-3 py-2 text-xs shadow-[var(--sd-shadow-1)]"
+              style={{ left: hoverPin.x, top: hoverPin.y - 10 }}
+            >
+              <div className="font-medium">
+                {hoverInfo.block} · Hexa {hoverInfo.hexa}
+              </div>
+              {hoverInfo.visits.slice(0, 6).map((v, i) => (
+                <div key={i} className="flex justify-between gap-2 text-muted-foreground">
+                  <span className="truncate">{nameOf(v.scout)}</span>
+                  <span className="tabular-nums">{v.stamp.slice(5, 16)}</span>
+                </div>
+              ))}
+              {hoverInfo.visits.length > 6 ? (
+                <div className="text-muted-foreground">and {hoverInfo.visits.length - 6} more visits</div>
+              ) : null}
+              {hoverInfo.column ? (
+                <div className="mt-1 border-t border-border pt-1">
+                  {[...hoverInfo.column.byObs.values()]
+                    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+                    .map((f) => (
+                      <div key={`${f.kind}|${f.name}`} className="flex justify-between gap-2">
+                        <span className="truncate">{f.name}</span>
+                        <span className="tabular-nums">{f.count}</span>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <div className="mt-1 text-muted-foreground">No matching findings</div>
+              )}
+            </div>
+          ) : null}
 
           <MapKpiPill>
             {first || !blocks ? (

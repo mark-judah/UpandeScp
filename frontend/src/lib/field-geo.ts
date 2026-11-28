@@ -411,6 +411,12 @@ export class FarmLattice {
     return held;
   }
 
+  /** A loaded block by name. */
+  get(name: string): HeldLattice | undefined {
+    const i = this.byName.get(name);
+    return i === undefined ? undefined : this.blocks[i];
+  }
+
   /** Where a triad is drawn, or null if its block is not loaded / it has no such triangle. */
   lookup(name: string): TriadSlot | null {
     const m = NAME_RE.exec(name);
@@ -444,6 +450,24 @@ export class FarmLattice {
     }
     return null;
   }
+}
+
+/** Ground heights of a farm's Hexas (server: geo/terrain.get_hexa_heights), metres above the
+ *  farm's lowest Hexa. ``pending``: not worked out yet (a background job was started; ask again
+ *  later). ``unavailable``: blocks whose elevation tiles could not be fetched (drawn flat). */
+export interface HexaHeights {
+  version: string;
+  base_m?: number;
+  blocks: Record<string, Record<string, number>>;
+  unavailable: string[];
+  pending?: boolean;
+}
+
+const HEIGHTS_METHOD = "upande_scp.serverscripts.geo.terrain.get_hexa_heights";
+
+export async function fetchHexaHeights(farm: string): Promise<HexaHeights> {
+  const r = await call<HexaHeights>(HEIGHTS_METHOD, { farm });
+  return { version: r?.version ?? "", base_m: r?.base_m, blocks: r?.blocks ?? {}, unavailable: r?.unavailable ?? [], pending: !!r?.pending };
 }
 
 /** Ground height per full-triangle instance, in instance order (as ``held.inst``): its hexa's

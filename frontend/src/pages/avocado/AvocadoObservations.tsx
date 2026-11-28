@@ -69,6 +69,7 @@ export function AvocadoObservations() {
           ? deriveSingleColors(data, picked, bandOf(picked))
           : deriveMultiColors(data, (o) => (kind === "all" || kind === o.kind ? colorOf(o) : "#7c8b6a")),
       patchObservation: picked,
+      findingFilter: (o) => (picked ? o.kind === picked.kind && o.name === picked.name : kind === "all" || kind === o.kind),
       focusBlock: focus?.block ?? null,
       headerControls: (
         <>

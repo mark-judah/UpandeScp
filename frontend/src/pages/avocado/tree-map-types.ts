@@ -45,6 +45,9 @@ export interface AvocadoView {
   ) => ReactNode;
   /** Floating legend at the bottom-right; hidden while a marker card is open. */
   renderLegend?: (data: ProcessedData | null, loading?: boolean) => ReactNode;
+  /** Which findings raise a hexa's 3D pressure column (the view's pest / disease filter); every
+   *  finding when absent. Strings always follow every entry. */
+  findingFilter?: (o: { kind: "pest" | "disease"; name: string }) => boolean;
   /** Draw the per-scout movement trails layer (scouting only). */
   showTracks?: boolean;
   /** The observation whose patches the map outlines on a picked block

@@ -145,13 +145,13 @@ def _locate(bm, x, y):
 
 
 class _Zigzag:
-	"""A scout's zigzag across one block; each session carries on along the long axis."""
+	"""A scout's zigzag across one block; each session carries on along the long axis, heading back when it reaches the far end."""
 
 	def __init__(self, bm, rng, phase):
 		self.bm, self.rng = bm, rng
 		self.u = bm["urange"][0] + phase * (bm["urange"][1] - bm["urange"][0])
 		self.top = rng.random() < 0.5  # which edge the next leg starts from
-		self.wraps = 0
+		self.dir, self.half = 1, False
 
 	def _point(self, u, top):
 		bm = self.bm
@@ -162,6 +162,40 @@ class _Zigzag:
 		ox, oy = bm["origin"]
 		return ox + u * ux + v * vx, oy + u * uy + v * vy
 
+	def _covered(self, a, b, last):
+		"""The part of leg a->b that lies over triads (a concave block has holes a scout would walk
+		round): the covered stretch nearest the last station; the whole leg if nothing is covered."""
+		length = math.hypot(b[0] - a[0], b[1] - a[1])
+		n = max(2, int(length / 2.0))
+		pts = [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
+		hit = [_locate(self.bm, x, y) is not None for x, y in pts]
+		runs, start = [], None
+		for k, h in enumerate(hit + [False]):
+			if h and start is None:
+				start = k
+			elif not h and start is not None:
+				runs.append((start, k - 1))
+				start = None
+		if not runs:
+			return a, b
+		merged = [runs[0]]
+		for r in runs[1:]:  # bridge hairline gaps (<= 4 m)
+			if r[0] - merged[-1][1] <= 2:
+				merged[-1] = (merged[-1][0], r[1])
+			else:
+				merged.append(r)
+		ref = (last[0], last[1]) if last else None
+		best = min(
+			merged,
+			key=lambda r: min(math.hypot(pts[r[0]][0] - ref[0], pts[r[0]][1] - ref[1]), math.hypot(pts[r[1]][0] - ref[0], pts[r[1]][1] - ref[1]))
+			if ref
+			else -(r[1] - r[0]),
+		)
+		i, j = best
+		if ref and math.hypot(pts[j][0] - ref[0], pts[j][1] - ref[1]) < math.hypot(pts[i][0] - ref[0], pts[i][1] - ref[1]):
+			i, j = j, i  # walk it from the end nearest where the scout is
+		return pts[i], pts[j]
+
 	def stations(self, count):
 		"""`count` triad-mapped stations (x, y, triad index) along consecutive zigzag legs."""
 		bm = self.bm
@@ -170,12 +204,15 @@ class _Zigzag:
 		out, carry, legs = [], 0.0, 0
 		while len(out) < count and legs < 400:
 			legs += 1
-			if self.u + adv > umax:  # end of the block: start over, shifted so the new pass sits between old legs
-				self.wraps += 1
-				self.u = umin + (self.wraps * 0.37 % 1.0) * adv
-				self.top = not self.top
+			step = self.dir * adv * (0.5 if self.half else 1.0)
+			if not umin <= self.u + step <= umax:  # far end of the block: head back, half a step out of phase
+				self.dir, self.half = -self.dir, True
+				step = self.dir * adv * 0.5
+				if not umin <= self.u + step <= umax:
+					break
 			a = self._point(self.u, self.top)
-			b = self._point(self.u + adv, not self.top)
+			b = self._point(self.u + step, not self.top)
+			a, b = self._covered(a, b, out[-1] if out else None)
 			length = math.hypot(b[0] - a[0], b[1] - a[1])
 			s = carry
 			while s <= length and len(out) < count:
@@ -187,7 +224,8 @@ class _Zigzag:
 					out.append((x, y, i))
 				s += STATION_SPACING_M
 			carry = s - length
-			self.u += adv
+			self.u += step
+			self.half = False
 			self.top = not self.top
 		return out
 

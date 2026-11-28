@@ -4,8 +4,9 @@
  * (so shared vertices share a height and the net is one continuous surface on the terrain), and
  * pins sample it on the CPU. Heights are absolute metres above sea level, as MapLibre's terrain.
  *
- * Pixel convention: pixel (i, j) of tile (x, y) at zoom z is centred at global pixel
- * (256x + i + 0.5, 256y + j + 0.5); a point at global pixel p samples bilinearly at p - 0.5.
+ * Pixel convention, MapLibre's (its terrain get_elevation): pixel (i, j) of tile (x, y) at zoom z
+ * holds the height at global pixel position (256x + i, 256y + j); a point at global pixel position
+ * p samples bilinearly between the pixels around p.
  */
 import { tilesForBox, type BBox } from "./field-geo";
 
@@ -65,8 +66,8 @@ export function sampleDem(dem: DemGrid, lng: number, lat: number): number {
   const n = demScale(dem);
   const mx = (lng + 180) / 360;
   const my = (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2;
-  const px = mx * n - dem.x0 - 0.5;
-  const py = my * n - dem.y0 - 0.5;
+  const px = mx * n - dem.x0;
+  const py = my * n - dem.y0;
   const cl = (v: number, hi: number) => Math.max(0, Math.min(hi, v));
   const x0 = cl(Math.floor(px), dem.w - 1);
   const y0 = cl(Math.floor(py), dem.h - 1);

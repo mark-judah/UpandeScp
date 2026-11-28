@@ -33,11 +33,11 @@ describe("farm DEM", () => {
     const dem = assembleDem(15, [tile(10, 20, ramp), tile(11, 20, ramp)])!;
     expect(dem.w).toBe(512);
     expect(demScale(dem)).toBe(256 * 2 ** 15);
-    // pixel centres return their own value; between them, the line through both
-    const at = (gx: number) => sampleDem(dem, lngOf(gx, 15), latOf(20 * 256 + 100.5, 15));
-    expect(at(10 * 256 + 255.5)).toBeCloseTo(ramp(10 * 256 + 255), 2);
-    expect(at(11 * 256 + 0.5)).toBeCloseTo(ramp(11 * 256), 2);
-    expect(at(11 * 256)).toBeCloseTo((ramp(10 * 256 + 255) + ramp(11 * 256)) / 2, 2); // on the seam
+    // MapLibre's convention: pixel k is the height at position k; between, the line through both
+    const at = (gx: number) => sampleDem(dem, lngOf(gx, 15), latOf(20 * 256 + 100, 15));
+    expect(at(10 * 256 + 255)).toBeCloseTo(ramp(10 * 256 + 255), 2);
+    expect(at(11 * 256)).toBeCloseTo(ramp(11 * 256), 2);
+    expect(at(10 * 256 + 255.5)).toBeCloseTo((ramp(10 * 256 + 255) + ramp(11 * 256)) / 2, 2); // across the seam
   });
 
   it("a missing tile takes the median, never NaN or -32 km; none at all is null", () => {

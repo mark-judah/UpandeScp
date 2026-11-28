@@ -46,9 +46,9 @@ export function fade(zoom: number, z: number): number {
 
 /** Fixed attribute locations, so one VAO serves the flat and the terrain program alike. */
 const LOC = { a_c: 0, a_t: 1, a_mask: 1, a_col: 2 } as const;
-/** Metres above the terrain surface: triangles, then their outlines a little higher. */
-export const TRI_LIFT_M = 0.35;
-export const LINE_LIFT_M = 0.45;
+/** Metres above the terrain surface (× exaggeration): triangles, then their outlines a little higher. */
+export const TRI_LIFT_M = 0.6;
+export const LINE_LIFT_M = 0.7;
 
 // Flat: z = 0, as always. Terrain: z = DEM height at the vertex (× exaggeration) + lift, in mercator units.
 type Z = { decl: string; z: (lift: number) => string };
@@ -56,7 +56,7 @@ const Z_FLAT: Z = { decl: "", z: () => "0.0" };
 const Z_TERRAIN: Z = {
   decl: `uniform highp sampler2D u_dem; uniform vec2 u_dem_o; uniform float u_dem_n; uniform float u_ex; uniform float u_mpm;
 float demH(vec2 q) {
-  vec2 t = (q - u_dem_o) * u_dem_n - 0.5;
+  vec2 t = (q - u_dem_o) * u_dem_n; // MapLibre's convention: pixel k is the height at position k
   ivec2 sz = textureSize(u_dem, 0) - 1;
   ivec2 i0 = ivec2(floor(t));
   vec2 f = clamp(t - floor(t), 0.0, 1.0);
@@ -65,7 +65,8 @@ float demH(vec2 q) {
   float h01 = texelFetch(u_dem, ivec2(a.x, b.y), 0).r; float h11 = texelFetch(u_dem, b, 0).r;
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }`,
-  z: (lift) => `(demH(q) * u_ex + ${lift.toFixed(2)}) * u_mpm`,
+  // the lift scales with the exaggeration, as any difference from MapLibre's own terrain mesh does
+  z: (lift) => `(demH(q) + ${lift.toFixed(2)}) * u_ex * u_mpm`,
 };
 
 const vsTri = (r: Z) => `#version 300 es

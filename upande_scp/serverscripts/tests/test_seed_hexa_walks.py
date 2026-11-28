@@ -70,8 +70,8 @@ class TestSeedHexaWalks(unittest.TestCase):
 		self.hexas = []
 		dx, h = 1.5 * SIDE, math.sqrt(3) * SIDE
 		n = 0
-		for r in range(4):
-			for c in range(5):
+		for r in range(8):
+			for c in range(10):
 				n += 1
 				cx, cy = c * dx, r * h + (h / 2 if c % 2 else 0)
 				bed = f"{self.block} - Hexa {n}"
@@ -147,15 +147,47 @@ class TestSeedHexaWalks(unittest.TestCase):
 			self.assertTrue(all(1.0 <= g <= 5.0 for g in within), (key, within))  # walk + 1-3 min inspection
 			self.assertTrue(all(6 * 60 <= m <= 18 * 60 for m in mins))
 
-	def test_stations_follow_straight_legs_every_15m(self):
-		S.run(farm=TEST_FARM, scouts=1, days=1, per_walk=14, seed=3)
-		entries = self._entries()[:14]  # (a walk ends at the block's far end, so a 35 m fixture gives fewer)
-		self.assertGreaterEqual(len(entries), 5)
+	def _sessions(self, per_walk=14, seed=3, scouts=1, days=1):
+		S.run(farm=TEST_FARM, scouts=scouts, days=days, per_walk=per_walk, seed=seed)
 		kx = M_LAT * math.cos(math.radians(ORIGIN[1]))
-		pts = [(float(e.longitude) * kx, float(e.latitude) * M_LAT) for e in entries]
-		d = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
-		self.assertTrue(all(2 <= x <= 45 for x in d), d)  # a turn or a pass wrap in a 35 m block can stretch a hop
-		self.assertTrue(10 <= sorted(d)[len(d) // 2] <= 22, d)
+		out, cur, last = [], [], None
+		for e in self._entries():
+			t = e.time_of_capture.total_seconds()
+			if last is not None and (t - last > 1800 or e.scouts_name != cur[-1][0]):
+				out.append([p for _, p in cur])
+				cur = []
+			cur.append((e.scouts_name, (float(e.longitude) * kx, float(e.latitude) * M_LAT)))
+			last = t
+		out.append([p for _, p in cur])
+		return out
+
+	def test_hops_are_about_one_station_spacing(self):
+		sessions = self._sessions(per_walk=5)  # the fixture block is only ~75 m across
+		self.assertTrue(any(len(s) >= 4 for s in sessions), [len(s) for s in sessions])
+		limit = 2 * S.STATION_SPACING_M + 2 * S.STATION_JITTER_M
+		hops = [math.hypot(b[0] - a[0], b[1] - a[1]) for s in sessions for a, b in zip(s, s[1:])]
+		self.assertLessEqual(max(hops), limit, hops)
+		self.assertTrue(8 <= sorted(hops)[len(hops) // 2] <= 20, hops)
+
+	def test_a_walk_is_one_zigzag_that_never_crosses_itself(self):
+		from shapely.geometry import LineString
+
+		for s in self._sessions(per_walk=30, seed=5):
+			segs = [LineString([a, b]) for a, b in zip(s, s[1:]) if a != b]
+			for i in range(len(segs)):
+				for j in range(i + 2, len(segs)):
+					self.assertFalse(segs[i].intersects(segs[j]), (i, j))
+
+	def test_every_hop_stays_inside_the_block(self):
+		kx = M_LAT * math.cos(math.radians(ORIGIN[1]))
+		polys = [p.buffer(0.1 / M_LAT) for _, p in self.triads.values()]
+		for s in self._sessions(per_walk=30, seed=9):
+			for a, b in zip(s, s[1:]):
+				n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1])))
+				for k in range(n + 1):
+					x, y = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
+					pt = Point(x / kx, y / M_LAT)
+					self.assertTrue(any(p.contains(pt) for p in polys), (a, b, k))
 
 	def test_findings_have_coffee_catalogue_rows(self):
 		S.run(farm=TEST_FARM, scouts=2, days=2, per_walk=20, seed=7)

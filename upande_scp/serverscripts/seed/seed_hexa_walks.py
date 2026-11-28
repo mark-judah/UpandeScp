@@ -37,7 +37,8 @@ STATION_SPACING_M = 15.0  # distance between inspection stations along a leg
 STATION_JITTER_M = 3.0  # +- along the leg
 WALK_SPEED_MPS = 1.0
 INSPECT_SECONDS = (60, 180)  # time spent at each station
-LEG_ADVANCE_FRACTION = 0.4  # advance along the long axis per leg, x the block width
+LEG_ADVANCE_FRACTION = 0.5  # advance along the long axis per leg, x the band width
+MAX_LEG_M = 120.0  # a walk covers a band at most this wide, so a big block is done section by section
 EDGE_INSET_M = 3.0
 BASE_RATE = 0.04  # chance of a finding away from any hot spot
 HOT_RATE = 0.65  # extra chance at a hot spot's centre
@@ -132,6 +133,9 @@ def _block_map(block):
 		"extent": extent,
 		"width": widths[len(widths) // 2],
 		"cents": cents,
+		"full": STRtree(polys),
+		"fpolys": polys,
+		"vrange": (min(v for _, v in uv), max(v for _, v in uv)),
 	}
 
 
@@ -144,89 +148,154 @@ def _locate(bm, x, y):
 	return None
 
 
+def _inside(bm, x, y):
+	"""True when metre point (x, y) lies on a triad of the block (shared edges count)."""
+	pt = Point(x, y)
+	return any(bm["fpolys"][i].intersects(pt) for i in bm["full"].query(pt))
+
+
+def _clip(bm, a, b):
+	"""End of the straight leg a->b: b, or the last point over the block before it first leaves it."""
+	length = math.hypot(b[0] - a[0], b[1] - a[1])
+	n = max(1, int(length / 0.5))
+	last = a
+	for k in range(1, n + 1):
+		p = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+		if not _inside(bm, *p):
+			return last
+		last = p
+	return last
+
+
+def _segment_inside(bm, a, b):
+	n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5))
+	return all(_inside(bm, a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1))
+
+
 class _Zigzag:
-	"""A scout's zigzag across one block; each session carries on along the long axis, heading back when it reaches the far end."""
+	"""A scout's zigzag over one block. A walk is ONE clean zigzag: legs alternate between the two
+	sides of a band (at most MAX_LEG_M wide) and each advances a constant step along the long axis,
+	so legs never cross. A leg that would leave the block is clipped at its first exit and the scout
+	turns there. A later walk carries on from where the last ended; at the block's far end the next
+	walk starts over half a step out of phase, in the next band."""
 
 	def __init__(self, bm, rng, phase):
 		self.bm, self.rng = bm, rng
-		self.u = bm["urange"][0] + phase * (bm["urange"][1] - bm["urange"][0])
-		self.top = rng.random() < 0.5  # which edge the next leg starts from
-		self.dir, self.half = 1, False
+		umin, umax = bm["urange"]
+		vmin, vmax = bm["vrange"]
+		band = min(MAX_LEG_M, vmax - vmin)
+		self.step = max(1.5 * STATION_SPACING_M, LEG_ADVANCE_FRACTION * min(bm["width"], MAX_LEG_M))
+		self.u = umin + phase * (umax - umin)
+		self.vb = vmin + rng.random() * max(0.0, (vmax - vmin) - band)
+		self.pos, self.side, self.wraps = None, False, 0
 
-	def _point(self, u, top):
-		bm = self.bm
-		lo, hi = bm["extent"](u)
-		inset = min(EDGE_INSET_M, (hi - lo) / 4)
-		v = (hi - inset) if top else (lo + inset)
-		ux, uy, vx, vy = bm["axis"]
-		ox, oy = bm["origin"]
+	def _xy(self, u, v):
+		ux, uy, vx, vy = self.bm["axis"]
+		ox, oy = self.bm["origin"]
 		return ox + u * ux + v * vx, oy + u * uy + v * vy
 
-	def _covered(self, a, b, last):
-		"""The part of leg a->b that lies over triads (a concave block has holes a scout would walk
-		round): the covered stretch nearest the last station; the whole leg if nothing is covered."""
-		length = math.hypot(b[0] - a[0], b[1] - a[1])
-		n = max(2, int(length / 2.0))
-		pts = [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
-		hit = [_locate(self.bm, x, y) is not None for x, y in pts]
-		runs, start = [], None
-		for k, h in enumerate(hit + [False]):
-			if h and start is None:
-				start = k
-			elif not h and start is not None:
-				runs.append((start, k - 1))
-				start = None
-		if not runs:
-			return a, b
-		merged = [runs[0]]
-		for r in runs[1:]:  # bridge hairline gaps (<= 4 m)
-			if r[0] - merged[-1][1] <= 2:
-				merged[-1] = (merged[-1][0], r[1])
-			else:
-				merged.append(r)
-		ref = (last[0], last[1]) if last else None
-		best = min(
-			merged,
-			key=lambda r: min(math.hypot(pts[r[0]][0] - ref[0], pts[r[0]][1] - ref[1]), math.hypot(pts[r[1]][0] - ref[0], pts[r[1]][1] - ref[1]))
-			if ref
-			else -(r[1] - r[0]),
-		)
-		i, j = best
-		if ref and math.hypot(pts[j][0] - ref[0], pts[j][1] - ref[1]) < math.hypot(pts[i][0] - ref[0], pts[i][1] - ref[1]):
-			i, j = j, i  # walk it from the end nearest where the scout is
-		return pts[i], pts[j]
+	def _u(self, p):
+		ux, uy, _, _ = self.bm["axis"]
+		return (p[0] - self.bm["origin"][0]) * ux + (p[1] - self.bm["origin"][1]) * uy
+
+	def _band(self, u):
+		lo, hi = self.bm["extent"](u)
+		b0, b1 = max(lo, self.vb), min(hi, self.vb + MAX_LEG_M)
+		return (b0, b1) if b1 - b0 >= 4 * EDGE_INSET_M else (lo, hi)
+
+	def _edge(self, u, hi_side):
+		b0, b1 = self._band(u)
+		inset = min(EDGE_INSET_M, (b1 - b0) / 4)
+		return self._xy(u, (b1 - inset) if hi_side else (b0 + inset))
+
+	def _wrap(self):
+		umin, _ = self.bm["urange"]
+		vmin, vmax = self.bm["vrange"]
+		self.wraps += 1
+		self.u = umin + (self.wraps % 2) * self.step / 2
+		self.vb += MAX_LEG_M
+		if self.vb + MAX_LEG_M / 2 > vmax:
+			self.vb = vmin
+		self.pos = None
+
+	def _seek_start(self):
+		"""A start on the band's edge (moved inward until over a triad); False when the block is done."""
+		umax = self.bm["urange"][1]
+		for _ in range(40):
+			if self.u + self.step > umax:
+				self._wrap()
+			self.side = self.rng.random() < 0.5
+			b0, b1 = self._band(self.u)
+			inset = min(EDGE_INSET_M, (b1 - b0) / 4)
+			v = (b1 - inset) if self.side else (b0 + inset)
+			dv = -1.0 if self.side else 1.0
+			for _ in range(int((b1 - b0) / 1.0)):
+				p = self._xy(self.u, v)
+				if _inside(self.bm, *p):
+					self.pos = p
+					return True
+				v += dv
+			self.u += self.step / 2
+		return False
+
+	def _polyline(self, length):
+		if self.pos is None and not self._seek_start():
+			return []
+		line = [self.pos]
+		total = 0.0
+		while total < length:
+			us = self._u(self.pos)
+			if us + self.step > self.bm["urange"][1]:
+				self._wrap()  # far end of the block: this walk is done
+				break
+			end = _clip(self.bm, self.pos, self._edge(us + self.step, not self.side))
+			if self._u(end) - us < 0.25 * self.step:  # boxed in against the block's outline
+				self.u, self.pos = us + self.step / 2, None
+				break
+			total += math.hypot(end[0] - self.pos[0], end[1] - self.pos[1])
+			line.append(end)
+			self.pos, self.side = end, not self.side
+		return line
+
+	def _at(self, line, cum, s):
+		for k in range(1, len(line)):
+			if s <= cum[k] or k == len(line) - 1:
+				t = (s - cum[k - 1]) / ((cum[k] - cum[k - 1]) or 1.0)
+				t = min(max(t, 0.0), 1.0)
+				return line[k - 1][0] + (line[k][0] - line[k - 1][0]) * t, line[k - 1][1] + (line[k][1] - line[k - 1][1]) * t
+		return line[0]
 
 	def stations(self, count):
-		"""`count` triad-mapped stations (x, y, triad index) along consecutive zigzag legs."""
+		"""`count` (x, y, triad index) stations along ONE zigzag, an arc of STATION_SPACING_M (+-jitter)
+		apart, every hop a straight line over the block; the walk ends early where it can't continue."""
 		bm = self.bm
-		umin, umax = bm["urange"]
-		adv = max(STATION_SPACING_M, LEG_ADVANCE_FRACTION * bm["width"])
-		out, carry, legs = [], 0.0, 0
-		while len(out) < count and legs < 400:
-			legs += 1
-			step = self.dir * adv * (0.5 if self.half else 1.0)
-			if not umin <= self.u + step <= umax:  # far end of the block: head back, half a step out of phase
-				self.dir, self.half = -self.dir, True
-				step = self.dir * adv * 0.5
-				if not umin <= self.u + step <= umax:
-					break
-			a = self._point(self.u, self.top)
-			b = self._point(self.u + step, not self.top)
-			a, b = self._covered(a, b, out[-1] if out else None)
-			length = math.hypot(b[0] - a[0], b[1] - a[1])
-			s = carry
-			while s <= length and len(out) < count:
-				j = self.rng.uniform(-STATION_JITTER_M, STATION_JITTER_M)
-				t = min(max(s + j, 0.0), length) / length if length else 0.0
-				x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+		for _ in range(6):
+			line = self._polyline(count * STATION_SPACING_M + 2 * STATION_JITTER_M)
+			if len(line) > 1:
+				break
+		else:
+			return []
+		cum = [0.0]
+		for a, b in zip(line, line[1:]):
+			cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+		out, k, prev_s = [], 0, -STATION_SPACING_M
+		while len(out) < count:
+			s = max(0.0, k * STATION_SPACING_M + self.rng.uniform(-STATION_JITTER_M, STATION_JITTER_M))
+			s = max(s, prev_s + STATION_SPACING_M - 2 * STATION_JITTER_M)
+			if s > cum[-1]:
+				break
+			placed = None
+			for off in (0, 0.3, -0.3, 0.7, -0.7):
+				x, y = self._at(line, cum, min(max(s + off, 0.0), cum[-1]))
 				i = _locate(bm, x, y)
 				if i is not None:
-					out.append((x, y, i))
-				s += STATION_SPACING_M
-			carry = s - length
-			self.u += step
-			self.half = False
-			self.top = not self.top
+					placed = (x, y, i)
+					break
+			if placed is None or (out and not _segment_inside(bm, (out[-1][0], out[-1][1]), (placed[0], placed[1]))):
+				break
+			out.append(placed)
+			prev_s = s
+			k += 1
 		return out
 
 

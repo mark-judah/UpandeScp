@@ -109,6 +109,34 @@ vi.mock("../../maps/ScoutPinsLayer", () => ({
     }
   },
 }));
+const tri3 = vi.hoisted(() => ({
+  data: [] as Array<Array<{ key: string; ring: [number, number][]; raiseM: number; scout: string }>>,
+  visible: [] as boolean[],
+  color: [] as string[],
+  terrain: [] as Array<[unknown, number]>,
+}));
+vi.mock("../../maps/ScoutedTriadsLayer", () => ({
+  SCOUTED_TRIADS_LAYER_ID: "scouted-triads-3d",
+  ScoutedTriadsLayer: class {
+    id = "scouted-triads-3d";
+    setData(items: (typeof tri3.data)[number]) {
+      tri3.data.push(items);
+    }
+    setVisible(on: boolean) {
+      tri3.visible.push(on);
+    }
+    setColor(c: string) {
+      tri3.color.push(c);
+    }
+    setHighlight() {}
+    setTerrain(dem: unknown, ex: number) {
+      tri3.terrain.push([dem, ex]);
+    }
+    pick() {
+      return null;
+    }
+  },
+}));
 vi.mock("../../maps/field-layers", async (orig) => ({
   ...(await orig<any>()),
   addFieldLayers: () => {},
@@ -218,6 +246,10 @@ beforeEach(() => {
   pins.data.length = 0;
   pins.visible.length = 0;
   pins.pulse.length = 0;
+  tri3.data.length = 0;
+  tri3.visible.length = 0;
+  tri3.color.length = 0;
+  tri3.terrain.length = 0;
   try {
     window.localStorage.clear();
   } catch {
@@ -234,13 +266,17 @@ describe("hexa 3D on the block scouting map", () => {
     expect(lastRelief()![1]).toBe(1);
     expect(MAP.sources.get("terrain-dem").spec).toMatchObject({ type: "raster-dem", encoding: "terrarium", tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"] });
     expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 1 });
-    expect(MAP.layers.get("scouted-triads")?.type).toBe("fill-extrusion");
+    // the raised triads: one instanced custom layer (no fill-extrusion), on the same DEM
+    expect(MAP.layers.has("scouted-triads-3d")).toBe(true);
+    expect(MAP.layers.has("scouted-triads")).toBe(false);
     expect(MAP.layers.has("hexa-columns")).toBe(false);
-    const tri = MAP.sources.get("scouted-triads").data.features.map((f: any) => f.properties);
-    expect(tri.map((p: any) => [p.key, p.base, p.top, p.color])).toEqual([
-      ["B - Hexa 7 - Triad 1", 0, 0.6 + 4, "#C8553D"], // 4 thrips: 2·√4 above the base raise
-      ["B - Hexa 9 - Triad 5", 0, 0.6, "#C8553D"], // scouted, nothing found: raised at the base
+    await waitFor(() => expect(tri3.terrain.at(-1)?.[0]).toBe(DEM));
+    expect(tri3.data.at(-1)!.map((t) => [t.key, t.raiseM, t.ring.length, t.scout])).toEqual([
+      ["B - Hexa 7 - Triad 1", 0.6 + 4, 3, "E1"], // 4 thrips: 2·√4 above the base raise
+      ["B - Hexa 9 - Triad 5", 0.6, 3, "E1"], // scouted, nothing found: raised at the base
     ]);
+    expect(tri3.color.at(-1)).toBe("#C8553D");
+    expect(tri3.visible.at(-1)).toBe(true);
   });
 
   it("has none of the old widgets: no scout/day/ground dropdowns, no explanatory text, no Unscouted, no station dots", async () => {
@@ -260,8 +296,7 @@ describe("hexa 3D on the block scouting map", () => {
     const pinsBtn = screen.getByRole("button", { name: "Pins" });
     const pulse = screen.getByRole("button", { name: "Pulse" });
     expect([triads, pinsBtn, pulse].map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
-    // pins off => no pins, no string, hidden
-    expect(pins.data.at(-1)).toEqual([[], []]);
+    // pins off => pins and string hidden
     expect(pins.visible.at(-1)).toBe(false);
     expect(pins.pulse.at(-1)).toBe(false);
     await user.click(pinsBtn);
@@ -272,14 +307,14 @@ describe("hexa 3D on the block scouting map", () => {
     await user.click(pulse);
     await waitFor(() => expect(pins.pulse.at(-1)).toBe(true));
     await user.click(triads);
-    await waitFor(() => expect(MAP.sources.get("scouted-triads").data.features).toEqual([]));
+    await waitFor(() => expect(tri3.visible.at(-1)).toBe(false));
     expect(JSON.parse(window.localStorage.getItem("scp.hexa3d.dev")!)).toEqual({ triads: false, pins: true, pulse: true });
   });
 
   it("clicking a scout in the Scouts legend narrows the raised triads to theirs; clicking again clears", async () => {
     const user = userEvent.setup();
     await renderMap();
-    const raised = () => MAP.sources.get("scouted-triads").data.features.length;
+    const raised = () => tri3.data.at(-1)!.length;
     expect(raised()).toBe(2);
     await user.click(screen.getByRole("button", { name: /scout E1/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /\(picked\)/ })).toBeInTheDocument());
@@ -319,7 +354,7 @@ describe("hexa 3D on the block scouting map", () => {
     await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
     await waitFor(() => expect(lastRelief()?.[0]).toBeNull());
     expect(MAP.terrain).toBeNull(); // no terrain in 2D
-    expect(MAP.layers.has("scouted-triads")).toBe(false);
+    expect(MAP.layers.has("scouted-triads-3d")).toBe(false);
     expect(MAP.layers.has("scout-pins")).toBe(false);
     expect(screen.queryByTestId("dev-switches")).toBeNull();
   });

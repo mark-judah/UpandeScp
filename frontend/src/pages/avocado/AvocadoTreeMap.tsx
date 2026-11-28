@@ -56,6 +56,7 @@ import {
 import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
+import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, type TriadItem } from "../maps/ScoutedTriadsLayer";
 import { entryPoint } from "@/lib/unit-key";
 import { pickPin } from "../maps/pins-geometry";
 import { DEFAULT_EXAGGERATION, buildHexa3d } from "./hexa-3d";
@@ -65,8 +66,6 @@ import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@
 
 /** MapLibre terrain's raster-dem source (3D on hexa farms only). */
 const TERRAIN_SOURCE = "terrain-dem";
-/** The raised scouted triads (source and layer). */
-const RAISED_LAYER = "scouted-triads";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -790,6 +789,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   }, [hexa3d, farmBox, farmKey, dem?.farm]);
   const grid = dem && dem.farm === farmKey ? dem.grid : null;
   const terrainOn = hexa3d && !!grid;
+  const triadsRef = useRef<ScoutedTriadsLayer | null>(null);
   const loadedBlocks = farmLoad?.done ?? -1; // re-run as each chunk of the farm arrives
   useEffect(() => {
     const map = mapRef.current;
@@ -800,6 +800,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: ex });
     } else if (map.getTerrain?.()) map.setTerrain(null);
     latticeRef.current?.setTerrain(terrainOn ? grid : null, ex);
+    triadsRef.current?.setTerrain(terrainOn ? grid : null, ex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrainOn, grid, ex, mapReady, fieldIndex]);
 
@@ -822,47 +823,40 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     const map = mapRef.current;
     if (!map || !mapReady) return;
     if (!h3d) {
-      if (map.getLayer(RAISED_LAYER)) map.removeLayer(RAISED_LAYER);
-      if (map.getSource(RAISED_LAYER)) map.removeSource(RAISED_LAYER);
+      if (map.getLayer(SCOUTED_TRIADS_LAYER_ID)) map.removeLayer(SCOUTED_TRIADS_LAYER_ID);
+      triadsRef.current = null;
       if (map.getLayer(SCOUT_PINS_LAYER_ID)) map.removeLayer(SCOUT_PINS_LAYER_ID);
       pinsRef.current = null;
       return;
     }
-    // SCOUTED-TRIADS (begin): the scouted area, each scouted triad raised above the terrain
-    // (fill-extrusion heights are measured from the terrain there). The picked scout (Scouts
-    // legend) already narrows h3d to their triads. TODO(agent B): swap for ScoutedTriadsLayer
-    // (setData / setVisible(dev.triads) / setHighlight(scout) / setColor).
-    const triads = dev.triads ? h3d.triads : { type: "FeatureCollection", features: [] };
-    const src = map.getSource(RAISED_LAYER) as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(triads as never);
-    else {
-      map.addSource(RAISED_LAYER, { type: "geojson", data: triads as never });
-      map.addLayer(
-        {
-          id: RAISED_LAYER,
-          type: "fill-extrusion",
-          source: RAISED_LAYER,
-          paint: {
-            "fill-extrusion-color": ["get", "color"] as never,
-            "fill-extrusion-base": ["get", "base"] as never,
-            "fill-extrusion-height": ["get", "top"] as never,
-            "fill-extrusion-opacity": 0.9,
-          },
-        },
-        belowStations(map),
-      );
+    // SCOUTED-TRIADS (begin): the scouted area, each scouted triad a raised bevelled prism on the
+    // terrain (ScoutedTriadsLayer: one instanced draw, the lattice's DEM). The picked scout (Scouts
+    // legend) already narrows h3d to their triads and shades its colour, so no dimming here.
+    if (!triadsRef.current || !map.getLayer(SCOUTED_TRIADS_LAYER_ID)) {
+      triadsRef.current = new ScoutedTriadsLayer();
+      triadsRef.current.setTerrain(grid, ex);
+      map.addLayer(triadsRef.current, belowStations(map));
     }
+    const items: TriadItem[] = [];
+    let color: string | null = null;
+    for (const f of h3d.triads.features as { properties: { key: string; top: number; color: string }; geometry: { coordinates: [number, number][][] } }[]) {
+      const key = f.properties.key;
+      color ??= f.properties.color;
+      items.push({ key, ring: f.geometry.coordinates[0].slice(0, 3), raiseM: f.properties.top, scout: h3d.info.get(key)?.visits[0]?.scout ?? "" });
+    }
+    triadsRef.current.setData(items);
+    if (color) triadsRef.current.setColor(color);
+    triadsRef.current.setHighlight(null);
+    triadsRef.current.setVisible(dev.triads);
     // SCOUTED-TRIADS (end)
     if (!pinsRef.current || !map.getLayer(SCOUT_PINS_LAYER_ID)) {
       pinsRef.current = new ScoutPinsLayer(prefersReducedMotion());
       map.addLayer(pinsRef.current, belowStations(map));
     }
-    // Pins off => no string either (the string is tied to the pins).
-    pinsRef.current.setData(dev.pins ? h3d.pins : [], dev.pins ? h3d.strings : []);
-    // TODO(agent B): ScoutPinsLayer.setVisible / setPulse; guarded until they exist.
-    const pinsApi = pinsRef.current as unknown as { setVisible?: (on: boolean) => void; setPulse?: (on: boolean) => void };
-    pinsApi.setVisible?.(dev.pins);
-    pinsApi.setPulse?.(dev.pulse);
+    // Pins off => no string either (setVisible hides both); pulse off => static strings, no frame loop.
+    pinsRef.current.setData(h3d.pins, h3d.strings);
+    pinsRef.current.setVisible(dev.pins);
+    pinsRef.current.setPulse(dev.pulse);
   }, [h3d, mapReady, dev]);
   // Hover a pin: scout visits and findings by pest (picked on the pin heads' screen positions).
   const [hoverPin, setHoverPin] = useState<{ key: string; x: number; y: number } | null>(null);
@@ -880,8 +874,11 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         raf = 0;
         const proj = pinsRef.current?.projectedPins() ?? [];
         const key = pickPin(at, proj);
+        // no pin there (or pins hidden): the raised triad under the pointer, tooltip at the pointer
         const p = key ? proj.find((q) => q.key === key) : null;
-        setHoverPin((cur) => (p ? (cur?.key === p.key ? cur : { key: p.key, x: p.xy[0], y: p.xy[1] }) : null));
+        const tk = p ? null : triadsRef.current?.pick(at[0], at[1]) ?? null;
+        const hit = p ? { key: p.key, x: p.xy[0], y: p.xy[1] } : tk ? { key: tk, x: at[0], y: at[1] } : null;
+        setHoverPin((cur) => (hit ? (cur?.key === hit.key && cur.x === hit.x ? cur : hit) : null));
       });
     };
     const onLeave = () => setHoverPin(null);

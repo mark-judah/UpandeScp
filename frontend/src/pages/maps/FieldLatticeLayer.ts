@@ -53,8 +53,9 @@ export const LINE_LIFT_M = 0.7;
 // Flat: z = 0, as always. Terrain: z = DEM height at the vertex (× exaggeration) + lift, in mercator units.
 type Z = { decl: string; z: (lift: number) => string };
 const Z_FLAT: Z = { decl: "", z: () => "0.0" };
-const Z_TERRAIN: Z = {
-  decl: `uniform highp sampler2D u_dem; uniform vec2 u_dem_o; uniform float u_dem_n; uniform float u_ex; uniform float u_mpm;
+/** GLSL: the DEM uniforms and ``demH(q)`` = bilinear height (metres) at mercator ``q`` relative to the
+ *  farm reference — shared by every layer that stands on the same terrain (ScoutedTriadsLayer). */
+export const DEM_GLSL = `uniform highp sampler2D u_dem; uniform vec2 u_dem_o; uniform float u_dem_n; uniform float u_ex; uniform float u_mpm;
 float demH(vec2 q) {
   vec2 t = (q - u_dem_o) * u_dem_n; // MapLibre's convention: pixel k is the height at position k
   ivec2 sz = textureSize(u_dem, 0) - 1;
@@ -64,7 +65,9 @@ float demH(vec2 q) {
   float h00 = texelFetch(u_dem, a, 0).r; float h10 = texelFetch(u_dem, ivec2(b.x, a.y), 0).r;
   float h01 = texelFetch(u_dem, ivec2(a.x, b.y), 0).r; float h11 = texelFetch(u_dem, b, 0).r;
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
-}`,
+}`;
+const Z_TERRAIN: Z = {
+  decl: DEM_GLSL,
   // the lift scales with the exaggeration, as any difference from MapLibre's own terrain mesh does
   z: (lift) => `(demH(q) + ${lift.toFixed(2)}) * u_ex * u_mpm`,
 };
@@ -146,6 +149,20 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || "link");
   return p;
+}
+
+/** The DEM as an R32F texture (nearest; the shader interpolates), into ``tex`` or a new one. */
+export function uploadDemTexture(gl: WebGL2RenderingContext, dem: DemGrid, tex: WebGLTexture | null): WebGLTexture {
+  const t = tex ?? gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, dem.w, dem.h, 0, gl.RED, gl.FLOAT, dem.data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return t;
 }
 
 export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
@@ -239,17 +256,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   }
 
   private uploadDem(): void {
-    const gl = this.gl!;
-    const dem = this.dem!;
-    if (!this.demTex) this.demTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.demTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, dem.w, dem.h, 0, gl.RED, gl.FLOAT, dem.data);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.demTex = uploadDemTexture(this.gl!, this.dem!, this.demTex);
   }
 
   get triangleCount(): number {

@@ -58,10 +58,14 @@ class TestPins extends ScoutPinsLayer {
 const I16 = { defaultProjectionData: { mainMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } };
 
 describe("ScoutPinsLayer", () => {
-  const setup = (reduced = false) => {
+  const setup = (reduced = false, shown = true) => {
     const map = { triggerRepaint: vi.fn(), getCanvas: () => ({ clientWidth: 200, clientHeight: 100 }) };
     const layer = new TestPins(reduced);
     layer.onAdd(map as never, {} as never);
+    if (shown) {
+      layer.setVisible(true);
+      layer.setPulse(true);
+    }
     layer.setData([...pins.values()], [
       { color: "#c0392b", keys: ["A", "B", "C"] },
       { color: "#2e86c1", keys: ["B", "A"] },
@@ -97,5 +101,35 @@ describe("ScoutPinsLayer", () => {
     expect(layer.projectedPins()).toEqual([]);
     layer.render({} as never, I16);
     expect(layer.projectedPins().map((p) => p.key)).toEqual(["A", "B", "C"]);
+  });
+  it("starts hidden with the pulse off: draws nothing, schedules nothing, picks nothing", () => {
+    const { map, layer } = setup(false, false);
+    expect(layer.isVisible).toBe(false);
+    expect(layer.isPulsing).toBe(false);
+    layer.render({} as never, I16);
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+    expect(layer.projectedPins()).toEqual([]);
+  });
+  it("visible without the pulse: static strings, no frame loop", () => {
+    const { map, layer } = setup(false, false);
+    layer.setVisible(true);
+    map.triggerRepaint.mockClear();
+    layer.render({} as never, I16);
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+    expect(layer.projectedPins().map((p) => p.key)).toEqual(["A", "B", "C"]);
+    layer.setPulse(true);
+    map.triggerRepaint.mockClear();
+    layer.render({} as never, I16);
+    expect(map.triggerRepaint).toHaveBeenCalledTimes(1);
+    expect(layer.isPulsing).toBe(true);
+  });
+  it("hiding stops the frame loop and the picking", () => {
+    const { map, layer } = setup();
+    layer.render({} as never, I16);
+    layer.setVisible(false);
+    map.triggerRepaint.mockClear();
+    layer.render({} as never, I16);
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+    expect(layer.projectedPins()).toEqual([]);
   });
 });

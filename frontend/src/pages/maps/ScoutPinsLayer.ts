@@ -5,8 +5,9 @@
  * head — as two instanced meshes. Each walk is a line through its pins' heads in walking order, in
  * the scout's colour; a brighter pulse slides along it in the walking direction (a ``u_t`` offset
  * in metres read by the fragment shader). Geometry is built in ``setData`` only, never per frame;
- * the layer asks for the next frame only while it has strings and motion is on (MapLibre stops
- * calling ``render`` while the layer is hidden, so a hidden layer schedules nothing).
+ * the layer asks for the next frame only while it is visible, has strings and the pulse is on.
+ * ``setVisible`` shows / hides pins and strings together; ``setPulse(false)`` leaves the strings
+ * static with no frame loop. Both start off: a new layer draws nothing until it is shown.
  */
 import * as THREE from "three";
 import type maplibregl from "maplibre-gl";
@@ -53,12 +54,15 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
   /** Anchor (mercator) and metres → mercator scale of the local frame the meshes are built in. */
   private anchor: [number, number] = [0, 0];
   private meter = 1;
-  private motion = true;
+  /** pulse requested (setPulse) and allowed (not reduced motion) */
+  private pulse = false;
+  private reduced = false;
+  private visible = false;
   private matrix: number[] | null = null;
   private t0 = typeof performance !== "undefined" ? performance.now() : 0;
 
   constructor(reducedMotion = false) {
-    this.motion = !reducedMotion;
+    this.reduced = reducedMotion;
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.7));
     const sun = new THREE.DirectionalLight(0xffffff, 0.8);
     sun.position.set(0.4, 1, 0.6);
@@ -92,17 +96,47 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  setReducedMotion(on: boolean): void {
-    this.motion = !on;
+  private get motion(): boolean {
+    return this.pulse && !this.reduced;
+  }
+
+  private applyMotion(): void {
     for (const s of this.meshes) s.mat.uniforms.u_on.value = this.motion ? 1 : 0;
     this.map?.triggerRepaint();
+  }
+
+  setReducedMotion(on: boolean): void {
+    this.reduced = on;
+    this.applyMotion();
+  }
+
+  /** Pins and their strings, shown or hidden together. Hidden: nothing drawn, no frame loop. */
+  setVisible(on: boolean): void {
+    if (on === this.visible) return;
+    this.visible = on;
+    this.map?.triggerRepaint();
+  }
+
+  /** The travelling pulse on the strings; off = static strings, no animation frames requested. */
+  setPulse(on: boolean): void {
+    if (on === this.pulse) return;
+    this.pulse = on;
+    this.applyMotion();
+  }
+
+  get isVisible(): boolean {
+    return this.visible;
+  }
+
+  get isPulsing(): boolean {
+    return this.motion && this.visible && this.meshes.length > 0;
   }
 
   /** Each pin head's screen position (CSS px) in the last frame drawn, for hover picking. */
   projectedPins(): { key: string; xy: [number, number] }[] {
     const m = this.matrix;
     const canvas = this.map?.getCanvas();
-    if (!m || !canvas) return [];
+    if (!m || !canvas || !this.visible) return [];
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const out: { key: string; xy: [number, number] }[] = [];
@@ -117,10 +151,10 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     const raw: ArrayLike<number> | undefined = Array.isArray(args)
       ? args
       : (args as { defaultProjectionData?: { mainMatrix?: ArrayLike<number> } } | undefined)?.defaultProjectionData?.mainMatrix;
-    if (!raw || raw.length !== 16) return;
+    if (!raw || raw.length !== 16 || !this.visible) return;
     this.matrix = Array.from(raw);
     const t = ((typeof performance !== "undefined" ? performance.now() : 0) - this.t0) / 1000;
-    for (const s of this.meshes) s.mat.uniforms.u_t.value = pulseOffset(t, s.len, PULSE_SPEED_MPS);
+    for (const s of this.meshes) s.mat.uniforms.u_t.value = this.motion ? pulseOffset(t, s.len, PULSE_SPEED_MPS) : 0;
     if (this.renderer && this.pins.length) {
       // Local frame: metres east, up, south of the anchor (as TreesLayer).
       const world = new THREE.Matrix4()

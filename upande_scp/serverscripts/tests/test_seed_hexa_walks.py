@@ -177,6 +177,9 @@ class TestSeedHexaWalks(unittest.TestCase):
 		S.run(farm=TEST_FARM, scouts=2, days=2, per_walk=8, seed=7)
 		n = len(self._entries())
 		self.assertGreater(n, 0)
+		# another farm's purge (e.g. the real Endebess seed's) leaves this farm's seed alone
+		self.assertEqual(S.purge(farm="_No Such Seed Farm"), 0)
+		self.assertEqual(len(self._entries()), n)
 		self.assertTrue(frappe.db.exists("Employee", {"employee_name": ("like", "Hexa3D Seed Scout%")}))
 		self.assertEqual(S.purge(farm=TEST_FARM), n)
 		self.assertEqual(self._entries(), [])

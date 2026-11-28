@@ -214,11 +214,17 @@ def _invalidate(docs):
 
 
 def purge(farm="Endebess"):
-	"""Delete every seed entry and the seed Employees; returns the entries removed."""
+	"""Delete the seed entries on ``farm``'s Triads, and the seed Employees once they have no seed
+	entries left anywhere; returns the entries removed. Another farm's seed is left alone."""
 	emps = frappe.get_all("Employee", filters={"employee_name": ("like", f"{EMP_PREFIX} %")}, pluck="name")
 	if not emps:
 		return 0
-	names = frappe.get_all("Scouting Entry", filters={"scouts_name": ("in", emps)}, pluck="name", limit_page_length=0)
+	names = frappe.db.sql_list(
+		"""select se.name from `tabScouting Entry` se
+		where se.scouts_name in %(emps)s
+		and se.triad in (select t.name from `tabTriad` t where t.farm = %(farm)s)""",
+		{"emps": tuple(emps), "farm": farm},
+	)
 	sample = frappe.get_doc("Scouting Entry", names[0]) if names else None
 	for i in range(0, len(names), 500):
 		chunk = names[i : i + 500]
@@ -226,7 +232,8 @@ def purge(farm="Endebess"):
 			frappe.db.delete(child.options, {"parent": ("in", chunk), "parenttype": "Scouting Entry"})
 		frappe.db.delete("Scouting Entry", {"name": ("in", chunk)})
 	for emp in emps:
-		frappe.db.delete("Employee", {"name": emp})
+		if not frappe.db.exists("Scouting Entry", {"scouts_name": emp}):
+			frappe.db.delete("Employee", {"name": emp})
 	frappe.db.commit()
 	if sample:
 		_invalidate([sample])

@@ -1,8 +1,8 @@
 /**
  * Hexa 3D on the block scouting map: a farm with Hexas (and no trees) opens tilted on MapLibre
- * terrain with the lattice draped on the same DEM, pressure columns only where filtered findings
- * are, a pin layer, the 1× / 3× / 5× pill driving terrain and lattice, and a flat fallback when the
- * DEM cannot be fetched; the top view (2D) has none of it.
+ * terrain with the lattice draped on the same DEM, every scouted triad raised in one colour, a pin
+ * on each and the path between them in capture order, the 1× / 3× / 5× pill driving terrain and
+ * lattice, and a flat fallback when the DEM cannot be fetched; the top view (2D) has none of it.
  * MapLibre, the lattice GPU layer and the pins layer are recording fakes.
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -194,22 +194,25 @@ beforeEach(() => {
 });
 
 describe("hexa 3D on the block scouting map", () => {
-  it("opens tilted on terrain at ×1, lattice draped on the same DEM, columns only where filtered findings are, pins on the ground", async () => {
+  it("opens tilted on terrain at ×1, lattice draped on the same DEM, scouted triads raised in one colour, pins on them", async () => {
     await renderMap();
     expect(loadFarmDem).toHaveBeenCalledWith([36.67, 0.04, 36.671, 0.041]); // the farm's blocks
     await waitFor(() => expect(lastRelief()?.[0]).toBe(DEM));
     expect(lastRelief()![1]).toBe(1);
     expect(MAP.sources.get("terrain-dem").spec).toMatchObject({ type: "raster-dem", encoding: "terrarium", tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"] });
     expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 1 });
-    expect(MAP.layers.get("hexa-columns")?.type).toBe("fill-extrusion");
-    const cols = MAP.sources.get("hexa-columns").data.features;
-    expect(cols.map((f: any) => f.properties.key)).toEqual(["B|7"]);
-    expect(cols[0].properties).toMatchObject({ base: 0, top: 4 }); // on the terrain, 2·√4 high
+    expect(MAP.layers.get("scouted-triads")?.type).toBe("fill-extrusion");
+    expect(MAP.layers.has("hexa-columns")).toBe(false);
+    const tri = MAP.sources.get("scouted-triads").data.features.map((f: any) => f.properties);
+    expect(tri.map((p: any) => [p.key, p.base, p.top, p.color])).toEqual([
+      ["B - Hexa 7 - Triad 1", 0, 0.6 + 4, "#C8553D"], // 4 thrips: 2·√4 above the base raise
+      ["B - Hexa 9 - Triad 5", 0, 0.6, "#C8553D"], // scouted, nothing found: raised at the base
+    ]);
     const [p, s] = pins.data.at(-1)! as [Array<{ key: string; topM: number }>, Array<{ keys: string[] }>];
-    expect(p.map((x) => [x.key, x.topM])).toEqual([["B|7", 1904], ["B|9", 1900]]); // hexa 9: pin on the ground
-    expect(s).toEqual([expect.objectContaining({ keys: ["B|7", "B|9"] })]);
+    expect(p.map((x) => [x.key, x.topM])).toEqual([["B - Hexa 7 - Triad 1", 1904.6], ["B - Hexa 9 - Triad 5", 1900.6]]);
+    expect(s).toEqual([expect.objectContaining({ keys: ["B - Hexa 7 - Triad 1", "B - Hexa 9 - Triad 5"] })]);
     expect(MAP.layers.has("scout-pins")).toBe(true);
-    expect(screen.getByText("Column height: findings (√ scale)")).toBeInTheDocument();
+    expect(screen.getByText(/Raised: scouted triangles/)).toBeInTheDocument();
   });
 
   it("offers 1× / 3× / 5× ground and re-lifts at the one picked", async () => {
@@ -222,7 +225,7 @@ describe("hexa 3D on the block scouting map", () => {
     await user.click(screen.getByRole("option", { name: "Ground ×5" }));
     await waitFor(() => expect(lastRelief()?.[1]).toBe(5));
     expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 5 }); // the terrain too
-    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B|9", topM: 9500 })])); // 1900 m × 5
+    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 9500.6 })])); // 1900 m × 5 + raise
   });
 
   it("no elevation tiles: drawn flat, no terrain, and said so", async () => {
@@ -231,7 +234,7 @@ describe("hexa 3D on the block scouting map", () => {
     expect(await screen.findByText(/Ground height unavailable/)).toBeInTheDocument();
     expect(lattice.relief.every(([d]) => d === null)).toBe(true);
     expect(MAP.terrain).toBeNull();
-    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B|9", topM: 0 })]));
+    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 0.6 })]));
   });
 
   it("the top view (2D) is unchanged: no relief, no columns, no pins layer", async () => {
@@ -241,8 +244,8 @@ describe("hexa 3D on the block scouting map", () => {
     await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
     await waitFor(() => expect(lastRelief()?.[0]).toBeNull());
     expect(MAP.terrain).toBeNull(); // no terrain in 2D
-    expect(MAP.layers.has("hexa-columns")).toBe(false);
+    expect(MAP.layers.has("scouted-triads")).toBe(false);
     expect(MAP.layers.has("scout-pins")).toBe(false);
-    expect(screen.queryByText("Column height: findings (√ scale)")).toBeNull();
+    expect(screen.queryByText(/Raised: scouted triangles/)).toBeNull();
   });
 });

@@ -57,12 +57,13 @@ import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
 import { pickPin } from "../maps/pins-geometry";
-import { observationColor } from "@/lib/observation-colors";
 import { DEFAULT_EXAGGERATION, EXAGGERATIONS, buildHexa3d } from "./hexa-3d";
 import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
 
 /** MapLibre terrain's raster-dem source (3D on hexa farms only). */
 const TERRAIN_SOURCE = "terrain-dem";
+/** The raised scouted triads (source and layer). */
+const RAISED_LAYER = "scouted-triads";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -780,31 +781,34 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       field: farmFieldRef.current,
       groundAt: grid ? (lng, lat) => sampleDem(grid, lng, lat) * ex : undefined,
       filter: findingFilter,
-      colorOf: (o) => observationColor(o.name, o.kind),
+      // a scout picked in the scout filter: only their triads, in a shade of their colour
+      scout: stationScout || null,
       scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexa3d, data, grid, ex, findingFilter, scoutColors, fieldIndex, loadedBlocks]);
+  }, [hexa3d, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks]);
   const pinsRef = useRef<ScoutPinsLayer | null>(null);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     if (!h3d) {
-      if (map.getLayer("hexa-columns")) map.removeLayer("hexa-columns");
-      if (map.getSource("hexa-columns")) map.removeSource("hexa-columns");
+      if (map.getLayer(RAISED_LAYER)) map.removeLayer(RAISED_LAYER);
+      if (map.getSource(RAISED_LAYER)) map.removeSource(RAISED_LAYER);
       if (map.getLayer(SCOUT_PINS_LAYER_ID)) map.removeLayer(SCOUT_PINS_LAYER_ID);
       pinsRef.current = null;
       return;
     }
-    const src = map.getSource("hexa-columns") as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(h3d.columns as never);
+    // The scouted area: each scouted triad raised above the terrain (fill-extrusion heights are
+    // measured from the terrain there), in one colour.
+    const src = map.getSource(RAISED_LAYER) as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData(h3d.triads as never);
     else {
-      map.addSource("hexa-columns", { type: "geojson", data: h3d.columns as never });
+      map.addSource(RAISED_LAYER, { type: "geojson", data: h3d.triads as never });
       map.addLayer(
         {
-          id: "hexa-columns",
+          id: RAISED_LAYER,
           type: "fill-extrusion",
-          source: "hexa-columns",
+          source: RAISED_LAYER,
           paint: {
             "fill-extrusion-color": ["get", "color"] as never,
             "fill-extrusion-base": ["get", "base"] as never,
@@ -1282,7 +1286,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         </span>
         {hexa3d ? (
           <div className="flex flex-wrap items-center gap-2" data-testid="hexa3d-legend">
-            <span>Column height: findings (√ scale)</span>
+            <span>Raised: scouted triangles · height = findings (√ scale) · path in capture order</span>
             <FilterSelect
               label="Ground exaggeration"
               value={`${ex}`}
@@ -1373,7 +1377,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               style={{ left: hoverPin.x, top: hoverPin.y - 10 }}
             >
               <div className="font-medium">
-                {hoverInfo.block} · Hexa {hoverInfo.hexa}
+                {hoverInfo.block} · Hexa {hoverInfo.hexa} · Triangle {hoverInfo.t}
               </div>
               {hoverInfo.visits.slice(0, 6).map((v, i) => (
                 <div key={i} className="flex justify-between gap-2 text-muted-foreground">
@@ -1384,9 +1388,9 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               {hoverInfo.visits.length > 6 ? (
                 <div className="text-muted-foreground">and {hoverInfo.visits.length - 6} more visits</div>
               ) : null}
-              {hoverInfo.column ? (
+              {hoverInfo.byObs.size ? (
                 <div className="mt-1 border-t border-border pt-1">
-                  {[...hoverInfo.column.byObs.values()]
+                  {[...hoverInfo.byObs.values()]
                     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
                     .map((f) => (
                       <div key={`${f.kind}|${f.name}`} className="flex justify-between gap-2">

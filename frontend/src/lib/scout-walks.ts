@@ -35,11 +35,19 @@ type Step = { scout: string; block: string; day: string; key: string; stamp: str
 const byStamp = (a: { stamp: string }, b: { stamp: string }): number =>
   a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0;
 
+/** What a step lands on: its block and key (a hexa, or the triad itself). */
+type KeyOf = (triad: string) => { block: string; key: string } | null;
+/** The triad itself (a pin per scouted triangle), when its name parses. */
+export const triadKeyOf: KeyOf = (triad) => {
+  const k = hexaKeyOf(triad);
+  return k ? { block: k.block, key: triad } : null;
+};
+
 /** Valid entries grouped by scout+day+block, each group sorted by capture time. */
-function groupSteps(entries: WalkEntry[]): Step[][] {
+function groupSteps(entries: WalkEntry[], keyOf: KeyOf = hexaKeyOf): Step[][] {
   const groups = new Map<string, Step[]>();
   for (const e of entries) {
-    const k = hexaKeyOf(e.triad || "");
+    const k = keyOf(e.triad || "");
     if (!k || !e.scouts_name) continue;
     const day = e.date_of_capture || "";
     const gk = `${e.scouts_name}\u0000${day}\u0000${k.block}`;
@@ -53,9 +61,9 @@ function groupSteps(entries: WalkEntry[]): Step[][] {
 }
 
 /** Walks as runs of steps (collapsed repeats). */
-function runs(entries: WalkEntry[], gapMin: number): Step[][] {
+function runs(entries: WalkEntry[], gapMin: number, keyOf: KeyOf = hexaKeyOf): Step[][] {
   const out: Step[][] = [];
-  for (const g of groupSteps(entries)) {
+  for (const g of groupSteps(entries, keyOf)) {
     let cur: Step[] = [];
     let prev: Step | null = null;
     for (const s of g) {
@@ -72,8 +80,8 @@ function runs(entries: WalkEntry[], gapMin: number): Step[][] {
   return out;
 }
 
-export function buildWalks(entries: WalkEntry[], gapMin = WALK_GAP_MIN): Walk[] {
-  return runs(entries, gapMin).map((r) => ({
+export function buildWalks(entries: WalkEntry[], gapMin = WALK_GAP_MIN, keyOf: KeyOf = hexaKeyOf): Walk[] {
+  return runs(entries, gapMin, keyOf).map((r) => ({
     scout: r[0].scout, block: r[0].block, day: r[0].day, keys: r.map((s) => s.key),
   }));
 }
@@ -89,9 +97,9 @@ export function hexaPressure<E extends PressureEntry>(entries: E[], matches: (e:
   return out;
 }
 
-export function pinVisits(entries: WalkEntry[]): Map<string, { scout: string; stamp: string }[]> {
+export function pinVisits(entries: WalkEntry[], keyOf: KeyOf = hexaKeyOf): Map<string, { scout: string; stamp: string }[]> {
   const out = new Map<string, { scout: string; stamp: string }[]>();
-  for (const g of groupSteps(entries)) {
+  for (const g of groupSteps(entries, keyOf)) {
     for (const s of g) {
       let l = out.get(s.key);
       if (!l) out.set(s.key, (l = []));

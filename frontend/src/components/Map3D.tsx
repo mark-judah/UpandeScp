@@ -20,6 +20,8 @@ export interface Map3DProps {
   /** Open framed on these LngLat bounds (wins over centre/zoom): a block map's farm, so the first
    *  frame is already the farm and nothing flies in from elsewhere. */
   initialBounds?: [[number, number], [number, number]] | null;
+  /** The view may not leave these LngLat bounds (pan or zoom out); null = anywhere. */
+  maxBounds?: [[number, number], [number, number]] | null;
   initialPitch?: number;
   styleUrl?: string;
   onReady: (map: maplibregl.Map) => void;
@@ -45,6 +47,7 @@ export function Map3D({
   initialCenter,
   initialZoom,
   initialBounds,
+  maxBounds,
   initialPitch = 60,
   styleUrl = "https://tiles.openfreemap.org/styles/liberty",
   onReady,
@@ -64,6 +67,7 @@ export function Map3D({
       center: initialCenter ?? home?.center ?? DEFAULT_CENTER,
       zoom: initialZoom ?? home?.zoom ?? DEFAULT_ZOOM,
       ...(initialBounds ? { bounds: initialBounds, fitBoundsOptions: { padding: 80, pitch: initialPitch, bearing: 0 } } : {}),
+      ...(maxBounds ? { maxBounds } : {}),
       pitch: initialPitch,
       bearing: 0,
       hash: false,

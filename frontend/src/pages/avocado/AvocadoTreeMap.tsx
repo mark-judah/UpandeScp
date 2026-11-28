@@ -75,6 +75,7 @@ import {
   type OrchardTreePoints,
 } from "@/lib/scouting-api";
 import { BLOCK_MAP_MONTHS, lastMonthsRange } from "@/lib/utils";
+import { bufferBounds, zoomToFit } from "@/lib/map-bounds";
 import type { AvocadoView, MapUnitKind, MarkerPoint } from "./tree-map-types";
 import { deriveScoutColorMap } from "./derive-scouts";
 import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
@@ -1063,8 +1064,20 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !blocks || !farmSettled) return;
-    const duration = fittedRef.current ? 1000 : 0;
+    // A farm change jumps (no flight from far away); the first fit too.
     fittedRef.current = true;
+    const pitch = topViewRef.current ? 0 : 60;
+    // Navigation stays within FARM_PAN_LIMIT_M of the picked farms' blocks: pan, and zoom out to
+    // just that box. "All farms" is free.
+    const limit = (b: [[number, number], [number, number]] | null) => {
+      map.setMaxBounds(null);
+      map.setMinZoom(null);
+      if (!b) return;
+      const lim = bufferBounds(b);
+      const c = map.getCanvas() as HTMLCanvasElement | undefined;
+      map.setMinZoom(Math.max(0, zoomToFit(lim, c?.clientWidth || 800, c?.clientHeight || 600)));
+      map.setMaxBounds(lim);
+    };
     if (!selFarms.length) {
       // Fit to all blocks present.
       let minX = Infinity,
@@ -1079,13 +1092,14 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         if (b[1][0] > maxX) maxX = b[1][0];
         if (b[1][1] > maxY) maxY = b[1][1];
       }
+      limit(null);
       if (Number.isFinite(minX)) {
         map.fitBounds(
           [
             [minX, minY],
             [maxX, maxY],
           ],
-          { padding: 80, pitch: topViewRef.current ? 0 : 60, duration },
+          { padding: 80, pitch, duration: 0 },
         );
       }
       return;
@@ -1098,7 +1112,9 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         [Math.min(...bs.map((x) => x[0][0])), Math.min(...bs.map((x) => x[0][1]))],
         [Math.max(...bs.map((x) => x[1][0])), Math.max(...bs.map((x) => x[1][1]))],
       ];
-      map.fitBounds(b, { padding: 80, pitch: topViewRef.current ? 0 : 60, duration, bearing: 0 });
+      limit(null);
+      map.fitBounds(b, { padding: 80, pitch, duration: 0, bearing: 0 });
+      limit(b);
     }
   }, [selFarms, blocks, mapReady, farmSettled]);
 
@@ -1367,7 +1383,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           className="relative h-full w-full min-h-0 overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)]"
           aria-busy={first || undefined}
         >
-          {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} /> : null}
+          {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} maxBounds={openBounds ? bufferBounds(openBounds) : null} /> : null}
 
           {hoverPin && hoverInfo ? (
             <div

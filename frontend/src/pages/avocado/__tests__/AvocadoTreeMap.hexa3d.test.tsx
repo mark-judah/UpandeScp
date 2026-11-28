@@ -47,6 +47,14 @@ function fakeMap() {
     setPaintProperty: () => {},
     setFilter: () => {},
     setFeatureState: () => {},
+    maxBounds: null as unknown,
+    minZoom: null as unknown,
+    setMaxBounds(b: unknown) {
+      map.maxBounds = b;
+    },
+    setMinZoom(z: unknown) {
+      map.minZoom = z;
+    },
     terrain: null as unknown,
     setTerrain(t: unknown) {
       map.terrain = t;
@@ -61,7 +69,7 @@ function fakeMap() {
     easeTo: vi.fn(),
     getCenter: () => ({ lng: 36.67, lat: 0.04 }),
     getZoom: () => 17,
-    getCanvas: () => ({ style: {} }),
+    getCanvas: () => ({ style: {}, clientWidth: 1200, clientHeight: 700 }),
     doubleClickZoom: { enable() {}, disable() {} },
   };
   return map;
@@ -226,6 +234,21 @@ describe("hexa 3D on the block scouting map", () => {
     await waitFor(() => expect(lastRelief()?.[1]).toBe(5));
     expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 5 }); // the terrain too
     expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 9500.6 })])); // 1900 m × 5 + raise
+  });
+
+  it("navigation stays within 4 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
+    await renderMap();
+    await waitFor(() => expect(MAP.maxBounds).not.toBeNull());
+    const [[w, s], [e, n]] = MAP.maxBounds as [[number, number], [number, number]];
+    const kmLng = (d: number) => d * 111.32 * Math.cos((0.0405 * Math.PI) / 180);
+    expect(kmLng(36.67 - w)).toBeCloseTo(4, 1);
+    expect(kmLng(e - 36.671)).toBeCloseTo(4, 1);
+    expect((0.04 - s) * 111.32).toBeCloseTo(4, 1);
+    expect((n - 0.041) * 111.32).toBeCloseTo(4, 1);
+    expect(MAP.minZoom).toBeGreaterThan(10);
+    expect(MAP.fitBounds).toHaveBeenCalled();
+    for (const c of MAP.fitBounds.mock.calls) expect(c[1].duration).toBe(0);
+    expect(MAP.flyTo).not.toHaveBeenCalled();
   });
 
   it("no elevation tiles: drawn flat, no terrain, and said so", async () => {

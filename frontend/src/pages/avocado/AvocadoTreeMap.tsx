@@ -56,8 +56,11 @@ import {
 import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
+import { entryPoint } from "@/lib/unit-key";
 import { pickPin } from "../maps/pins-geometry";
-import { DEFAULT_EXAGGERATION, EXAGGERATIONS, buildHexa3d } from "./hexa-3d";
+import { DEFAULT_EXAGGERATION, buildHexa3d } from "./hexa-3d";
+import { TogglePill } from "@/components/TogglePill";
+import { loadDevSwitches, saveDevSwitches, type DevSwitches } from "./dev-switches";
 import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
 
 /** MapLibre terrain's raster-dem source (3D on hexa farms only). */
@@ -82,9 +85,7 @@ import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
 import { StationCardBody } from "@/components/scouting/StationCard";
 import {
   deriveStations,
-  stationDays,
   stationFeatures,
-  stationScouts,
   stationsInScope,
   type Station,
 } from "@/lib/scouting-stations";
@@ -185,7 +186,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   }));
   const selFarms = useMemo(() => parseNames(filters.farm), [filters.farm]);
   const ghList = useMemo(() => parseNames(filters.greenhouse), [filters.greenhouse]);
-  const { data, loading, progress, error } = useScouting({
+  const { data: rawData, loading, progress, error } = useScouting({
     from: filters.from,
     to: filters.to,
     greenhouses: ghList.length ? ghList : undefined,
@@ -215,7 +216,6 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const topViewRef = useRef(false);
   topViewRef.current = topView;
   const [stationScout, setStationScout] = useState("");
-  const [stationDay, setStationDay] = useState("");
   const [openStationId, setOpenStationId] = useState<string | null>(null);
   const [scoutNames, setScoutNames] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -237,6 +237,29 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const [fieldIndex, setFieldIndex] = useState<FieldIndex | null>(null);
   // Background load of the whole farm's Hexas and triangles (null when done / nothing to load).
   const [farmLoad, setFarmLoad] = useState<{ done: number; total: number } | null>(null);
+  const farmFieldRef = useRef<FarmLattice>(new FarmLattice());
+  // On a farm with Hexas every entry is placed on a triangle: one with GPS but no triad is mapped
+  // client-side by the lattice (farmField.pick), one that lands on none is dropped, so the raised
+  // triads, the legend counts and the click popup all tally the same entries and no stray dots
+  // (``pt:`` points) are drawn.
+  const hexaFarm = (fieldIndex?.triads ?? 0) > 0;
+  const loadedChunks = farmLoad?.done ?? -1; // re-map as each chunk of the farm arrives
+  const data = useMemo(() => {
+    if (!rawData || !hexaFarm) return rawData;
+    const field = farmFieldRef.current;
+    const entries = [];
+    for (const e of rawData.entries) {
+      if (e.tree || e.triad) {
+        entries.push(e);
+        continue;
+      }
+      const p = entryPoint(e);
+      const triad = p ? field.pick(p[0], p[1]) : null;
+      if (triad) entries.push({ ...e, triad });
+    }
+    return { ...rawData, entries };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawData, hexaFarm, loadedChunks, fieldIndex]);
   const paintedRef = useRef<{ units: Map<string, string> | null; blocks: Map<string, string> | null }>({ units: null, blocks: null });
 
   // Keep map + layer refs across renders so updateColors is cheap.
@@ -414,16 +437,14 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     });
   }, [view.showTracks, data, treeCoords]);
   const stationView = useMemo(
-    () => stationsInScope(allStations, stationScout, stationDay),
-    [allStations, stationScout, stationDay],
+    () => stationsInScope(allStations, stationScout, ""),
+    [allStations, stationScout],
   );
-  const stationScoutOptions = useMemo(() => stationScouts(allStations), [allStations]);
-  const stationDayOptions = useMemo(() => stationDays(allStations), [allStations]);
-  // A picked scout / day that the new range no longer has falls back to all.
+  const stationScoutOptions = useMemo(() => [...new Set((data?.entries ?? []).map((e) => e.scouts_name).filter(Boolean))], [data]);
+  // A picked scout (the Scouts legend) that the new range no longer has falls back to all.
   useEffect(() => {
     if (stationScout && !stationScoutOptions.includes(stationScout)) setStationScout("");
-    if (stationDay && !stationDayOptions.includes(stationDay)) setStationDay("");
-  }, [stationScout, stationDay, stationScoutOptions, stationDayOptions]);
+  }, [stationScout, stationScoutOptions]);
   const stationById = useMemo(() => {
     const m = new Map<string, Station>();
     for (const st of stationView.stations) m.set(st.id, st);
@@ -606,7 +627,6 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     }
     return m;
   }, [blocks, triBlockNames]);
-  const farmFieldRef = useRef<FarmLattice>(new FarmLattice());
   const latticeRef = useRef<FieldLatticeLayer | null>(null);
   const setInstance = (held: unknown, i: number, c: string | null) =>
     latticeRef.current?.setColor(held as HeldLattice, i, c);
@@ -743,7 +763,16 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   // and the lattice alike. The top view (2D) stays flat, without terrain. The map keeps opening
   // framed on the farm (openBounds above).
   const hexa3d = !topView && (fieldIndex?.triads ?? 0) > 0;
-  const [ex, setEx] = useState<number>(DEFAULT_EXAGGERATION);
+  // Dev switches (hexa 3D): raised triads / pins (and the string between them) / pulse. Per viewer.
+  const [dev, setDev] = useState<DevSwitches>(loadDevSwitches);
+  const setDevSwitch = (k: keyof DevSwitches, v: boolean) =>
+    setDev((cur) => {
+      const next = { ...cur, [k]: v };
+      saveDevSwitches(next);
+      return next;
+    });
+  // ×1 is the fixed standard height: no exaggeration control.
+  const ex = DEFAULT_EXAGGERATION;
   const [dem, setDem] = useState<{ farm: string; grid: DemGrid | null } | null>(null);
   const farmBox = useMemo<BBox | null>(() => {
     if (!blocks || !farmKey) return null;
@@ -799,12 +828,15 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       pinsRef.current = null;
       return;
     }
-    // The scouted area: each scouted triad raised above the terrain (fill-extrusion heights are
-    // measured from the terrain there), in one colour.
+    // SCOUTED-TRIADS (begin): the scouted area, each scouted triad raised above the terrain
+    // (fill-extrusion heights are measured from the terrain there). The picked scout (Scouts
+    // legend) already narrows h3d to their triads. TODO(agent B): swap for ScoutedTriadsLayer
+    // (setData / setVisible(dev.triads) / setHighlight(scout) / setColor).
+    const triads = dev.triads ? h3d.triads : { type: "FeatureCollection", features: [] };
     const src = map.getSource(RAISED_LAYER) as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(h3d.triads as never);
+    if (src) src.setData(triads as never);
     else {
-      map.addSource(RAISED_LAYER, { type: "geojson", data: h3d.triads as never });
+      map.addSource(RAISED_LAYER, { type: "geojson", data: triads as never });
       map.addLayer(
         {
           id: RAISED_LAYER,
@@ -820,12 +852,18 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         belowStations(map),
       );
     }
+    // SCOUTED-TRIADS (end)
     if (!pinsRef.current || !map.getLayer(SCOUT_PINS_LAYER_ID)) {
       pinsRef.current = new ScoutPinsLayer(prefersReducedMotion());
       map.addLayer(pinsRef.current, belowStations(map));
     }
-    pinsRef.current.setData(h3d.pins, h3d.strings);
-  }, [h3d, mapReady]);
+    // Pins off => no string either (the string is tied to the pins).
+    pinsRef.current.setData(dev.pins ? h3d.pins : [], dev.pins ? h3d.strings : []);
+    // TODO(agent B): ScoutPinsLayer.setVisible / setPulse; guarded until they exist.
+    const pinsApi = pinsRef.current as unknown as { setVisible?: (on: boolean) => void; setPulse?: (on: boolean) => void };
+    pinsApi.setVisible?.(dev.pins);
+    pinsApi.setPulse?.(dev.pulse);
+  }, [h3d, mapReady, dev]);
   // Hover a pin: scout visits and findings by pest (picked on the pin heads' screen positions).
   const [hoverPin, setHoverPin] = useState<{ key: string; x: number; y: number } | null>(null);
   useEffect(() => {
@@ -856,7 +894,6 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     };
   }, [h3d, mapReady]);
   const hoverInfo = hoverPin ? h3d?.info.get(hoverPin.key) ?? null : null;
-  const demUnavailable = hexa3d && !!dem && dem.farm === farmKey && !dem.grid;
 
   // Optional marker overlay (e.g. trap catches), driven by the view. Each is a
   // DOM marker: the same polygon + pulse ring as the rose map (lib/trap-pulse),
@@ -972,6 +1009,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     }
   }, [tracks, mapReady, view.showTracks]);
 
+  // No station dots on a hexa farm in 3D: the raised triads are the scouted area.
+  const stationsOn = showStations && !hexa3d;
   // Stations layers: created once the map is ready, kept above trees and tracks.
   useEffect(() => {
     if (!view.showTracks) return;
@@ -989,9 +1028,9 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !view.showTracks) return;
-    setStationsVisible(map, showStations);
-    setStationOpen(map, showStations ? openStationId : null);
-  }, [showStations, openStationId, mapReady, view.showTracks, stationFC]);
+    setStationsVisible(map, stationsOn);
+    setStationOpen(map, stationsOn ? openStationId : null);
+  }, [stationsOn, openStationId, mapReady, view.showTracks, stationFC]);
   // The open card closes when its station leaves the picked scope.
   useEffect(() => {
     if (openStationId && !stationById.has(openStationId)) setOpenStationId(null);
@@ -1134,11 +1173,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         const triad = farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat); // on terrain, lngLat is where the cursor meets the ground
         if (triad) {
           const visits = triadVisitsRef.current.get(triad);
-          new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
-            .setLngLat(e.lngLat)
-            .setText(`${triad} · ${visits ? `${visits} visit${visits === 1 ? "" : "s"} in range` : "not scouted in range"}`)
-            .addTo(map);
-          return;
+          if (visits)
+            new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
+              .setLngLat(e.lngLat)
+              .setText(`${triad} · ${visits} visit${visits === 1 ? "" : "s"} in range`)
+              .addTo(map);
+          return; // an unscouted triad has nothing to say
         }
       }
       const f = e.features?.[0];
@@ -1279,70 +1319,10 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         }
       />
 
+      {/* The patch-drawing controls need a row of their own; every other control lives in the
+          header row or inside the map, so the map takes the space. */}
+      {obs ? (
       <div className="flex flex-wrap items-center gap-3 px-4 md:px-6 py-2 text-xs text-muted-foreground border-b">
-        {/* Was a full-screen overlay; inline here so the live map shows through.
-            Deliberately NOT gated on ``treesPlacing``. Placing the orchard-tree
-            instances is the single most expensive thing this page does — measured
-            on kaitetv16, ~28s of a 32s load, and unchanged by network throttling
-            because it is CPU, not transfer. Holding a full-screen overlay over it
-            hid a map that was ready to use, while the bar read "45 of 45 weeks ·
-            100%" — the scouting data finishes at ~2s — so everyone diagnosed the
-            fetch instead. Trees stream in over a live map now; the header says so. */}
-        {error && !data && !loading && (
-          <span role="alert" className="text-destructive">{error}</span>
-        )}
-        <LoadProgress
-          active={loading || loadingGeo}
-          progress={loading ? progress : 100}
-          label={loading ? "Loading scouting data" : "Loading map"}
-        />
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#7c8b6a]" /> Unscouted
-        </span>
-        {hexa3d ? (
-          <div className="flex flex-wrap items-center gap-2" data-testid="hexa3d-legend">
-            <span>Raised: scouted triangles · height = findings (√ scale) · path in capture order</span>
-            <FilterSelect
-              label="Ground exaggeration"
-              value={`${ex}`}
-              onChange={(v) => setEx(Number(v) || DEFAULT_EXAGGERATION)}
-              options={EXAGGERATIONS.map(String)}
-              format={(o) => `Ground ×${o}`}
-            />
-            {hexa3d && !dem ? <span>Loading ground heights · drawn flat for now</span> : null}
-            {demUnavailable ? <span role="note">Ground height unavailable (elevation tiles could not be fetched) · drawn flat</span> : null}
-          </div>
-        ) : null}
-        {view.showTracks && showStations ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1.5">
-              <span
-                className="inline-block h-3 w-3 rounded-full border-2 border-foreground bg-white"
-                aria-hidden
-              />
-              Station (a record was taken)
-            </span>
-            <FilterSelect
-              label="Station scout"
-              allLabel="All scouts"
-              value={stationScout}
-              onChange={setStationScout}
-              options={stationScoutOptions}
-              format={nameOf}
-            />
-            <FilterSelect
-              label="Station day"
-              allLabel="All days"
-              value={stationDay}
-              onChange={setStationDay}
-              options={stationDayOptions}
-            />
-            <span className="tabular-nums">
-              {stationView.stations.length} station{stationView.stations.length === 1 ? "" : "s"}
-              {stationView.numbered ? " · numbered in visit order" : ""}
-            </span>
-          </div>
-        ) : null}
         {obs ? (
           <div className="flex flex-wrap items-center gap-2">
             <FilterSelect
@@ -1376,12 +1356,35 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           </div>
         ) : null}
       </div>
+      ) : null}
 
       <div className="flex-1 min-h-0 px-4 pb-4 md:px-6 md:pb-6">
         <div
           className="relative h-full w-full min-h-0 overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)]"
           aria-busy={first || undefined}
         >
+          {error && !data && !loading && (
+            <span role="alert" className="absolute left-3 top-3 z-10 rounded-full bg-card px-3 py-1 text-xs text-destructive shadow-[var(--sd-shadow-1)]">{error}</span>
+          )}
+          <LoadProgress
+            className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-xl bg-card/90 p-2 text-xs"
+            active={loading || loadingGeo}
+            progress={loading ? progress : 100}
+            label={loading ? "Loading scouting data" : "Loading map"}
+          />
+          {hexa3d ? (
+            <div
+              data-testid="dev-switches"
+              role="group"
+              aria-label="Dev"
+              className="absolute left-3 top-3 z-10 flex flex-col gap-1.5 rounded-2xl border border-border bg-card/90 p-2 shadow-[var(--sd-shadow-1)]"
+            >
+              <span className="px-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Dev</span>
+              <TogglePill pressed={dev.triads} onPressedChange={(v) => setDevSwitch("triads", v)}>Raised triads</TogglePill>
+              <TogglePill pressed={dev.pins} onPressedChange={(v) => setDevSwitch("pins", v)}>Pins</TogglePill>
+              <TogglePill pressed={dev.pulse} onPressedChange={(v) => setDevSwitch("pulse", v)}>Pulse</TogglePill>
+            </div>
+          ) : null}
           {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} maxBounds={openBounds ? bufferBounds(openBounds) : null} /> : null}
 
           {hoverPin && hoverInfo ? (
@@ -1440,12 +1443,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               docks bottom-right; MapLibre's zoom buttons sit top-right. */}
           <MapPanelDock>
           <MapControlPanel title={view.panelTitle}>
-            {view.renderPanel(data, first)}
+            {view.renderPanel(data, first, { selectedScout: stationScout, onSelectScout: (k) => setStationScout((cur) => (cur === k ? "" : k)) })}
           </MapControlPanel>
 
           {view.renderLegend && !selectedMarker ? view.renderLegend(data, first) : null}
 
-          {openStation && showStations ? (
+          {openStation && stationsOn ? (
             <MapFloatingCard
               key={openStation.id}
               eyebrow={`Station${openStation.visits > 1 ? ` · ${openStation.visits} visits, latest shown` : ""}`}

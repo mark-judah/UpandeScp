@@ -34,7 +34,12 @@ export interface AvocadoView {
   panelTitle: string;
   /** Floating control-panel content (top-left of the map). `loading` = first load (no data yet): keep the
    *  panel's headings, put skeleton rows where the list goes. */
-  renderPanel: (data: ProcessedData | null, loading?: boolean) => ReactNode;
+  renderPanel: (
+    data: ProcessedData | null,
+    loading?: boolean,
+    /** The scout the map is narrowed to ("" = none): the roster rows toggle it. */
+    scout?: { selectedScout: string; onSelectScout: (key: string) => void },
+  ) => ReactNode;
   /** Optional controls for MapHeader's rightSlot (e.g. a pest/disease toggle). */
   headerControls?: ReactNode;
   /** Card shown over the map after a marker click has flown to it (traps). */

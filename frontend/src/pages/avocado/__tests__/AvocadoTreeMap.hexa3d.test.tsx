@@ -90,13 +90,19 @@ vi.mock("../../maps/FieldLatticeLayer", () => ({
     }
   },
 }));
-const pins = vi.hoisted(() => ({ data: [] as Array<[unknown[], unknown[]]> }));
+const pins = vi.hoisted(() => ({ data: [] as Array<[unknown[], unknown[]]>, visible: [] as boolean[], pulse: [] as boolean[] }));
 vi.mock("../../maps/ScoutPinsLayer", () => ({
   SCOUT_PINS_LAYER_ID: "scout-pins",
   ScoutPinsLayer: class {
     id = "scout-pins";
     setData(p: unknown[], s: unknown[]) {
       pins.data.push([p, s]);
+    }
+    setVisible(on: boolean) {
+      pins.visible.push(on);
+    }
+    setPulse(on: boolean) {
+      pins.pulse.push(on);
     }
     projectedPins() {
       return [];
@@ -186,7 +192,19 @@ vi.mock("@/lib/farm-dem", async (orig) => ({ ...(await orig<any>()), loadFarmDem
 
 import { AvocadoTreeMap } from "../AvocadoTreeMap";
 
-const VIEW = { title: "Scouting Map", subtitle: "", panelTitle: "Scouts", deriveColors: () => new Map(), renderPanel: () => null, showTracks: true };
+const VIEW = {
+  title: "Scouting Map",
+  subtitle: "",
+  panelTitle: "Scouts",
+  deriveColors: () => new Map(),
+  // a roster of one scout whose row toggles the pick, like the real Scouts legend
+  renderPanel: (_d: unknown, _l: unknown, scout?: { selectedScout: string; onSelectScout: (k: string) => void }) => (
+    <button type="button" onClick={() => scout?.onSelectScout("E1")}>
+      scout E1 {scout?.selectedScout === "E1" ? "(picked)" : ""}
+    </button>
+  ),
+  showTracks: true,
+};
 const lastRelief = () => lattice.relief.at(-1);
 
 async function renderMap() {
@@ -198,11 +216,18 @@ beforeEach(() => {
   MAP = fakeMap();
   lattice.relief.length = 0;
   pins.data.length = 0;
+  pins.visible.length = 0;
+  pins.pulse.length = 0;
+  try {
+    window.localStorage.clear();
+  } catch {
+    /* none */
+  }
   loadFarmDem.mockReset().mockResolvedValue(DEM);
 });
 
 describe("hexa 3D on the block scouting map", () => {
-  it("opens tilted on terrain at ×1, lattice draped on the same DEM, scouted triads raised in one colour, pins on them", async () => {
+  it("opens tilted on terrain at the fixed ×1, lattice draped on the same DEM, scouted triads raised in one colour", async () => {
     await renderMap();
     expect(loadFarmDem).toHaveBeenCalledWith([36.67, 0.04, 36.671, 0.041]); // the farm's blocks
     await waitFor(() => expect(lastRelief()?.[0]).toBe(DEM));
@@ -216,24 +241,51 @@ describe("hexa 3D on the block scouting map", () => {
       ["B - Hexa 7 - Triad 1", 0, 0.6 + 4, "#C8553D"], // 4 thrips: 2·√4 above the base raise
       ["B - Hexa 9 - Triad 5", 0, 0.6, "#C8553D"], // scouted, nothing found: raised at the base
     ]);
+  });
+
+  it("has none of the old widgets: no scout/day/ground dropdowns, no explanatory text, no Unscouted, no station dots", async () => {
+    await renderMap();
+    for (const name of ["Ground exaggeration", "Station scout", "Station day"]) expect(screen.queryByRole("combobox", { name })).toBeNull();
+    expect(screen.queryByText(/All scouts|All days|Ground ×|Unscouted|Raised: scouted|Station \(a record|stations ·/)).toBeNull();
+    expect(MAP.layers.has("stations-dots")).toBe(false);
+    expect(MAP.layers.has("hexa-columns")).toBe(false);
+  });
+
+  it("dev switches: triads on, pins off, pulse off by default; each flips its layer and is remembered", async () => {
+    const user = userEvent.setup();
+    await renderMap();
+    const dev = screen.getByTestId("dev-switches");
+    expect(dev).toHaveAccessibleName("Dev");
+    const triads = screen.getByRole("button", { name: "Raised triads" });
+    const pinsBtn = screen.getByRole("button", { name: "Pins" });
+    const pulse = screen.getByRole("button", { name: "Pulse" });
+    expect([triads, pinsBtn, pulse].map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    // pins off => no pins, no string, hidden
+    expect(pins.data.at(-1)).toEqual([[], []]);
+    expect(pins.visible.at(-1)).toBe(false);
+    expect(pins.pulse.at(-1)).toBe(false);
+    await user.click(pinsBtn);
+    await waitFor(() => expect(pins.visible.at(-1)).toBe(true));
     const [p, s] = pins.data.at(-1)! as [Array<{ key: string; topM: number }>, Array<{ keys: string[] }>];
     expect(p.map((x) => [x.key, x.topM])).toEqual([["B - Hexa 7 - Triad 1", 1904.6], ["B - Hexa 9 - Triad 5", 1900.6]]);
     expect(s).toEqual([expect.objectContaining({ keys: ["B - Hexa 7 - Triad 1", "B - Hexa 9 - Triad 5"] })]);
-    expect(MAP.layers.has("scout-pins")).toBe(true);
-    expect(screen.getByText(/Raised: scouted triangles/)).toBeInTheDocument();
+    await user.click(pulse);
+    await waitFor(() => expect(pins.pulse.at(-1)).toBe(true));
+    await user.click(triads);
+    await waitFor(() => expect(MAP.sources.get("scouted-triads").data.features).toEqual([]));
+    expect(JSON.parse(window.localStorage.getItem("scp.hexa3d.dev")!)).toEqual({ triads: false, pins: true, pulse: true });
   });
 
-  it("offers 1× / 3× / 5× ground and re-lifts at the one picked", async () => {
+  it("clicking a scout in the Scouts legend narrows the raised triads to theirs; clicking again clears", async () => {
     const user = userEvent.setup();
     await renderMap();
-    const pill = screen.getByRole("combobox", { name: "Ground exaggeration" });
-    expect(pill).toHaveTextContent("Ground ×1");
-    await user.click(pill);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Ground ×1", "Ground ×3", "Ground ×5"]);
-    await user.click(screen.getByRole("option", { name: "Ground ×5" }));
-    await waitFor(() => expect(lastRelief()?.[1]).toBe(5));
-    expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 5 }); // the terrain too
-    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 9500.6 })])); // 1900 m × 5 + raise
+    const raised = () => MAP.sources.get("scouted-triads").data.features.length;
+    expect(raised()).toBe(2);
+    await user.click(screen.getByRole("button", { name: /scout E1/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /\(picked\)/ })).toBeInTheDocument());
+    expect(raised()).toBe(2); // E1 scouted both
+    await user.click(screen.getByRole("button", { name: /scout E1/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /\(picked\)/ })).toBeNull());
   });
 
   it("navigation stays within 1 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
@@ -251,13 +303,13 @@ describe("hexa 3D on the block scouting map", () => {
     expect(MAP.flyTo).not.toHaveBeenCalled();
   });
 
-  it("no elevation tiles: drawn flat, no terrain, and said so", async () => {
+  it("no elevation tiles: drawn flat, no terrain", async () => {
     loadFarmDem.mockResolvedValue(null);
     await renderMap();
-    expect(await screen.findByText(/Ground height unavailable/)).toBeInTheDocument();
+    await waitFor(() => expect(loadFarmDem).toHaveBeenCalled());
     expect(lattice.relief.every(([d]) => d === null)).toBe(true);
     expect(MAP.terrain).toBeNull();
-    expect(pins.data.at(-1)![0]).toEqual(expect.arrayContaining([expect.objectContaining({ key: "B - Hexa 9 - Triad 5", topM: 0.6 })]));
+    expect(screen.queryByText(/Ground height unavailable/)).toBeNull();
   });
 
   it("the top view (2D) is unchanged: no relief, no columns, no pins layer", async () => {
@@ -269,6 +321,6 @@ describe("hexa 3D on the block scouting map", () => {
     expect(MAP.terrain).toBeNull(); // no terrain in 2D
     expect(MAP.layers.has("scouted-triads")).toBe(false);
     expect(MAP.layers.has("scout-pins")).toBe(false);
-    expect(screen.queryByText(/Raised: scouted triangles/)).toBeNull();
+    expect(screen.queryByTestId("dev-switches")).toBeNull();
   });
 });

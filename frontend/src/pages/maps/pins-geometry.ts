@@ -1,6 +1,6 @@
 /**
  * Pure geometry for the scout pins layer (ScoutPinsLayer): where each pin head is, the string
- * through a walk's pins, the travelling pulse, and picking a pin under the pointer.
+ * through a walk's pins, where the moving cube is along it, and picking a pin under the pointer.
  */
 
 /** A scouted hexa's pin: ``topM`` = where the pole starts (ground × exaggeration + column), metres. */
@@ -17,8 +17,8 @@ export interface StringDatum {
 
 /** Pole length above the column top (metres); the head sits at its top. */
 export const POLE_M = 3;
-/** Length of the bright pulse segment (metres). */
-export const PULSE_LEN_M = 5;
+/** The moving cube's steady pace along a string (metres per second). */
+export const MOVER_SPEED_MPS = 5;
 
 // MapLibre's own earth (mean radius 6 371 008.8 m), so heights agree with its 3D layers.
 const EARTH_CIRCUMFERENCE = 2 * Math.PI * 6371008.8;
@@ -51,11 +51,43 @@ export function stringPolyline(s: StringDatum, pins: Map<string, PinDatum>): [nu
   return out;
 }
 
-/** Where the pulse is along a string of ``lengthM`` metres after ``tSec`` seconds: loops. */
-export function pulseOffset(tSec: number, lengthM: number, speedMps = 6): number {
+/** How far along a string of ``lengthM`` metres the mover is after ``tSec`` seconds: loops. */
+export function loopOffset(tSec: number, lengthM: number, speedMps = MOVER_SPEED_MPS): number {
   if (!(lengthM > 0) || !Number.isFinite(tSec)) return 0;
   const d = (tSec * speedMps) % lengthM;
   return d < 0 ? d + lengthM : d;
+}
+
+/**
+ * The point ``d`` metres along a polyline and the heading of its segment there.
+ * ``pts`` = flat [x, y, z, x, y, z, ...] (any metric frame), ``cum`` = the distance at each point
+ * (``cum[0] = 0``, non-decreasing). ``d`` is clamped to the line. Binary search: O(log n).
+ * ``dir`` is the segment's unit direction (zero for a zero-length line).
+ */
+export function pointAlong(pts: ArrayLike<number>, cum: ArrayLike<number>, d: number): { p: [number, number, number]; dir: [number, number, number] } {
+  const n = cum.length;
+  if (!n) return { p: [0, 0, 0], dir: [0, 0, 0] };
+  const len = cum[n - 1];
+  const t = Math.min(Math.max(d, 0), len);
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= t) lo = mid;
+    else hi = mid;
+  }
+  const a = lo * 3;
+  const b = Math.min(hi, n - 1) * 3;
+  const seg = cum[hi] - cum[lo];
+  const f = seg > 0 ? (t - cum[lo]) / seg : 0;
+  const dx = pts[b] - pts[a];
+  const dy = pts[b + 1] - pts[a + 1];
+  const dz = pts[b + 2] - pts[a + 2];
+  const l = Math.hypot(dx, dy, dz);
+  return {
+    p: [pts[a] + dx * f, pts[a + 1] + dy * f, pts[a + 2] + dz * f],
+    dir: l > 0 ? [dx / l, dy / l, dz / l] : [0, 0, 0],
+  };
 }
 
 /** The pin nearest the pointer within ``radiusPx`` screen pixels, or null. */

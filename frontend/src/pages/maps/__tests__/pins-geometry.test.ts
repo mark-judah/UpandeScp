@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { POLE_M, headMerc, mercPerMetre, pickPin, projectMerc, pulseOffset, stringPolyline, type PinDatum } from "../pins-geometry";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POLE_M, headMerc, loopOffset, mercPerMetre, pickPin, pointAlong, projectMerc, stringPolyline, type PinDatum } from "../pins-geometry";
 import { ScoutPinsLayer } from "../ScoutPinsLayer";
 
 const pin = (key: string, lng: number, lat: number, topM = 0): PinDatum => ({ key, lngLat: [lng, lat], topM });
@@ -16,12 +16,33 @@ describe("stringPolyline", () => {
   });
 });
 
-describe("pulseOffset", () => {
-  it("moves at the speed and wraps at the string length", () => {
-    expect(pulseOffset(1, 100)).toBe(6);
-    expect(pulseOffset(10, 50)).toBeCloseTo(10);
-    expect(pulseOffset(2, 40, 20)).toBe(0);
-    expect(pulseOffset(5, 0)).toBe(0);
+describe("loopOffset", () => {
+  it("moves at a steady pace and wraps at the string length", () => {
+    expect(loopOffset(1, 100)).toBe(5);
+    expect(loopOffset(1, 100, 6)).toBe(6);
+    expect(loopOffset(12, 50)).toBeCloseTo(10);
+    expect(loopOffset(2, 40, 20)).toBe(0);
+    expect(loopOffset(5, 0)).toBe(0);
+    expect(loopOffset(Number.NaN, 10)).toBe(0);
+  });
+});
+
+describe("pointAlong", () => {
+  // an L: 3 m east, then 4 m up
+  const pts = new Float32Array([0, 0, 0, 3, 0, 0, 3, 4, 0]);
+  const cum = new Float32Array([0, 3, 7]);
+  it("interpolates within the segment it falls in, with that segment's heading", () => {
+    expect(pointAlong(pts, cum, 1.5)).toEqual({ p: [1.5, 0, 0], dir: [1, 0, 0] });
+    const r = pointAlong(pts, cum, 5);
+    expect(r.p[0]).toBeCloseTo(3);
+    expect(r.p[1]).toBeCloseTo(2);
+    expect(r.dir).toEqual([0, 1, 0]);
+  });
+  it("clamps to the ends and survives empty or zero-length lines", () => {
+    expect(pointAlong(pts, cum, -2).p).toEqual([0, 0, 0]);
+    expect(pointAlong(pts, cum, 99).p).toEqual([3, 4, 0]);
+    expect(pointAlong([], [], 1)).toEqual({ p: [0, 0, 0], dir: [0, 0, 0] });
+    expect(pointAlong([1, 1, 1, 1, 1, 1], [0, 0], 0)).toEqual({ p: [1, 1, 1], dir: [0, 0, 0] });
   });
 });
 
@@ -58,13 +79,15 @@ class TestPins extends ScoutPinsLayer {
 const I16 = { defaultProjectionData: { mainMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } };
 
 describe("ScoutPinsLayer", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
   const setup = (reduced = false, shown = true) => {
     const map = { triggerRepaint: vi.fn(), getCanvas: () => ({ clientWidth: 200, clientHeight: 100 }) };
     const layer = new TestPins(reduced);
     layer.onAdd(map as never, {} as never);
     if (shown) {
       layer.setVisible(true);
-      layer.setPulse(true);
+      layer.setMover(true);
     }
     layer.setData([...pins.values()], [
       { color: "#c0392b", keys: ["A", "B", "C"] },
@@ -79,21 +102,38 @@ describe("ScoutPinsLayer", () => {
     expect(layer.renderingMode).toBe("3d");
     expect(layer.stringCount).toBe(2);
   });
-  it("keeps the pulse going (asks for frames) while motion is on", () => {
+  it("keeps the cube moving: one paced frame request per frame drawn while the mover is on", () => {
     const { map, layer } = setup();
     layer.render({} as never, I16);
+    layer.render({} as never, I16); // a map frame in between does not stack timers
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
     expect(map.triggerRepaint).toHaveBeenCalledTimes(1);
+    expect(layer.isMoving).toBe(true);
   });
-  it("reduced motion stops scheduling repaints; strings stay drawn", () => {
+  it("moves each cube along its string in walking order at a steady pace", () => {
+    const { layer } = setup();
+    const start = layer.moverPositions(0);
+    const later = layer.moverPositions(1);
+    expect(start).toHaveLength(2);
+    // string 1 starts at A's head, string 2 at B's head
+    const d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    expect(d(start[0], start[1])).toBeGreaterThan(5);
+    expect(d(start[0], later[0])).toBeCloseTo(5, 1); // 5 m in one second, still on the first leg
+  });
+  it("reduced motion parks the cube at the walk start and requests no frames; strings stay drawn", () => {
     const { map, layer } = setup();
     layer.setReducedMotion(true);
+    expect(layer.moverPositions(3)).toEqual(layer.moverPositions(0));
     map.triggerRepaint.mockClear();
     layer.render({} as never, I16);
     layer.render({} as never, I16);
+    vi.advanceTimersByTime(100);
     expect(map.triggerRepaint).not.toHaveBeenCalled();
     expect(layer.stringCount).toBe(2);
     const fromStart = setup(true);
     fromStart.layer.render({} as never, I16);
+    vi.advanceTimersByTime(100);
     expect(fromStart.map.triggerRepaint).not.toHaveBeenCalled();
   });
   it("projects pin heads with the last frame's matrix for picking", () => {
@@ -102,34 +142,57 @@ describe("ScoutPinsLayer", () => {
     layer.render({} as never, I16);
     expect(layer.projectedPins().map((p) => p.key)).toEqual(["A", "B", "C"]);
   });
-  it("starts hidden with the pulse off: draws nothing, schedules nothing, picks nothing", () => {
+  it("starts hidden with the mover off: draws nothing, schedules nothing, picks nothing", () => {
     const { map, layer } = setup(false, false);
     expect(layer.isVisible).toBe(false);
-    expect(layer.isPulsing).toBe(false);
+    expect(layer.isMoving).toBe(false);
     layer.render({} as never, I16);
+    vi.advanceTimersByTime(100);
     expect(map.triggerRepaint).not.toHaveBeenCalled();
     expect(layer.projectedPins()).toEqual([]);
   });
-  it("visible without the pulse: static strings, no frame loop", () => {
+  it("visible without the mover: static strings, no frame loop; setPulse is the old name", () => {
     const { map, layer } = setup(false, false);
     layer.setVisible(true);
     map.triggerRepaint.mockClear();
     layer.render({} as never, I16);
+    vi.advanceTimersByTime(100);
     expect(map.triggerRepaint).not.toHaveBeenCalled();
     expect(layer.projectedPins().map((p) => p.key)).toEqual(["A", "B", "C"]);
     layer.setPulse(true);
     map.triggerRepaint.mockClear();
     layer.render({} as never, I16);
+    vi.advanceTimersByTime(40);
     expect(map.triggerRepaint).toHaveBeenCalledTimes(1);
+    expect(layer.isMoving).toBe(true);
     expect(layer.isPulsing).toBe(true);
   });
-  it("hiding stops the frame loop and the picking", () => {
+  it("hiding or turning the mover off stops the frame loop (and hiding the picking)", () => {
     const { map, layer } = setup();
     layer.render({} as never, I16);
     layer.setVisible(false);
     map.triggerRepaint.mockClear();
+    vi.advanceTimersByTime(100);
     layer.render({} as never, I16);
     expect(map.triggerRepaint).not.toHaveBeenCalled();
     expect(layer.projectedPins()).toEqual([]);
+    const b = setup();
+    b.layer.render({} as never, I16);
+    b.layer.setMover(false);
+    b.map.triggerRepaint.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(b.map.triggerRepaint).not.toHaveBeenCalled();
+  });
+  it("relief 0 (the top view) draws and picks nothing; heights scale with it in between", () => {
+    const { map, layer } = setup();
+    layer.setRelief(0);
+    layer.render({} as never, I16);
+    vi.advanceTimersByTime(100);
+    expect(layer.projectedPins()).toEqual([]);
+    expect(layer.isMoving).toBe(false);
+    layer.setRelief(1);
+    map.triggerRepaint.mockClear();
+    layer.render({} as never, I16);
+    expect(layer.projectedPins()).toHaveLength(3);
   });
 });

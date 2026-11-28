@@ -332,52 +332,6 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
   return id;
 }
 
-/**
- * Relief on the edge pieces: each chunk's triangle fill becomes a thin ``fill-extrusion`` slab at
- * its hexa's ground height (``h`` metres, feature-state or property) times ``ex``, 0.2 m thick, in
- * place of the flat fill (same id, same place, same colours); ``ex`` null puts the flat fill back.
- * Their flat outlines (triangle and Hexa) would sit on the ground under the slabs, so they are hidden
- * meanwhile.
- */
-export function setChunkRelief(map: maplibregl.Map, ex: number | null, triZoom: number): void {
-  const { fill, line, hexa } = chunkLayerIds(map);
-  const lineZoom = Math.max(TRI_LINE_ZOOM, triZoom);
-  const color = ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never;
-  for (const id of fill) {
-    const want = ex === null ? "fill" : "fill-extrusion";
-    const cur = map.getLayer(id) as unknown as { type?: string; source?: string } | undefined;
-    if (!cur || (cur.type === want && ex === null)) continue;
-    const src = id.slice(0, -"-fill".length);
-    const visibility = (map.getLayoutProperty(id, "visibility") as string | undefined) ?? "visible";
-    map.removeLayer(id);
-    const before = map.getLayer(`${src}-tline`) ? `${src}-tline` : map.getLayer("blocks-line") ? "blocks-line" : undefined;
-    const common = { id, source: src, filter: ["!", ["has", "k"]] as never, minzoom: triZoom - FADE_DZ, layout: { visibility } as never };
-    if (ex === null)
-      map.addLayer(
-        { ...common, type: "fill", paint: { "fill-color": color, "fill-opacity": triFillOpacity(triZoom) as never } },
-        before,
-      );
-    else {
-      const base = ["*", ["coalesce", ["feature-state", "h"], ["get", "h"], 0], ex];
-      map.addLayer(
-        {
-          ...common,
-          type: "fill-extrusion",
-          paint: {
-            "fill-extrusion-color": color,
-            "fill-extrusion-opacity": fadeIn(triZoom, 0.88) as never,
-            "fill-extrusion-base": base as never,
-            "fill-extrusion-height": ["+", base, 0.2] as never,
-          },
-        },
-        before,
-      );
-    }
-  }
-  for (const id of line) map.setPaintProperty(id, "line-opacity", (ex === null ? fadeIn(lineZoom, 0.35) : 0) as never);
-  for (const id of hexa) map.setPaintProperty(id, "line-opacity", (ex === null ? fadeIn(HEXA_LINE_ZOOM, 0.55) : 0) as never);
-}
-
 /** Remove every chunk (another farm picked). */
 export function removeFieldChunks(map: maplibregl.Map): void {
   const { fill, line, hexa } = chunkLayerIds(map);

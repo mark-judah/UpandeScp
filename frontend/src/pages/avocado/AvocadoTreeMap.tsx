@@ -33,7 +33,6 @@ import {
   paintFieldColors,
   pointFeatures,
   removeFieldChunks,
-  setChunkRelief,
   setChunkVisibility,
   setFieldTriBlocks,
   setFieldTriZoom,
@@ -45,12 +44,8 @@ import {
   FarmLattice,
   StaleFieldIndex,
   chunkBlocks,
-  clipHeights,
   edgePiecesGeojsonText,
   fetchFieldIndex,
-  blockRelative,
-  fetchHexaHeights,
-  type HexaHeights,
   geometryBBox,
   loadLatticeBlocks,
   type HeldLattice,
@@ -63,17 +58,11 @@ import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
 import { pickPin } from "../maps/pins-geometry";
 import { observationColor } from "@/lib/observation-colors";
-import {
-  DEFAULT_EXAGGERATION,
-  EXAGGERATIONS,
-  HEIGHTS_RETRY_MS,
-  buildHexa3d,
-  chunkHeightsFor,
-  groundOf,
-  pickOnRelief,
-  reliefFor,
-} from "./hexa-3d";
-import { hexaKeyOf } from "@/lib/scout-walks";
+import { DEFAULT_EXAGGERATION, EXAGGERATIONS, buildHexa3d } from "./hexa-3d";
+import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
+
+/** MapLibre terrain's raster-dem source (3D on hexa farms only). */
+const TERRAIN_SOURCE = "terrain-dem";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -745,70 +734,43 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     latticeRef.current?.setVisible({ tri: showHex, hexa: showRows });
   }, [showHex, showRows, mapReady, fieldIndex]);
 
-  // Hexa 3D (spec 2026-11-27): on a farm with Hexas, the tilted view lifts the lattice onto the
-  // ground (heights worked out once on the server), stands a pressure column on each hexa with
-  // findings, a pin on every walked hexa, and strings + a pulse along each scout's walks. The top
-  // view (2D) is unchanged. The map keeps opening framed on the farm (openBounds above).
+  // Hexa 3D: on a farm with Hexas the tilted view turns on MapLibre terrain (the free Terrarium
+  // DEM) and drapes everything on it — block outlines, edge pieces and extrusions natively, the
+  // instanced lattice by sampling the same DEM per vertex in its shader (one continuous net), pins
+  // by sampling it on the CPU — so nothing floats or sinks. The exaggeration pill drives the terrain
+  // and the lattice alike. The top view (2D) stays flat, without terrain. The map keeps opening
+  // framed on the farm (openBounds above).
   const hexa3d = !topView && (fieldIndex?.triads ?? 0) > 0;
-  const [rawHeights, setHeights] = useState<HexaHeights | null>(null);
   const [ex, setEx] = useState<number>(DEFAULT_EXAGGERATION);
-  // The farm whose heights are wanted: set the first time its 3D view shows, kept afterwards
-  // (toggling the top view does not ask again).
-  const [heightsFarm, setHeightsFarm] = useState<string | null>(null);
+  const [dem, setDem] = useState<{ farm: string; grid: DemGrid | null } | null>(null);
+  const farmBox = useMemo<BBox | null>(() => {
+    if (!blocks || !farmKey) return null;
+    const b = farmBoundsFromBlocks(blocks)[farmKey];
+    return b ? [b[0][0], b[0][1], b[1][0], b[1][1]] : null;
+  }, [blocks, farmKey]);
+  // The farm's DEM, fetched the first time its 3D view shows (a dozen tiles), kept afterwards.
   useEffect(() => {
-    if (hexa3d && farmKey && heightsFarm !== farmKey) setHeightsFarm(farmKey);
-  }, [hexa3d, farmKey, heightsFarm]);
-  useEffect(() => {
-    setHeights(null);
-    if (!heightsFarm) return;
+    if (!hexa3d || !farmBox || dem?.farm === farmKey) return;
     let alive = true;
-    let timer = 0;
-    const ask = () =>
-      fetchHexaHeights(heightsFarm)
-        .then((h) => {
-          if (!alive) return;
-          // Each block from its own lowest Hexa: the grid sits on the map where the block's outline is.
-          setHeights(blockRelative(h));
-          // Still being worked out: drawn flat meanwhile, asked again later.
-          if (h.pending) timer = window.setTimeout(ask, HEIGHTS_RETRY_MS);
-        })
-        .catch(() => {});
-    ask();
+    loadFarmDem(farmBox).then((grid) => alive && setDem({ farm: farmKey, grid }));
     return () => {
       alive = false;
-      window.clearTimeout(timer);
     };
-  }, [heightsFarm]);
-  const heights = heightsFarm === farmKey ? rawHeights : null;
+  }, [hexa3d, farmBox, farmKey, dem?.farm]);
+  const grid = dem && dem.farm === farmKey ? dem.grid : null;
+  const terrainOn = hexa3d && !!grid;
   const loadedBlocks = farmLoad?.done ?? -1; // re-run as each chunk of the farm arrives
-  // Relief on the lattice (GPU, one float per triangle) and on the edge pieces (feature-state h).
-  const lifted = useRef(new WeakSet<object>());
-  const liftedFor = useRef<HexaHeights | null>(null);
   useEffect(() => {
     const map = mapRef.current;
-    const layer = latticeRef.current;
-    if (!map || !mapReady || !layer) return;
-    const triZoom = bigField ? BIG_TRI_ZOOM : TRI_ZOOM;
-    const field = farmFieldRef.current;
-    const relief = hexa3d ? reliefFor(field, heights) : null;
-    if (!relief || !relief.size) {
-      layer.setRelief(null, ex);
-      setChunkRelief(map, null, triZoom);
-      return;
-    }
-    layer.setRelief(relief, ex);
-    setChunkRelief(map, ex, triZoom);
-    if (liftedFor.current !== heights) {
-      liftedFor.current = heights;
-      lifted.current = new WeakSet();
-    }
-    for (const [held, by] of chunkHeightsFor(field, heights)) {
-      if (lifted.current.has(held) || !map.getSource(held.clipSource)) continue;
-      lifted.current.add(held);
-      for (const [id, h] of clipHeights(held, by)) map.setFeatureState({ source: held.clipSource, id }, { h });
-    }
+    if (!map || !mapReady) return;
+    if (terrainOn) {
+      if (!map.getSource(TERRAIN_SOURCE))
+        map.addSource(TERRAIN_SOURCE, { type: "raster-dem", tiles: [TERRARIUM_URL], encoding: "terrarium", tileSize: 256, maxzoom: DEM_ZOOM });
+      map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: ex });
+    } else if (map.getTerrain?.()) map.setTerrain(null);
+    latticeRef.current?.setTerrain(terrainOn ? grid : null, ex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexa3d, heights, ex, mapReady, fieldIndex, loadedBlocks]);
+  }, [terrainOn, grid, ex, mapReady, fieldIndex]);
 
   const findingFilter = view.findingFilter;
   const h3d = useMemo(() => {
@@ -816,14 +778,13 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     return buildHexa3d({
       entries: data.entries,
       field: farmFieldRef.current,
-      heights,
-      ex,
+      groundAt: grid ? (lng, lat) => sampleDem(grid, lng, lat) * ex : undefined,
       filter: findingFilter,
       colorOf: (o) => observationColor(o.name, o.kind),
       scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexa3d, data, heights, ex, findingFilter, scoutColors, fieldIndex, loadedBlocks]);
+  }, [hexa3d, data, grid, ex, findingFilter, scoutColors, fieldIndex, loadedBlocks]);
   const pinsRef = useRef<ScoutPinsLayer | null>(null);
   useEffect(() => {
     const map = mapRef.current;
@@ -890,34 +851,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     };
   }, [h3d, mapReady]);
   const hoverInfo = hoverPin ? h3d?.info.get(hoverPin.key) ?? null : null;
-  // The triangle under the cursor: on the flat map, where MapLibre unprojects it; with relief, where
-  // the camera ray meets the lifted lattice (pickOnRelief), so a click names what it is drawn over.
-  // highest drawn ground (metres, before exaggeration): where a pick starts down the ray
-  const reliefMaxM = useMemo(() => {
-    let m = 0;
-    if (heights && !heights.pending)
-      for (const [b, by] of Object.entries(heights.blocks)) if (!heights.unavailable.includes(b)) for (const v of Object.values(by)) if (v > m) m = v;
-    return m;
-  }, [heights]);
-  const pickAtRef = useRef<(lng: number, lat: number) => string | null>(() => null);
-  pickAtRef.current = (lng, lat) => {
-    const field = farmFieldRef.current;
-    const map = mapRef.current;
-    if (!hexa3d || !heights || heights.pending || !map || !(reliefMaxM > 0)) return field.pick(lng, lat);
-    const cam = maplibregl.MercatorCoordinate.fromLngLat(map.transform.getCameraLngLat(), map.transform.getCameraAltitude());
-    const g = maplibregl.MercatorCoordinate.fromLngLat([lng, lat]);
-    const mpm = g.meterInMercatorCoordinateUnits();
-    const toLngLat = (x: number, y: number) => new maplibregl.MercatorCoordinate(x, y, 0).toLngLat();
-    const heightAt = (x: number, y: number) => {
-      const ll = toLngLat(x, y);
-      const k = hexaKeyOf(field.pick(ll.lng, ll.lat) ?? "");
-      return k ? groundOf(heights, k.block, k.hexa) * ex * mpm : 0;
-    };
-    const [x, y] = pickOnRelief([cam.x, cam.y, cam.z], [g.x, g.y], heightAt, reliefMaxM * ex * mpm);
-    const ll = toLngLat(x, y);
-    return field.pick(ll.lng, ll.lat);
-  };
-  const unavailableBlocks = hexa3d && heights && !heights.pending ? heights.unavailable : [];
+  const demUnavailable = hexa3d && !!dem && dem.farm === farmKey && !dem.grid;
 
   // Optional marker overlay (e.g. trap catches), driven by the view. Each is a
   // DOM marker: the same polygon + pulse ring as the rose map (lib/trap-pulse),
@@ -1178,7 +1112,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       // Close enough to see Hexas: a click names the triangle under it (lattice maths, the
       // same the grid was cut with) instead of flying to the block.
       if (map.getZoom() >= HEXA_LINE_ZOOM - FADE_DZ) {
-        const triad = pickAtRef.current(e.lngLat.lng, e.lngLat.lat);
+        const triad = farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat); // on terrain, lngLat is where the cursor meets the ground
         if (triad) {
           const visits = triadVisitsRef.current.get(triad);
           new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
@@ -1356,12 +1290,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               options={EXAGGERATIONS.map(String)}
               format={(o) => `Ground ×${o}`}
             />
-            {heights?.pending ? <span>Ground heights are being worked out · drawn flat for now</span> : null}
-            {unavailableBlocks.length ? (
-              <span role="note" title={unavailableBlocks.join(", ")}>
-                Ground height unavailable: {unavailableBlocks.length <= 3 ? unavailableBlocks.join(", ") : plural(unavailableBlocks.length, "block", "blocks")} (drawn flat)
-              </span>
-            ) : null}
+            {hexa3d && !dem ? <span>Loading ground heights · drawn flat for now</span> : null}
+            {demUnavailable ? <span role="note">Ground height unavailable (elevation tiles could not be fetched) · drawn flat</span> : null}
           </div>
         ) : null}
         {view.showTracks && showStations ? (

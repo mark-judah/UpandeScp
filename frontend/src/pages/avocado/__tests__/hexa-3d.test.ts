@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FarmLattice, blockRelative, type LatticeBlock } from "@/lib/field-geo";
-import { DEFAULT_EXAGGERATION, buildHexa3d, entryFindings, groundOf, hexaRing, pickOnRelief, reliefFor } from "../hexa-3d";
+import { FarmLattice, type LatticeBlock } from "@/lib/field-geo";
+import { DEFAULT_EXAGGERATION, buildHexa3d, entryFindings, hexaRing } from "../hexa-3d";
 
 const R = 6378137;
 const X0 = ((34.81 * Math.PI) / 180) * R;
@@ -19,8 +19,9 @@ const e = (triad: string, time: string, scout: string, pests: Array<[string, num
   pests_scouting_entry: pests.map(([pest, count]) => ({ pest, count })) as never,
   diseases_scouting_entry: diseases.map((disease) => ({ disease })) as never,
 });
-const H = { version: "v", blocks: { A1: { "1": 1, "2": 3 } }, unavailable: [] };
-const base = { field: field(), heights: H, ex: 3, colorOf: (o: { name: string }) => (o.name === "Antestia" ? "#a00" : "#0a0"), scoutColor: (s: string) => (s === "S1" ? "#111" : "#222") };
+// drawn ground: 1900 m west, rising 10 m per 0.0001° east (× exaggeration already applied)
+const groundAt = (lng: number) => 1900 + (lng - 34.81) * 1e5;
+const base = { field: field(), groundAt, colorOf: (o: { name: string }) => (o.name === "Antestia" ? "#a00" : "#0a0"), scoutColor: (s: string) => (s === "S1" ? "#111" : "#222") };
 
 describe("hexa 3D model", () => {
   it("filter that matches nothing: no columns, pins at ground, strings unchanged", () => {
@@ -29,7 +30,8 @@ describe("hexa 3D model", () => {
     const none = buildHexa3d({ ...base, entries, filter: () => false });
     expect(all.columns.features).toHaveLength(1);
     expect(none.columns.features).toHaveLength(0);
-    expect(none.pins.map((p) => p.topM)).toEqual([3, 9]); // ground × 3, never lower
+    // pins on the terrain where each hexa is, never lower
+    for (const p of none.pins) expect(p.topM).toBeCloseTo(groundAt(p.lngLat[0]), 6);
     expect(none.strings).toEqual(all.strings);
   });
   it("two scouts through one hexa: one pin, two strings in their colours, both visits listed", () => {
@@ -54,12 +56,12 @@ describe("hexa 3D model", () => {
     const r = buildHexa3d({ ...base, entries: [ent] });
     expect((r.columns.features[0] as { properties: { color: string; count: number } }).properties).toMatchObject({ color: "#a00", count: 4 });
   });
-  it("unavailable and pending heights draw flat", () => {
-    expect(groundOf({ ...H, unavailable: ["A1"] }, "A1", 2)).toBe(0);
-    expect(groundOf({ ...H, pending: true }, "A1", 2)).toBe(0);
-    expect(reliefFor(field(), { ...H, pending: true })).toBeNull();
-    expect(reliefFor(field(), { ...H, unavailable: ["A1"] })!.size).toBe(0);
-    expect(groundOf(H, "A1", 2)).toBe(3);
+  it("columns stand on the terrain (base 0 above it); a pin tops its column", () => {
+    const r = buildHexa3d({ ...base, entries: [e("A1 - Hexa 1 - Triad 1", "08:00", "S1", [["Antestia", 4]])] });
+    const col = r.columns.features[0] as { properties: { base: number; top: number } };
+    expect(col.properties).toMatchObject({ base: 0, top: 4 });
+    expect(r.pins[0].topM).toBeCloseTo(groundAt(r.pins[0].lngLat[0]) + 4, 6);
+    expect(buildHexa3d({ ...base, groundAt: undefined, entries: [e("A1 - Hexa 1 - Triad 1", "08:00", "S1", [["Antestia", 4]])] }).pins[0].topM).toBe(4);
   });
   it("a hexa's footprint is its six lattice corners, closed", () => {
     const f = field();
@@ -69,30 +71,6 @@ describe("hexa 3D model", () => {
   });
 });
 
-describe("the grid sits on the map", () => {
-  it("measures each block from its own lowest hexa (idempotent)", () => {
-    const h = { version: "v", base_m: 1900, blocks: { A: { "1": 40, "2": 47.5 }, B: { "1": 0, "2": 3 } }, unavailable: [] };
-    const r = blockRelative(h);
-    expect(r.blocks).toEqual({ A: { "1": 0, "2": 7.5 }, B: { "1": 0, "2": 3 } });
-    expect(blockRelative(r).blocks).toEqual(r.blocks);
-    expect(r.base_m).toBe(1900);
-  });
+describe("defaults", () => {
   it("defaults to ×1", () => expect(DEFAULT_EXAGGERATION).toBe(1));
-});
-
-describe("pickOnRelief", () => {
-  const cam: [number, number, number] = [0, 0, 1];
-  it("flat ground: the pointer's ground point", () => {
-    expect(pickOnRelief(cam, [1, 0], () => 0, 0.5)).toEqual([1, 0]);
-  });
-  it("lifted ground: where the camera ray meets that height, short of the ground point", () => {
-    const [x, y] = pickOnRelief(cam, [1, 0], () => 0.25, 0.5, 400);
-    expect(x).toBeCloseTo(0.75, 2);
-    expect(y).toBeCloseTo(0);
-  });
-  it("settles on the step it is drawn on when heights change by hexa", () => {
-    // a raised hexa covers x < 0.9 (height 0.2); beyond it the ground is flat
-    const p = pickOnRelief(cam, [1, 0], (x) => (x < 0.9 ? 0.2 : 0), 0.5, 400);
-    expect(p[0]).toBeCloseTo(0.8, 2); // the ray meets the raised hexa at height 0.2, short of x = 1
-  });
 });

@@ -7,7 +7,7 @@
  * evidence of absence.
  */
 import type { ScoutingEntry } from "@/lib/scouting-types";
-import { type FarmLattice, type HeldLattice, type HexaHeights, instanceHeights, latticeToLngLat } from "@/lib/field-geo";
+import { type FarmLattice, type HeldLattice, latticeToLngLat } from "@/lib/field-geo";
 import { buildWalks, columnHeightM, hexaKeyOf, hexaPressure, pinVisits } from "@/lib/scout-walks";
 import type { PinDatum, StringDatum } from "../maps/pins-geometry";
 
@@ -15,8 +15,6 @@ export const EXAGGERATIONS = [1, 3, 5] as const;
 /** ×1 by default: within a block (measured from its own lowest Hexa) that is a few metres to a few
  *  tens; ×3 / ×5 are for reading gentle slopes. */
 export const DEFAULT_EXAGGERATION = 1;
-/** How long to wait before asking again for heights still being worked out. */
-export const HEIGHTS_RETRY_MS = 20_000;
 
 export type ObsKind = "pest" | "disease";
 export interface Finding {
@@ -88,33 +86,6 @@ export function hexaRing(held: HeldLattice, cell: number): [number, number][] {
   return ring;
 }
 
-/** Ground height (metres, before exaggeration) of a hexa; 0 for an unavailable / unknown block. */
-export function groundOf(heights: HexaHeights | null, block: string, hexa: number): number {
-  if (!heights || heights.pending || heights.unavailable.includes(block)) return 0;
-  return heights.blocks[block]?.[String(hexa)] ?? 0;
-}
-
-/** Per loaded block, its instance heights for FieldLatticeLayer.setRelief; unavailable blocks are
- *  left out (they draw flat). Null when there is nothing to lift (pending / no heights). */
-export function reliefFor(field: FarmLattice, heights: HexaHeights | null): Map<HeldLattice, Float32Array> | null {
-  if (!heights || heights.pending) return null;
-  const out = new Map<HeldLattice, Float32Array>();
-  for (const b of field.blocks) {
-    if (heights.unavailable.includes(b.name)) continue;
-    const by = heights.blocks[b.name];
-    if (by) out.set(b, instanceHeights(b, by));
-  }
-  return out;
-}
-
-/** Per loaded block with heights, ``{hexaNo: metres}`` (for the edge pieces' ``h``). */
-export function chunkHeightsFor(field: FarmLattice, heights: HexaHeights | null): Map<HeldLattice, Record<number, number>> {
-  const out = new Map<HeldLattice, Record<number, number>>();
-  if (!heights || heights.pending) return out;
-  for (const b of field.blocks) if (!heights.unavailable.includes(b.name) && heights.blocks[b.name]) out.set(b, heights.blocks[b.name]);
-  return out;
-}
-
 export interface Hexa3d {
   columns: { type: "FeatureCollection"; features: unknown[] };
   pins: PinDatum[];
@@ -130,13 +101,13 @@ export interface Hexa3d {
 export function buildHexa3d(args: {
   entries: Entry[];
   field: FarmLattice;
-  heights: HexaHeights | null;
-  ex: number;
+  /** drawn ground height (absolute metres × exaggeration) at a LngLat; absent = flat (0) */
+  groundAt?: (lng: number, lat: number) => number;
   filter?: FindingFilter;
   colorOf: (o: Finding) => string;
   scoutColor: (scout: string) => string;
 }): Hexa3d {
-  const { entries, field, heights, ex, filter, colorOf, scoutColor } = args;
+  const { entries, field, groundAt, filter, colorOf, scoutColor } = args;
   const cols = hexaColumns(entries, filter, colorOf);
   const visits = pinVisits(entries);
   const where = (key: string) => {
@@ -153,17 +124,17 @@ export function buildHexa3d(args: {
   for (const key of new Set([...visits.keys(), ...cols.keys()])) {
     const w = where(key);
     if (!w) continue; // block not loaded / no such Hexa: skipped, never thrown
-    const base = groundOf(heights, w.block, w.hexa) * ex;
     const col = cols.get(key) ?? null;
     const h = col ? columnHeightM(col.count) : 0;
+    // fill-extrusion heights are above MapLibre's terrain: the column stands on the ground there
     if (col && h > 0)
       features.push({
         type: "Feature",
-        properties: { key, base, top: base + h, color: col.color, count: col.count },
+        properties: { key, base: 0, top: h, color: col.color, count: col.count },
         geometry: { type: "Polygon", coordinates: [hexaRing(w.held, w.cell)] },
       });
     const c = latticeToLngLat(w.held.enc, w.held.cells.x[w.cell], w.held.cells.y[w.cell]);
-    pins.push({ key, lngLat: c, topM: base + h });
+    pins.push({ key, lngLat: c, topM: (groundAt ? groundAt(c[0], c[1]) : 0) + h });
     info.set(key, { block: w.block, hexa: w.hexa, visits: visits.get(key) ?? [], column: col });
   }
   const pinned = new Set(pins.map((p) => p.key));
@@ -173,32 +144,3 @@ export function buildHexa3d(args: {
   return { columns: { type: "FeatureCollection", features }, pins, strings, info };
 }
 
-/**
- * Where a screen ray meets the relief: MapLibre unprojects a pointer onto the flat ground (z = 0),
- * but the lattice is drawn lifted, so what is under the cursor lies along the camera ray, short of
- * that ground point. March down the ray from ``maxHeight`` (the highest drawn ground) to the ground
- * and return the first point at or below the relief there; the ground point when nothing is hit.
- * ``camera`` = the camera's mercator position (z = altitude); ``heightAt`` = drawn height at a
- * mercator x, y; all heights in mercator units. Pure.
- */
-export function pickOnRelief(
-  camera: [number, number, number],
-  ground: [number, number],
-  heightAt: (x: number, y: number) => number,
-  maxHeight: number,
-  steps = 48,
-): [number, number] {
-  const [cx, cy, cz] = camera;
-  if (!(cz > 0) || !(maxHeight > 0)) return ground;
-  const top = Math.min(maxHeight, cz * 0.999);
-  const at = (z: number): [number, number] => {
-    const t = 1 - z / cz;
-    return [cx + (ground[0] - cx) * t, cy + (ground[1] - cy) * t];
-  };
-  for (let i = 0; i <= steps; i++) {
-    const z = top * (1 - i / steps);
-    const p = at(z);
-    if (heightAt(p[0], p[1]) >= z) return p;
-  }
-  return ground;
-}

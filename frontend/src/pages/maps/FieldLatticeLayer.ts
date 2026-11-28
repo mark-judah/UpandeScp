@@ -12,13 +12,17 @@
  *
  * Fades mirror the flicker fix: each layer ramps in over FADE_DZ zoom before its threshold.
  *
- * Relief (setRelief): a second set of programs lifts every vertex by its hexa's ground height —
- * a per-instance `a_h` (metres, one float per triangle / Hexa) times `u_ex` (vertical
- * exaggeration) times `u_mpm` (mercator units per metre at the block's latitude) — and the layer
- * turns "3d" so it shares MapLibre's depth buffer. Flat, it draws exactly as before.
+ * Terrain (setTerrain): a second set of programs puts every vertex on the ground — the farm's DEM
+ * (lib/farm-dem: the same Terrarium tiles MapLibre's terrain draws) as a float texture, sampled
+ * bilinearly in the vertex shader at the vertex's own position, so vertices shared by triangles
+ * and Hexas share a height and the net is one continuous surface. Heights are absolute, times
+ * ``u_ex`` (the terrain's exaggeration), in mercator units at the block's latitude, as MapLibre's
+ * terrain; the triangles sit a hand's breadth above it, out of z-fight. The layer turns "3d" so it
+ * shares MapLibre's depth buffer. Flat, it draws exactly as before. No geometry is added.
  */
 import maplibregl from "maplibre-gl";
 import type { HeldLattice } from "@/lib/field-geo";
+import { demScale, type DemGrid } from "@/lib/farm-dem";
 import { FADE_DZ, HEXA_LINE_ZOOM, TRI_LINE_ZOOM, UNSCOUTED_TRI } from "./field-layers";
 
 export const LATTICE_LAYER_ID = "fg-lattice";
@@ -40,17 +44,31 @@ export function fade(zoom: number, z: number): number {
   return Math.min(1, Math.max(0, (zoom - (z - FADE_DZ)) / FADE_DZ));
 }
 
-/** Fixed attribute locations, so one VAO serves the flat and the relief program alike. */
-const LOC = { a_c: 0, a_t: 1, a_mask: 1, a_col: 2, a_h: 3 } as const;
-/** Outlines sit this many metres (before exaggeration) above their triangles, out of z-fight. */
-const LINE_LIFT_M = 0.05;
+/** Fixed attribute locations, so one VAO serves the flat and the terrain program alike. */
+const LOC = { a_c: 0, a_t: 1, a_mask: 1, a_col: 2 } as const;
+/** Metres above the terrain surface: triangles, then their outlines a little higher. */
+export const TRI_LIFT_M = 0.35;
+export const LINE_LIFT_M = 0.45;
 
-// Flat: z = 0, as always. Relief: z = ground height (+ lift for outlines) in mercator units.
-const Z_FLAT = { decl: "", z: "0.0" };
-const Z_RELIEF = { decl: "in float a_h; uniform float u_ex; uniform float u_mpm;", z: "a_h * u_ex * u_mpm" };
-const zLine = (r: typeof Z_FLAT) => (r === Z_FLAT ? r.z : `(a_h * u_ex + ${LINE_LIFT_M.toFixed(2)}) * u_mpm`);
+// Flat: z = 0, as always. Terrain: z = DEM height at the vertex (× exaggeration) + lift, in mercator units.
+type Z = { decl: string; z: (lift: number) => string };
+const Z_FLAT: Z = { decl: "", z: () => "0.0" };
+const Z_TERRAIN: Z = {
+  decl: `uniform highp sampler2D u_dem; uniform vec2 u_dem_o; uniform float u_dem_n; uniform float u_ex; uniform float u_mpm;
+float demH(vec2 q) {
+  vec2 t = (q - u_dem_o) * u_dem_n - 0.5;
+  ivec2 sz = textureSize(u_dem, 0) - 1;
+  ivec2 i0 = ivec2(floor(t));
+  vec2 f = clamp(t - floor(t), 0.0, 1.0);
+  ivec2 a = clamp(i0, ivec2(0), sz); ivec2 b = clamp(i0 + 1, ivec2(0), sz);
+  float h00 = texelFetch(u_dem, a, 0).r; float h10 = texelFetch(u_dem, ivec2(b.x, a.y), 0).r;
+  float h01 = texelFetch(u_dem, ivec2(a.x, b.y), 0).r; float h11 = texelFetch(u_dem, b, 0).r;
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}`,
+  z: (lift) => `(demH(q) * u_ex + ${lift.toFixed(2)}) * u_mpm`,
+};
 
-const vsTri = (r: typeof Z_FLAT) => `#version 300 es
+const vsTri = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_t; in vec4 a_col; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side; uniform float u_alpha;
 out vec4 v_col;
@@ -58,12 +76,13 @@ void main() {
   int v = gl_VertexID;
   vec2 p = a_c;
   if (v > 0) { float a = radians(30.0 + 60.0 * (a_t - 1.0 + float(v - 1))); p += u_side * vec2(cos(a), sin(a)); }
-  gl_Position = u_m * vec4(u_o + u_lin * p, ${r.z}, 1.0);
+  vec2 q = u_o + u_lin * p;
+  gl_Position = u_m * vec4(q, ${r.z(TRI_LIFT_M)}, 1.0);
   v_col = vec4(a_col.rgb * a_col.a * u_alpha, a_col.a * u_alpha);
 }`;
 
 // Triangle outline: 3 segments = 6 vertices per instance, corners [C, Va, Vb].
-const vsTriLine = (r: typeof Z_FLAT) => `#version 300 es
+const vsTriLine = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_t; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side;
 void main() {
@@ -71,19 +90,21 @@ void main() {
   int v = (seg + end) - ((seg + end) / 3) * 3; // 0,1 | 1,2 | 2,0
   vec2 p = a_c;
   if (v > 0) { float a = radians(30.0 + 60.0 * (a_t - 1.0 + float(v - 1))); p += u_side * vec2(cos(a), sin(a)); }
-  gl_Position = u_m * vec4(u_o + u_lin * p, ${zLine(r)}, 1.0);
+  vec2 q = u_o + u_lin * p;
+  gl_Position = u_m * vec4(q, ${r.z(LINE_LIFT_M)}, 1.0);
 }`;
 
 // Hexa outline: 6 edges = 12 vertices per instance; edge k is drawn when slot k+1 is a full triangle.
-const vsHexa = (r: typeof Z_FLAT) => `#version 300 es
+const vsHexa = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_mask; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side;
 void main() {
   int seg = gl_VertexID / 2; int end = gl_VertexID - seg * 2;
   vec2 p = a_c;
-  int m = int(a_mask + 0.5);
-  if (((m >> seg) & 1) == 1) { float a = radians(30.0 + 60.0 * float(seg + end)); p += u_side * vec2(cos(a), sin(a)); }
-  gl_Position = u_m * vec4(u_o + u_lin * p, ${zLine(r)}, 1.0);
+  int mk = int(a_mask + 0.5);
+  if (((mk >> seg) & 1) == 1) { float a = radians(30.0 + 60.0 * float(seg + end)); p += u_side * vec2(cos(a), sin(a)); }
+  vec2 q = u_o + u_lin * p;
+  gl_Position = u_m * vec4(q, ${r.z(LINE_LIFT_M)}, 1.0);
 }`;
 
 const FS_VARYING = `#version 300 es
@@ -104,8 +125,6 @@ interface GpuBlock {
   side: number;
   merc: [number, number, number, number]; // mercator box for culling
   mpm: number; // mercator units per metre at the block's latitude
-  hBuf?: WebGLBuffer | null; // per-triangle ground height (relief)
-  hexHBuf?: WebGLBuffer | null; // per-Hexa ground height (relief)
   vaoTri?: WebGLVertexArrayObject | null;
   vaoTriLine?: WebGLVertexArrayObject | null;
   vaoHex?: WebGLVertexArrayObject | null;
@@ -145,8 +164,9 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   private progTri3: WebGLProgram | null = null;
   private progTriLine3: WebGLProgram | null = null;
   private progHex3: WebGLProgram | null = null;
-  /** Ground heights per block (instance order), null = flat. */
-  private relief: Map<HeldLattice, Float32Array> | null = null;
+  /** The farm's DEM (null = flat) and its texture. */
+  private dem: DemGrid | null = null;
+  private demTex: WebGLTexture | null = null;
   private ex = 1;
   private visible = { tri: true, hexa: true };
   /** Last frame's time (ms) and a rolling count, for the measurements. */
@@ -167,10 +187,11 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     this.progTri = compile(gl, vsTri(Z_FLAT), FS_VARYING);
     this.progTriLine = compile(gl, vsTriLine(Z_FLAT), FS_UNIFORM);
     this.progHex = compile(gl, vsHexa(Z_FLAT), FS_UNIFORM);
-    this.progTri3 = compile(gl, vsTri(Z_RELIEF), FS_VARYING);
-    this.progTriLine3 = compile(gl, vsTriLine(Z_RELIEF), FS_UNIFORM);
-    this.progHex3 = compile(gl, vsHexa(Z_RELIEF), FS_UNIFORM);
+    this.progTri3 = compile(gl, vsTri(Z_TERRAIN), FS_VARYING);
+    this.progTriLine3 = compile(gl, vsTriLine(Z_TERRAIN), FS_UNIFORM);
+    this.progHex3 = compile(gl, vsHexa(Z_TERRAIN), FS_UNIFORM);
     for (const b of this.pending) this.upload(b);
+    if (this.dem) this.uploadDem();
     this.blocks.push(...this.pending);
     this.pending = [];
   }
@@ -183,6 +204,8 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
         for (const v of [b.vaoTri, b.vaoTriLine, b.vaoHex]) if (v) gl.deleteVertexArray(v);
       }
       for (const p of [this.progTri, this.progTriLine, this.progHex, this.progTri3, this.progTriLine3, this.progHex3]) if (p) gl.deleteProgram(p);
+      if (this.demTex) gl.deleteTexture(this.demTex);
+      this.demTex = null;
     }
     this.blocks = [];
     this.byHeld.clear();
@@ -201,16 +224,31 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   }
 
   /**
-   * Draw the lattice on the ground relief: ``heights`` per block, one value (metres) per
-   * full-triangle instance (lib/field-geo instanceHeights); a block not in the map lies at 0.
-   * ``null`` = flat, exactly as without relief. Heights go to the GPU here, never per frame.
+   * Drape the lattice on the terrain: ``dem`` = the farm's heights (lib/farm-dem, absolute metres),
+   * ``exaggeration`` = the terrain's. ``null`` = flat, exactly as without terrain. The DEM goes to
+   * the GPU here (one float texture), never per frame.
    */
-  setRelief(heights: Map<HeldLattice, Float32Array> | null, exaggeration: number): void {
-    this.relief = heights;
+  setTerrain(dem: DemGrid | null, exaggeration: number): void {
+    const changed = dem !== this.dem;
+    this.dem = dem;
     this.ex = exaggeration;
-    this.renderingMode = heights ? "3d" : "2d";
-    if (heights && this.gl) for (const b of this.blocks) this.uploadHeights(b);
+    this.renderingMode = dem ? "3d" : "2d";
+    if (changed && dem && this.gl) this.uploadDem();
     this.map?.triggerRepaint();
+  }
+
+  private uploadDem(): void {
+    const gl = this.gl!;
+    const dem = this.dem!;
+    if (!this.demTex) this.demTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.demTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, dem.w, dem.h, 0, gl.RED, gl.FLOAT, dem.data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   get triangleCount(): number {
@@ -308,44 +346,6 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     attr(this.progHex!, "a_c", hexBuf, 2, gl.FLOAT, false, 12, 0);
     attr(this.progHex!, "a_mask", hexBuf, 1, gl.FLOAT, false, 12, 8);
     gl.bindVertexArray(null);
-    if (this.relief) this.uploadHeights(b);
-  }
-
-  /**
-   * The block's ground heights to the GPU (zeros when it has none) and bound as ``a_h`` in its
-   * VAOs; a Hexa takes its first full triangle's height (all of a Hexa's share one).
-   */
-  private uploadHeights(b: GpuBlock): void {
-    const gl = this.gl!;
-    if (!b.vaoTri) return;
-    const h = this.relief?.get(b.held);
-    const tri = h && h.length === b.nTri ? h : new Float32Array(b.nTri);
-    const hex = new Float32Array(b.nHex);
-    const { cells } = b.held;
-    for (let i = 0, k = 0, j = 0; i < cells.n; i++) {
-      const f = cells.full[i];
-      if (!f) continue;
-      hex[j++] = tri[k];
-      for (let m = f; m; m &= m - 1) k++;
-    }
-    const fresh = !b.hBuf;
-    for (const [key, data] of [["hBuf", tri], ["hexHBuf", hex]] as const) {
-      if (!b[key]) {
-        b[key] = gl.createBuffer();
-        b.bufs.push(b[key]!);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, b[key]!);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    }
-    if (!fresh) return;
-    for (const [vao, buf] of [[b.vaoTri, b.hBuf], [b.vaoTriLine, b.hBuf], [b.vaoHex, b.hexHBuf]] as const) {
-      gl.bindVertexArray(vao!);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf!);
-      gl.enableVertexAttribArray(LOC.a_h);
-      gl.vertexAttribPointer(LOC.a_h, 1, gl.FLOAT, false, 4, 0);
-      gl.vertexAttribDivisor(LOC.a_h, 1);
-    }
-    gl.bindVertexArray(null);
   }
 
   /** Colour one full triangle (its block, instance index); ``null`` = unscouted. Applied on the next frame. */
@@ -387,7 +387,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     const vw = [mx(bnd.getWest()), my(bnd.getNorth()), mx(bnd.getEast()), my(bnd.getSouth())];
     const inView = (b: GpuBlock) => !(b.merc[2] < vw[0] || b.merc[0] > vw[2] || b.merc[3] < vw[1] || b.merc[1] > vw[3]);
 
-    const relief = this.relief !== null;
+    const relief = this.dem !== null && this.demTex !== null;
     // 3D: keep MapLibre's depth mode (shared depth buffer); flat: none, as always.
     if (!relief) g.disable(g.DEPTH_TEST);
     g.disable(g.STENCIL_TEST);
@@ -399,8 +399,21 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
       g.uniformMatrix2fv(g.getUniformLocation(p, "u_lin"), false, b.lin);
       g.uniform2fv(g.getUniformLocation(p, "u_o"), b.o);
       g.uniform1f(g.getUniformLocation(p, "u_side"), b.side);
-      if (relief) g.uniform1f(g.getUniformLocation(p, "u_mpm"), b.mpm);
+      if (relief) {
+        g.uniform1f(g.getUniformLocation(p, "u_mpm"), b.mpm);
+        g.uniform1f(g.getUniformLocation(p, "u_ex"), this.ex);
+        g.uniform1i(g.getUniformLocation(p, "u_dem"), 0);
+        g.uniform2fv(g.getUniformLocation(p, "u_dem_o"), demO);
+        g.uniform1f(g.getUniformLocation(p, "u_dem_n"), demN);
+      }
     };
+    // DEM origin relative to the farm reference (float64 here, small in float32), pixels per unit.
+    const demN = this.dem ? demScale(this.dem) : 0;
+    const demO = new Float32Array(this.dem ? [this.dem.x0 / demN - rx, this.dem.y0 / demN - ry] : [0, 0]);
+    if (relief) {
+      g.activeTexture(g.TEXTURE0);
+      g.bindTexture(g.TEXTURE_2D, this.demTex);
+    }
     const progTri = relief ? this.progTri3! : this.progTri!;
     const progTriLine = relief ? this.progTriLine3! : this.progTriLine!;
     const progHex = relief ? this.progHex3! : this.progHex!;
@@ -408,7 +421,6 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (fTri > 0) {
       g.useProgram(progTri);
       g.uniform1f(g.getUniformLocation(progTri, "u_alpha"), fTri);
-      if (relief) g.uniform1f(g.getUniformLocation(progTri, "u_ex"), this.ex);
       for (const b of shown) {
         if (b.dirty && b.colorBuf) {
           g.bindBuffer(g.ARRAY_BUFFER, b.colorBuf);
@@ -424,7 +436,6 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (relief) g.depthMask(false);
     if (fLine > 0) {
       g.useProgram(progTriLine);
-      if (relief) g.uniform1f(g.getUniformLocation(progTriLine, "u_ex"), this.ex);
       const al = TRI_LINE_ALPHA * fLine;
       g.uniform4f(g.getUniformLocation(progTriLine, "u_col"), (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
       for (const b of shown) {
@@ -435,7 +446,6 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     }
     if (fHex > 0) {
       g.useProgram(progHex);
-      if (relief) g.uniform1f(g.getUniformLocation(progHex, "u_ex"), this.ex);
       const al = HEXA_ALPHA * fHex;
       g.uniform4f(g.getUniformLocation(progHex, "u_col"), (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
       for (const b of shown) {
@@ -445,7 +455,10 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
       }
     }
     g.bindVertexArray(null);
-    if (relief) g.depthMask(true);
+    if (relief) {
+      g.depthMask(true);
+      g.bindTexture(g.TEXTURE_2D, null);
+    }
     this.frameMs = performance.now() - t0;
     void gl;
   }

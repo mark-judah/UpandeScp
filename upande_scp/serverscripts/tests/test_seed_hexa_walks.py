@@ -142,24 +142,20 @@ class TestSeedHexaWalks(unittest.TestCase):
 		for key, mins in by.items():
 			self.assertEqual(mins, sorted(mins))
 			gaps = [b - a for a, b in zip(mins, mins[1:])]
-			self.assertTrue(any(g > 30 for g in gaps), (key, mins))
+			self.assertTrue(any(g > 30 for g in gaps), (key, mins))  # the break between the two sessions
+			within = [g for g in gaps if g <= 30]
+			self.assertTrue(all(1.0 <= g <= 5.0 for g in within), (key, within))  # walk + 1-3 min inspection
 			self.assertTrue(all(6 * 60 <= m <= 18 * 60 for m in mins))
 
-	def test_walk_steps_between_adjacent_hexas(self):
-		S.run(farm=TEST_FARM, scouts=1, days=1, per_walk=15, seed=3)
-		entries = [e for e in self._entries()]
-		self.assertGreaterEqual(len(entries), 15)
-		centres = {}
-		for name, (bed, poly) in self.triads.items():
-			centres.setdefault(bed, []).append(poly.centroid)
-		cent = {b: (sum(p.x for p in ps) / len(ps), sum(p.y for p in ps) / len(ps)) for b, ps in centres.items()}
-		first_walk = entries[:15]
-		for a, b in zip(first_walk, first_walk[1:]):
-			if a.row == b.row:
-				continue
-			(ax, ay), (bx, by_) = cent[a.row], cent[b.row]
-			d = math.hypot((bx - ax) * M_LAT * math.cos(math.radians(ORIGIN[1])), (by_ - ay) * M_LAT)
-			self.assertLess(d, 1.8 * SIDE, (a.row, b.row, d))
+	def test_stations_follow_straight_legs_every_15m(self):
+		S.run(farm=TEST_FARM, scouts=1, days=1, per_walk=14, seed=3)
+		entries = self._entries()
+		self.assertGreaterEqual(len(entries), 14)
+		kx = M_LAT * math.cos(math.radians(ORIGIN[1]))
+		pts = [(float(e.longitude) * kx, float(e.latitude) * M_LAT) for e in entries[:14]]
+		d = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
+		self.assertTrue(all(2 <= x <= 45 for x in d), d)  # a turn or a pass wrap in a 35 m block can stretch a hop
+		self.assertTrue(10 <= sorted(d)[len(d) // 2] <= 22, d)
 
 	def test_findings_have_coffee_catalogue_rows(self):
 		S.run(farm=TEST_FARM, scouts=2, days=2, per_walk=20, seed=7)

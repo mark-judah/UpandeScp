@@ -9,6 +9,7 @@ import {
   buildTriadInstances,
   highlightMask,
   triadColors,
+  softTone,
   type TriadItem,
 } from "../ScoutedTriadsLayer";
 
@@ -93,15 +94,27 @@ describe("buildTriadInstances", () => {
   });
 });
 
+describe("softTone", () => {
+  it("keeps the hue but calms it: less saturated and a little lighter", () => {
+    const base: [number, number, number] = [0xc8, 0x55, 0x3d];
+    const s = softTone(base);
+    const sat = (c: number[]) => Math.max(...c) - Math.min(...c);
+    expect(sat(s)).toBeLessThan(sat(base));
+    expect(s.reduce((a, b) => a + b)).toBeGreaterThan(base.reduce((a, b) => a + b));
+    expect(s[0]).toBeGreaterThan(s[1]); // still red-dominant
+    expect(s[1]).toBeGreaterThan(s[2] - 1e-9);
+  });
+});
+
 describe("highlight", () => {
   it("marks every triad on with no scout, only that scout's with one", () => {
     expect(Array.from(highlightMask(["Ann", "Bo", "Ann"], null))).toEqual([1, 1, 1]);
     expect(Array.from(highlightMask(["Ann", "Bo", "Ann"], "Ann"))).toEqual([1, 0, 1]);
     expect(Array.from(highlightMask(["Ann", "Bo"], "Zed"))).toEqual([0, 0]);
   });
-  it("colours: the base for highlighted, a pale dim toward the paper for the rest", () => {
+  it("colours: a softened base for highlighted, a pale dim toward the paper for the rest", () => {
     const { on, dim } = triadColors("#C8553D");
-    expect(on.map((v) => Math.round(v * 255))).toEqual([0xc8, 0x55, 0x3d]);
+    expect(on.map((v) => Math.round(v * 255))).toEqual(softTone([0xc8, 0x55, 0x3d]).map(Math.round));
     for (let i = 0; i < 3; i++) expect(dim[i]).toBeGreaterThan(on[i] - 1e-9);
     expect(Math.max(...dim) - Math.min(...dim)).toBeLessThan(Math.max(...on) - Math.min(...on)); // less saturated
   });
@@ -163,6 +176,19 @@ describe("ScoutedTriadsLayer", () => {
     expect(calls).toContainEqual(["enable", "DEPTH_TEST"]);
     expect(layer.count).toBe(3);
   });
+  it("relief eases the raise (u_k) and at 0 (the top view) draws and picks nothing", () => {
+    const { layer, calls } = setup();
+    layer.setVisible(true);
+    layer.setRelief(0.4);
+    layer.render({} as never, I16);
+    expect(calls.filter((c) => String(c[1]).endsWith(":u_k")).at(-1)?.[2]).toBeCloseTo(0.4);
+    expect(draws(calls)).toHaveLength(1);
+    calls.length = 0;
+    layer.setRelief(0);
+    layer.render({} as never, I16);
+    expect(draws(calls)).toEqual([]);
+    expect(layer.pick(10, 10)).toBeNull();
+  });
   it("uploads the instance buffer once, not per frame", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
@@ -180,7 +206,7 @@ describe("ScoutedTriadsLayer", () => {
     const hl = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 3).pop();
     expect(Array.from(hl![2] as Float32Array)).toEqual([0, 1, 0]);
     const on = calls.find((c) => c[0] === "uniform3fv" && String(c[1]).endsWith(":u_on"));
-    expect((on![2] as number[]).map((v) => Math.round(v * 255))).toEqual([0x2b, 0xa6, 0xe0]);
+    expect((on![2] as number[]).map((v) => Math.round(v * 255))).toEqual(softTone([0x2b, 0xa6, 0xe0]).map(Math.round));
   });
   it("on terrain it stands on the shared DEM (the lattice's demH) and uploads it once", () => {
     const { layer, calls, sources } = setup();

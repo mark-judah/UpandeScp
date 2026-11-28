@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { cn } from "@/lib/utils";
+import { applySoftSky } from "@/pages/maps/soft-view";
 
 /**
  * MapLibre-GL wrapper used by the 3D map pages (avocado, future rose-3D).
@@ -12,6 +13,9 @@ import { cn } from "@/lib/utils";
  * Default style is OpenFreeMap "liberty" — same as the JS avocado_scouts_map
  * page, no API key needed. Pitch defaults to 60° because the canopy mesh
  * looks flat from straight overhead.
+ *
+ * The canvas is antialiased on standard-density screens (MSAA: MapLibre's default is off, which
+ * leaves every lattice line and prism edge jagged) and the style gets the soft paper sky and fog (soft-view) on every style load.
  */
 export interface Map3DProps {
   className?: string;
@@ -38,6 +42,65 @@ export const FALLBACK_STYLE = {
   layers: [{ id: "scp-paper", type: "background" as const, paint: { "background-color": "#ece9de" } }],
 };
 const STYLE_TIMEOUT_MS = 10_000;
+
+/** Antialias the canvas on standard-density screens (jagged lines show); hi-DPI needs none. */
+export function wantsMsaa(dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1): boolean {
+  return dpr < 1.75;
+}
+
+/** Metres per CSS pixel at the map centre: Web-Mercator at this zoom and latitude, 512-px tiles. */
+export function metresPerPixel(zoom: number, lat: number): number {
+  return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * Math.pow(2, zoom));
+}
+
+/** The scale bar for ``maxPx`` pixels: a round length (1, 2, 3, 5 × 10ⁿ m) and its width. */
+export function scaleBar(mpp: number, maxPx = 100): { metres: number; px: number; label: string } {
+  const max = mpp * maxPx;
+  const p = Math.pow(10, Math.floor(Math.log10(max)));
+  const d = max / p;
+  const metres = p * (d >= 5 ? 5 : d >= 3 ? 3 : d >= 2 ? 2 : 1);
+  const label = metres >= 1000 ? `${metres / 1000} km` : `${metres} m`;
+  return { metres, px: Math.round(metres / mpp), label };
+}
+
+/**
+ * The scale bar, from the zoom and latitude only. MapLibre's own ScaleControl unprojects two
+ * screen points on every ``move``, and with terrain on an unproject reads the GPU's coordinate
+ * buffer back (readPixels): a full pipeline stall on every frame of every camera animation — the
+ * 2D↔3D switch stalled on it. This one is pure arithmetic, once per animation frame at most.
+ */
+function scaleControl(): maplibregl.IControl {
+  let el: HTMLDivElement | null = null;
+  let m: maplibregl.Map | null = null;
+  let raf = 0;
+  const update = () => {
+    raf = 0;
+    if (!el || !m) return;
+    const b = scaleBar(metresPerPixel(m.getZoom(), m.getCenter().lat));
+    el.style.width = `${b.px}px`;
+    el.textContent = b.label;
+  };
+  const onMove = () => {
+    if (!raf) raf = requestAnimationFrame(update);
+  };
+  return {
+    onAdd(map) {
+      m = map;
+      el = document.createElement("div");
+      el.className = "maplibregl-ctrl maplibregl-ctrl-scale";
+      map.on("move", onMove);
+      update();
+      return el;
+    },
+    onRemove() {
+      m?.off("move", onMove);
+      if (raf) cancelAnimationFrame(raf);
+      el?.remove();
+      el = null;
+      m = null;
+    },
+  };
+}
 
 export const DEFAULT_CENTER: [number, number] = [36.756, -1.387];
 export const DEFAULT_ZOOM = 14;
@@ -72,12 +135,16 @@ export function Map3D({
       bearing: 0,
       hash: false,
       attributionControl: false,
+      // MSAA where it shows: a 1× screen. At 2× and up the pixels are already fine and MSAA would
+      // only multiply the fill cost.
+      canvasContextAttributes: { antialias: wantsMsaa() },
     });
+    map.on("style.load", () => applySoftSky(map));
     map.addControl(
       new maplibregl.NavigationControl({ visualizePitch: true }),
       "top-right",
     );
-    map.addControl(new maplibregl.ScaleControl(), "bottom-left");
+    map.addControl(scaleControl(), "bottom-left");
     // The basemap credit, folded into a small ⓘ (see MapBase's MapCredit).
     map.addControl(
       {

@@ -78,7 +78,7 @@ describe("field layers", () => {
     expect(z("fg-tri-line")).toBe(18 - FADE_DZ);
     expect(z("fg-hexa-line")).toBe(16.5 - FADE_DZ);
     const op = (id: string, k: string) => (f.layers.find((l) => l.id === id)?.paint as Record<string, unknown[]>)[k];
-    expect(op("fg-hexa-line", "line-opacity").slice(3)).toEqual([16, 0, 16.5, 0.55]);
+    expect(op("fg-hexa-line", "line-opacity").slice(3)).toEqual([16, 0, 16.5, 0.34]);
     expect(op("fg-tri-fill", "fill-opacity").slice(3, 6)).toEqual([15, 0, 15.5]);
     expect([TRI_ZOOM, TRI_LINE_ZOOM, HEXA_LINE_ZOOM]).toEqual([15.5, 18, 16.5]);
     expect(f.layers.some((l) => l.id === "fg-rows")).toBe(false);

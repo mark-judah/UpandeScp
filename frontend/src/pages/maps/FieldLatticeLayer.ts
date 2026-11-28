@@ -12,6 +12,11 @@
  *
  * Fades mirror the flicker fix: each layer ramps in over FADE_DZ zoom before its threshold.
  *
+ * Calm lines: outlines are a warm grey, thin and light, and each segment fades by its own on-screen
+ * size — an edge shorter than a few pixels (far away in a tilted view, or zoomed out) melts away
+ * instead of piling into a dark moiré — and everything fades into the paper haze with distance
+ * (soft-view hazeRange; none at pitch 0).
+ *
  * Terrain (setTerrain): a second set of programs puts every vertex on the ground — the farm's DEM
  * (lib/farm-dem: the same Terrarium tiles MapLibre's terrain draws) as a float texture, sampled
  * bilinearly in the vertex shader at the vertex's own position, so vertices shared by triangles
@@ -24,13 +29,18 @@ import maplibregl from "maplibre-gl";
 import type { HeldLattice } from "@/lib/field-geo";
 import { demScale, type DemGrid } from "@/lib/farm-dem";
 import { FADE_DZ, HEXA_LINE_ZOOM, TRI_LINE_ZOOM, UNSCOUTED_TRI } from "./field-layers";
+import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange, worldSize } from "./soft-view";
 
 export const LATTICE_LAYER_ID = "fg-lattice";
 const C = 2 * Math.PI * 6378137; // Web-Mercator metres per mercator unit
 const VISITED_ALPHA = 0.88;
 const UNSCOUTED_ALPHA = 0.28;
-const HEXA_ALPHA = 0.55;
-const TRI_LINE_ALPHA = 0.35;
+const HEXA_ALPHA = 0.34;
+const TRI_LINE_ALPHA = 0.2;
+/** Outline colour: a warm grey (the ink softened toward the paper), not black. */
+export const LINE_RGB: [number, number, number] = [0x6e / 255, 0x69 / 255, 0x5d / 255];
+/** On-screen edge length (CSS px) over which an outline fades in: gone below LO, full above HI. */
+export const LINE_FADE_PX: [number, number] = [4, 18];
 
 function hexRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
@@ -49,6 +59,10 @@ const LOC = { a_c: 0, a_t: 1, a_mask: 1, a_col: 2 } as const;
 /** Metres above the terrain surface (× exaggeration): triangles, then their outlines a little higher. */
 export const TRI_LIFT_M = 0.6;
 export const LINE_LIFT_M = 0.7;
+/** The lifts keep at least this share of themselves however flat the terrain eases. */
+export const LIFT_FLOOR = 0.3;
+/** Below this exaggeration the terrain is flat (the top view): drawn with the flat programs. */
+export const FLAT_EX = 1e-3;
 
 // Flat: z = 0, as always. Terrain: z = DEM height at the vertex (× exaggeration) + lift, in mercator units.
 type Z = { decl: string; z: (lift: number) => string };
@@ -68,13 +82,22 @@ float demH(vec2 q) {
 }`;
 const Z_TERRAIN: Z = {
   decl: DEM_GLSL,
-  // the lift scales with the exaggeration, as any difference from MapLibre's own terrain mesh does
-  z: (lift) => `(demH(q) + ${lift.toFixed(2)}) * u_ex * u_mpm`,
+  // the lift scales with the exaggeration, as any difference from MapLibre's own terrain mesh does —
+  // but never below LIFT_FLOOR of itself, so a terrain easing toward flat (the top-view switch)
+  // never lands the net exactly on the ground mesh and z-fights
+  z: (lift) => `(demH(q) * u_ex + ${lift.toFixed(2)} * max(u_ex, ${LIFT_FLOOR.toFixed(2)})) * u_mpm`,
 };
+
+// Haze (x near, y far, z strength, in clip w) and the outline size fade (u_pxk = px per mercator
+// unit × the centre's clip w, so an edge of L units spans L·u_pxk/w px; u_fpx = fade window, px).
+const SOFT = `uniform vec3 u_haze; uniform vec3 u_hazeCol; uniform float u_pxk; uniform vec2 u_fpx;
+float hazeAt(float w) { return u_haze.z * smoothstep(u_haze.x, u_haze.y, w); }
+float sizeFade(float units, float w) { return smoothstep(u_fpx.x, u_fpx.y, units * u_pxk / max(w, 1e-6)); }`;
 
 const vsTri = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_t; in vec4 a_col; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side; uniform float u_alpha;
+${SOFT}
 out vec4 v_col;
 void main() {
   int v = gl_VertexID;
@@ -82,13 +105,16 @@ void main() {
   if (v > 0) { float a = radians(30.0 + 60.0 * (a_t - 1.0 + float(v - 1))); p += u_side * vec2(cos(a), sin(a)); }
   vec2 q = u_o + u_lin * p;
   gl_Position = u_m * vec4(q, ${r.z(TRI_LIFT_M)}, 1.0);
-  v_col = vec4(a_col.rgb * a_col.a * u_alpha, a_col.a * u_alpha);
+  float a = a_col.a * u_alpha;
+  v_col = vec4(mix(a_col.rgb, u_hazeCol, hazeAt(gl_Position.w)) * a, a);
 }`;
 
 // Triangle outline: 3 segments = 6 vertices per instance, corners [C, Va, Vb].
 const vsTriLine = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_t; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side;
+${SOFT}
+out float v_a; out float v_fog;
 void main() {
   int seg = gl_VertexID / 2; int end = gl_VertexID - seg * 2;
   int v = (seg + end) - ((seg + end) / 3) * 3; // 0,1 | 1,2 | 2,0
@@ -96,12 +122,16 @@ void main() {
   if (v > 0) { float a = radians(30.0 + 60.0 * (a_t - 1.0 + float(v - 1))); p += u_side * vec2(cos(a), sin(a)); }
   vec2 q = u_o + u_lin * p;
   gl_Position = u_m * vec4(q, ${r.z(LINE_LIFT_M)}, 1.0);
+  v_a = sizeFade(u_side * length(u_lin[0]), gl_Position.w);
+  v_fog = hazeAt(gl_Position.w);
 }`;
 
 // Hexa outline: 6 edges = 12 vertices per instance; edge k is drawn when slot k+1 is a full triangle.
 const vsHexa = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_mask; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side;
+${SOFT}
+out float v_a; out float v_fog;
 void main() {
   int seg = gl_VertexID / 2; int end = gl_VertexID - seg * 2;
   vec2 p = a_c;
@@ -109,14 +139,17 @@ void main() {
   if (((mk >> seg) & 1) == 1) { float a = radians(30.0 + 60.0 * float(seg + end)); p += u_side * vec2(cos(a), sin(a)); }
   vec2 q = u_o + u_lin * p;
   gl_Position = u_m * vec4(q, ${r.z(LINE_LIFT_M)}, 1.0);
+  v_a = sizeFade(u_side * length(u_lin[0]), gl_Position.w);
+  v_fog = hazeAt(gl_Position.w);
 }`;
 
 const FS_VARYING = `#version 300 es
 precision mediump float; in vec4 v_col; out vec4 o;
 void main() { o = v_col; }`;
+// Outlines: u_col is straight RGB + alpha; faded by size, hazed, premultiplied here.
 const FS_UNIFORM = `#version 300 es
-precision mediump float; uniform vec4 u_col; out vec4 o;
-void main() { o = u_col; }`;
+precision mediump float; uniform vec4 u_col; uniform vec3 u_hazeCol; in float v_a; in float v_fog; out vec4 o;
+void main() { float a = u_col.a * v_a * (1.0 - v_fog); o = vec4(mix(u_col.rgb, u_hazeCol, v_fog) * a, a); }`;
 
 interface GpuBlock {
   held: HeldLattice;
@@ -250,7 +283,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     const changed = dem !== this.dem;
     this.dem = dem;
     this.ex = exaggeration;
-    this.renderingMode = dem ? "3d" : "2d";
+    this.renderingMode = dem && exaggeration > FLAT_EX ? "3d" : "2d";
     if (changed && dem && this.gl) this.uploadDem();
     this.map?.triggerRepaint();
   }
@@ -395,15 +428,28 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     const vw = [mx(bnd.getWest()), my(bnd.getNorth()), mx(bnd.getEast()), my(bnd.getSouth())];
     const inView = (b: GpuBlock) => !(b.merc[2] < vw[0] || b.merc[0] > vw[2] || b.merc[3] < vw[1] || b.merc[1] > vw[3]);
 
-    const relief = this.dem !== null && this.demTex !== null;
+    const relief = this.dem !== null && this.demTex !== null && this.ex > FLAT_EX;
     // 3D: keep MapLibre's depth mode (shared depth buffer); flat: none, as always.
     if (!relief) g.disable(g.DEPTH_TEST);
     g.disable(g.STENCIL_TEST);
     g.disable(g.CULL_FACE);
     g.enable(g.BLEND);
     g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+    // Haze window and the px-per-unit × w0 constant, once per frame.
+    let haze = { near: 1e30, far: 2e30, w0: 1 };
+    try {
+      const c = centreMerc(map);
+      haze = hazeRange(M, c.xy, c.z);
+    } catch {
+      /* no haze */
+    }
+    const pxk = worldSize(map) * haze.w0;
     const uniforms = (p: WebGLProgram, b: GpuBlock) => {
       g.uniformMatrix4fv(g.getUniformLocation(p, "u_m"), false, m);
+      g.uniform3f(g.getUniformLocation(p, "u_haze"), haze.near, haze.far, haze.near < 1e29 ? HAZE_MAX : 0);
+      g.uniform3fv(g.getUniformLocation(p, "u_hazeCol"), HAZE_RGB);
+      g.uniform1f(g.getUniformLocation(p, "u_pxk"), pxk);
+      g.uniform2f(g.getUniformLocation(p, "u_fpx"), LINE_FADE_PX[0], LINE_FADE_PX[1]);
       g.uniformMatrix2fv(g.getUniformLocation(p, "u_lin"), false, b.lin);
       g.uniform2fv(g.getUniformLocation(p, "u_o"), b.o);
       g.uniform1f(g.getUniformLocation(p, "u_side"), b.side);
@@ -445,7 +491,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (fLine > 0) {
       g.useProgram(progTriLine);
       const al = TRI_LINE_ALPHA * fLine;
-      g.uniform4f(g.getUniformLocation(progTriLine, "u_col"), (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
+      g.uniform4f(g.getUniformLocation(progTriLine, "u_col"), LINE_RGB[0], LINE_RGB[1], LINE_RGB[2], al);
       for (const b of shown) {
         uniforms(progTriLine, b);
         g.bindVertexArray(b.vaoTriLine!);
@@ -455,7 +501,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (fHex > 0) {
       g.useProgram(progHex);
       const al = HEXA_ALPHA * fHex;
-      g.uniform4f(g.getUniformLocation(progHex, "u_col"), (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
+      g.uniform4f(g.getUniformLocation(progHex, "u_col"), LINE_RGB[0], LINE_RGB[1], LINE_RGB[2], al);
       for (const b of shown) {
         uniforms(progHex, b);
         g.bindVertexArray(b.vaoHex!);

@@ -8,22 +8,28 @@
  * corners (mercator units relative to a farm reference, float32 — millimetres) and its raise (metres)
  * go to the GPU; the vertex shader builds the prism: the top face is the triangle shrunk about its
  * incentre (a uniform edge inset = the bevel), joined to the full-size shoulder by three 45° chamfers,
- * with vertical walls down to the ground. Flat-shaded by face (top, chamfers, walls each lit from a
- * north-west sun) so the shape reads.
+ * with vertical walls down to the ground. Gently shaded by face (a high ambient and a soft north-west
+ * sun on the face normal), the walls darkening a little toward the ground (a soft contact shadow), so
+ * the shape reads without hard contrast. Far prisms fade into the paper haze (soft-view hazeRange).
  *
  * Terrain: every vertex stands on the same DEM the lattice drapes on (FieldLatticeLayer's DEM_GLSL,
  * MapLibre's pixel convention), times the terrain exaggeration; the raise is real metres above it
  * (never exaggerated), as the pins' ``topM``. A raise never sits below the lattice's own triangles
  * (TRI_LIFT_M), so the two never z-fight.
  *
- * Colour: one colour for all raised triads (``setColor``). ``setHighlight(scout)`` keeps that scout's
+ * Colour: one colour for all raised triads (``setColor``), softened toward the paper (``softTone``:
+ * a calmer, less saturated version of the pest colour). ``setHighlight(scout)`` keeps that scout's
  * triads in the colour and DIMS the others (pale, toward the paper) — a per-instance float, refilled
  * on change, never geometry.
+ *
+ * ``setRelief(k)`` (0..1) scales the raise while the view eases to the top view and back; at 0 the
+ * prisms are not drawn (the flat lattice shows the scouted triangles there).
  */
 import type maplibregl from "maplibre-gl";
 import { demScale, sampleDem, type DemGrid } from "@/lib/farm-dem";
 import { DEM_GLSL, TRI_LIFT_M, uploadDemTexture } from "./FieldLatticeLayer";
 import { mercPerMetre, mercXY, projectMerc } from "./pins-geometry";
+import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange } from "./soft-view";
 
 export const SCOUTED_TRIADS_LAYER_ID = "scouted-triads-3d";
 
@@ -42,6 +48,9 @@ export const BEVEL_M = 0.35;
 export const TOP_CLEAR_M = 0.15;
 /** Where dimmed (non-highlighted) triads land between the colour and the paper. */
 const DIM_TOWARD = 0.72;
+/** How far the lit colour is softened: toward the paper, and toward its own grey. */
+export const SOFT_TOWARD_PAPER = 0.14;
+export const SOFT_DESATURATE = 0.18;
 const PAPER: [number, number, number] = [0xf3, 0xef, 0xe6];
 export const FLOATS_PER_INSTANCE = 7; // 3 corners (x, y) + raise
 
@@ -130,9 +139,19 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
 
-/** The lit colour and the dimmed one (0..1 RGB) for a base colour. */
+/** A calmer tone of a colour (0..255 RGB): partly desaturated toward its own luminance, then
+ *  lightened a little toward the paper. Keeps the hue, so pest colours stay recognisable. */
+export function softTone(c: [number, number, number]): [number, number, number] {
+  const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  return c.map((v, i) => {
+    const d = v + (l - v) * SOFT_DESATURATE;
+    return d + (PAPER[i] - d) * SOFT_TOWARD_PAPER;
+  }) as [number, number, number];
+}
+
+/** The lit colour (softened) and the dimmed one (0..1 RGB) for a base colour. */
 export function triadColors(base: string): { on: [number, number, number]; dim: [number, number, number] } {
-  const c = hexToRgb(base);
+  const c = softTone(hexToRgb(base));
   const on = c.map((v) => v / 255) as [number, number, number];
   const dim = c.map((v, i) => (v + (PAPER[i] - v) * DIM_TOWARD) / 255) as [number, number, number];
   return { on, dim };
@@ -146,7 +165,8 @@ const vs = (relief: boolean) => `#version 300 es
 in vec4 a_v; in vec2 a_p0; in vec2 a_p1; in vec2 a_p2; in float a_raise; in float a_hl;
 ${relief ? DEM_GLSL : "uniform float u_ex; uniform float u_mpm;"}
 uniform mat4 u_m; uniform float u_bevel; uniform float u_minTop; uniform vec3 u_on; uniform vec3 u_dim; uniform vec3 u_sun;
-out vec3 v_col;
+uniform float u_k; uniform vec3 u_haze;
+out vec3 v_col; out float v_fog;
 float cr(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
 void main() {
   vec2 P[3] = vec2[3](a_p0, a_p1, a_p2);
@@ -155,7 +175,7 @@ void main() {
   float per = max(la + lb + lc, 1e-12);
   vec2 I = (la * a_p0 + lb * a_p1 + lc * a_p2) / per;          // incentre
   float r = abs(cr(a_p1 - a_p0, a_p2 - a_p0)) / per;            // inradius (mercator units)
-  float top = max(a_raise, u_minTop * u_ex);                     // metres above the ground
+  float top = max(a_raise, u_minTop * u_ex) * u_k;               // metres above the ground
   float d = min(u_bevel * u_mpm, min(0.4 * r, 0.4 * top * u_mpm)); // bevel, mercator units
   vec2 p = P[ci];
   if (a_v.y > 0.5) p = I + (p - I) * ((r - d) / max(r, 1e-12));
@@ -173,13 +193,16 @@ void main() {
     if (dot(o, (P[k] + e * 0.5) - I) < 0.0) o = -o;
     n = f < 3 ? normalize(vec3(o, 1.0)) : vec3(o, 0.0);
   }
-  float lit = 0.58 + 0.42 * max(dot(n, u_sun), 0.0);
+  float lit = 0.7 + 0.3 * max(dot(n, u_sun), 0.0);
+  if (f < 0) lit += 0.04;                    // the top catches a little more sky
+  if (f >= 3 && lv == 0) lit *= 0.86;        // walls darken softly toward the ground
   v_col = mix(u_dim, u_on, a_hl) * lit;
+  v_fog = u_haze.z * smoothstep(u_haze.x, u_haze.y, gl_Position.w);
 }`;
 
 const FS = `#version 300 es
-precision mediump float; in vec3 v_col; out vec4 o;
-void main() { o = vec4(v_col, 1.0); }`;
+precision mediump float; in vec3 v_col; in float v_fog; uniform vec3 u_hazeCol; out vec4 o;
+void main() { o = vec4(mix(v_col, u_hazeCol, v_fog), 1.0); }`;
 
 function compile(gl: WebGL2RenderingContext, vsrc: string, fsrc: string): WebGLProgram {
   const p = gl.createProgram()!;
@@ -228,6 +251,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   private demTex: WebGLTexture | null = null;
   private demDirty = false;
   private ex = 1;
+  private relief = 1;
   private mpm = 0;
   private matrix: number[] | null = null;
   /** Time (ms) the last setData took to build the instance buffer (measurements). */
@@ -324,6 +348,14 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Raise scale with the view's 3D-ness (0 = top view: not drawn, 1 = full). */
+  setRelief(k: number): void {
+    const v = Math.min(1, Math.max(0, k));
+    if (v === this.relief) return;
+    this.relief = v;
+    this.map?.triggerRepaint();
+  }
+
   get count(): number {
     return this.inst.n;
   }
@@ -333,7 +365,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   pick(x: number, y: number): string | null {
     const m = this.matrix;
     const canvas = this.map?.getCanvas();
-    if (!m || !canvas || !this.visible || !this.inst.n) return null;
+    if (!m || !canvas || !this.visible || !this.inst.n || this.relief <= 0) return null;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const { data, centre, ref, n } = this.inst;
@@ -345,7 +377,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
       const cx = centre[i * 2];
       const cy = centre[i * 2 + 1];
       const g = this.dem ? sampleDemMerc(this.dem, cx, cy) * this.ex : 0;
-      const z = (g + Math.max(data[o + 6], minTop)) * this.mpm;
+      const z = (g + Math.max(data[o + 6], minTop) * this.relief) * this.mpm;
       const s: [number, number][] = [];
       for (let c = 0; c < 3; c++) {
         const q = projectMerc(m, [data[o + c * 2] + ref[0], data[o + c * 2 + 1] + ref[1], z], w, h);
@@ -364,7 +396,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, args: unknown): void {
     const g = this.gl;
-    if (!g || !this.prog || !this.visible || !this.inst.n) return;
+    if (!g || !this.prog || !this.visible || !this.inst.n || this.relief <= 0) return;
     const a = args as { defaultProjectionData?: { mainMatrix?: ArrayLike<number> }; matrix?: ArrayLike<number> };
     const M = a?.defaultProjectionData?.mainMatrix ?? a?.matrix ?? (Array.isArray(args) ? (args as number[]) : null);
     if (!M || M.length !== 16) return;
@@ -400,6 +432,10 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     g.uniform3fv(u("u_on"), this.colors.on);
     g.uniform3fv(u("u_dim"), this.colors.dim);
     g.uniform3fv(u("u_sun"), SUN);
+    g.uniform1f(u("u_k"), this.relief);
+    const haze = this.map ? hazeOf(this.map, M) : null;
+    g.uniform3f(u("u_haze"), haze ? haze.near : 1e30, haze ? haze.far : 2e30, haze ? HAZE_MAX : 0);
+    g.uniform3fv(u("u_hazeCol"), HAZE_RGB);
     if (relief) {
       const dem = this.dem!;
       const n = demScale(dem);
@@ -419,6 +455,15 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     g.bindVertexArray(null);
     if (relief) g.bindTexture(g.TEXTURE_2D, null);
     g.enable(g.BLEND);
+  }
+}
+
+function hazeOf(map: maplibregl.Map, M: ArrayLike<number>): { near: number; far: number } | null {
+  try {
+    const c = centreMerc(map);
+    return hazeRange(M, c.xy, c.z);
+  } catch {
+    return null;
   }
 }
 

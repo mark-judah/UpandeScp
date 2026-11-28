@@ -137,6 +137,35 @@ describe("FieldLatticeLayer on terrain", () => {
     expect(after.some((c) => c[0] === "disable" && c[1] === "DEPTH_TEST")).toBe(true);
   });
 
+  it("exaggeration eased to 0 (the top view) draws flat with the DEM kept; back up, no re-upload", () => {
+    const f = setup();
+    const flat = frame(f);
+    f.layer.setTerrain(DEM, 1);
+    const relief = frame(f);
+    f.layer.setTerrain(DEM, 0);
+    expect(f.layer.renderingMode).toBe("2d");
+    expect(programsUsed(frame(f))).toEqual(programsUsed(flat));
+    f.calls.length = 0;
+    f.layer.setTerrain(DEM, 0.5);
+    expect(f.calls.filter((c) => c[0] === "texImage2D")).toHaveLength(0); // same DEM: no re-upload
+    expect(f.layer.renderingMode).toBe("3d");
+    expect(programsUsed(frame(f))).toEqual(programsUsed(relief));
+  });
+
+  it("outlines are a light warm grey that fades by on-screen size and into the haze", () => {
+    const f = setup();
+    f.layer.setTerrain(DEM, 1);
+    const calls = frame(f);
+    const col = calls.filter((c) => String(c[1]).endsWith(":u_col"));
+    expect(col.length).toBeGreaterThan(0);
+    for (const c of col) {
+      expect(c[2] as number).toBeGreaterThan(0.3); // not ink-black
+      expect(c[5] as number).toBeLessThanOrEqual(0.34);
+    }
+    expect(f.sources.filter((s) => s.includes("sizeFade(") && s.includes("v_a =")).length).toBeGreaterThanOrEqual(4);
+    expect(calls.some((c) => String(c[1]).endsWith(":u_pxk"))).toBe(true);
+  });
+
   it("a DEM given before the layer is on the map is uploaded when it is added", () => {
     const f = fakeGl();
     const layer = new FieldLatticeLayer(15);

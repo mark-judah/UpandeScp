@@ -23,6 +23,10 @@ export const HEXA_LINE_ZOOM = 16.5;
 export const POINT_ZOOM = 14;
 /** The same unscouted tone the trees and the legend use (pest-colour UNSCOUTED_TONE). */
 export const UNSCOUTED_TRI = "#7c8b6a";
+/** Lattice outlines: a warm grey, light (matches FieldLatticeLayer's LINE_RGB and alphas). */
+export const LINE_GREY = "#6e695d";
+export const TRI_LINE_OPACITY = 0.2;
+export const HEXA_LINE_OPACITY = 0.34;
 
 export const FG_LAYERS = ["fg-tri-fill", "fg-tri-line", "fg-hexa-line", "fg-pts", "blocks-heat", "blocks-heat-tri"] as const;
 
@@ -107,7 +111,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         type: "line",
         source: "fg-tri",
         minzoom: TRI_LINE_ZOOM - FADE_DZ,
-        paint: { "line-color": "#2a2a26", "line-width": 0.5, "line-opacity": fadeIn(TRI_LINE_ZOOM, 0.35) as never },
+        paint: { "line-color": LINE_GREY, "line-width": 0.5, "line-blur": 0.4, "line-opacity": fadeIn(TRI_LINE_ZOOM, TRI_LINE_OPACITY) as never },
       },
       before,
     );
@@ -120,7 +124,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         type: "line",
         source: "fg-hexa",
         minzoom: HEXA_LINE_ZOOM - FADE_DZ,
-        paint: { "line-color": "#2a2a26", "line-width": 1, "line-opacity": fadeIn(HEXA_LINE_ZOOM, 0.55) as never },
+        paint: { "line-color": LINE_GREY, "line-width": 0.8, "line-blur": 0.4, "line-opacity": fadeIn(HEXA_LINE_ZOOM, HEXA_LINE_OPACITY) as never },
       },
       before,
     );
@@ -225,7 +229,7 @@ export function setFieldTriZoom(map: maplibregl.Map, triZoom: number): void {
   }
   if (map.getLayer("fg-tri-line")) {
     map.setLayerZoomRange("fg-tri-line", lineZoom - FADE_DZ, 24);
-    map.setPaintProperty("fg-tri-line", "line-opacity", fadeIn(lineZoom, 0.35) as never);
+    map.setPaintProperty("fg-tri-line", "line-opacity", fadeIn(lineZoom, TRI_LINE_OPACITY) as never);
   }
   if (map.getLayer("blocks-heat-tri")) map.setPaintProperty("blocks-heat-tri", "fill-opacity", heatTriOpacity(triZoom) as never);
 }
@@ -313,7 +317,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       filter: isTri,
       minzoom: lineZoom - FADE_DZ,
       layout: vis(visible.tri),
-      paint: { "line-color": "#2a2a26", "line-width": 0.5, "line-opacity": fadeIn(lineZoom, 0.35) as never },
+      paint: { "line-color": LINE_GREY, "line-width": 0.5, "line-blur": 0.4, "line-opacity": fadeIn(lineZoom, TRI_LINE_OPACITY) as never },
     },
     before,
   );
@@ -325,7 +329,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       filter: isHexa,
       minzoom: HEXA_LINE_ZOOM - FADE_DZ,
       layout: vis(visible.hexa),
-      paint: { "line-color": "#2a2a26", "line-width": 1, "line-opacity": fadeIn(HEXA_LINE_ZOOM, 0.55) as never },
+      paint: { "line-color": LINE_GREY, "line-width": 0.8, "line-blur": 0.4, "line-opacity": fadeIn(HEXA_LINE_ZOOM, HEXA_LINE_OPACITY) as never },
     },
     before,
   );

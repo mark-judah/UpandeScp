@@ -57,6 +57,7 @@ import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
 import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, type TriadItem } from "../maps/ScoutedTriadsLayer";
+import { easeViewMode, setSoftHillshade, setTerrainExaggeration } from "../maps/soft-view";
 import { entryPoint } from "@/lib/unit-key";
 import { pickPin } from "../maps/pins-geometry";
 import { DEFAULT_EXAGGERATION, buildHexa3d } from "./hexa-3d";
@@ -760,9 +761,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   // DEM) and drapes everything on it — block outlines, edge pieces and extrusions natively, the
   // instanced lattice by sampling the same DEM per vertex in its shader (one continuous net), pins
   // by sampling it on the CPU — so nothing floats or sinks. The exaggeration pill drives the terrain
-  // and the lattice alike. The top view (2D) stays flat, without terrain. The map keeps opening
-  // framed on the farm (openBounds above).
-  const hexa3d = !topView && (fieldIndex?.triads ?? 0) > 0;
+  // and the lattice alike. The top view (2D) is the same scene with the relief eased to flat
+  // (soft-view easeViewMode): terrain, DEM and layers stay, so the switch never flashes or jumps.
+  // The map keeps opening framed on the farm (openBounds above).
+  const hexa3d = !topView && hexaFarm;
+  /** The view's 3D-ness (0 top view … 1 tilted), eased by the top-view switch. */
+  const reliefRef = useRef(topView ? 0 : 1);
   // Dev switches (hexa 3D): raised triads / pins (and the string between them) / pulse. Per viewer.
   const [dev, setDev] = useState<DevSwitches>(loadDevSwitches);
   const setDevSwitch = (k: keyof DevSwitches, v: boolean) =>
@@ -781,15 +785,17 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   }, [blocks, farmKey]);
   // The farm's DEM, fetched the first time its 3D view shows (a dozen tiles), kept afterwards.
   useEffect(() => {
-    if (!hexa3d || !farmBox || dem?.farm === farmKey) return;
+    if (!hexaFarm || !farmBox || dem?.farm === farmKey) return;
     let alive = true;
     loadFarmDem(farmBox).then((grid) => alive && setDem({ farm: farmKey, grid }));
     return () => {
       alive = false;
     };
-  }, [hexa3d, farmBox, farmKey, dem?.farm]);
+  }, [hexaFarm, farmBox, farmKey, dem?.farm]);
   const grid = dem && dem.farm === farmKey ? dem.grid : null;
-  const terrainOn = hexa3d && !!grid;
+  const terrainOn = hexaFarm && !!grid;
+  const reliefGridRef = useRef<DemGrid | null>(null);
+  reliefGridRef.current = terrainOn ? grid : null;
   const triadsRef = useRef<ScoutedTriadsLayer | null>(null);
   const loadedBlocks = farmLoad?.done ?? -1; // re-run as each chunk of the farm arrives
   useEffect(() => {
@@ -798,16 +804,22 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     if (terrainOn) {
       if (!map.getSource(TERRAIN_SOURCE))
         map.addSource(TERRAIN_SOURCE, { type: "raster-dem", tiles: [TERRARIUM_URL], encoding: "terrarium", tileSize: 256, maxzoom: DEM_ZOOM });
-      map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: ex });
-    } else if (map.getTerrain?.()) map.setTerrain(null);
-    latticeRef.current?.setTerrain(terrainOn ? grid : null, ex);
-    triadsRef.current?.setTerrain(terrainOn ? grid : null, ex);
+      const e = ex * reliefRef.current;
+      if (!map.getTerrain?.()) map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: e });
+      else setTerrainExaggeration(map, e);
+      setSoftHillshade(map, true, { tiles: TERRARIUM_URL, maxzoom: DEM_ZOOM, beforeId: "blocks-fill" });
+    } else {
+      if (map.getTerrain?.()) map.setTerrain(null);
+      setSoftHillshade(map, false, { tiles: TERRARIUM_URL, maxzoom: DEM_ZOOM });
+    }
+    latticeRef.current?.setTerrain(terrainOn ? grid : null, ex * reliefRef.current);
+    triadsRef.current?.setTerrain(terrainOn ? grid : null, ex * reliefRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrainOn, grid, ex, mapReady, fieldIndex]);
 
   const findingFilter = view.findingFilter;
   const h3d = useMemo(() => {
-    if (!hexa3d || !data?.entries?.length) return null;
+    if (!hexaFarm || !data?.entries?.length) return null;
     return buildHexa3d({
       entries: data.entries,
       field: farmFieldRef.current,
@@ -818,7 +830,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexa3d, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks]);
+  }, [hexaFarm, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks]);
   const pinsRef = useRef<ScoutPinsLayer | null>(null);
   useEffect(() => {
     const map = mapRef.current;
@@ -835,7 +847,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     // legend) already narrows h3d to their triads and shades its colour, so no dimming here.
     if (!triadsRef.current || !map.getLayer(SCOUTED_TRIADS_LAYER_ID)) {
       triadsRef.current = new ScoutedTriadsLayer();
-      triadsRef.current.setTerrain(grid, ex);
+      triadsRef.current.setTerrain(grid, ex * reliefRef.current);
+      triadsRef.current.setRelief(reliefRef.current);
       map.addLayer(triadsRef.current, belowStations(map));
     }
     const items: TriadItem[] = [];
@@ -852,6 +865,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     // SCOUTED-TRIADS (end)
     if (!pinsRef.current || !map.getLayer(SCOUT_PINS_LAYER_ID)) {
       pinsRef.current = new ScoutPinsLayer(prefersReducedMotion());
+      pinsRef.current.setRelief(reliefRef.current);
       map.addLayer(pinsRef.current, belowStations(map));
     }
     // Pins off => no string either (setVisible hides both); pulse off => static strings, no frame loop.
@@ -859,7 +873,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     // A picked scout always shows their own path and moving marker, whatever the dev switches say.
     const mine = !!stationScout;
     pinsRef.current.setVisible(dev.pins || mine);
-    (pinsRef.current as { setMover?: (on: boolean) => void }).setMover?.(dev.mover || mine);
+    pinsRef.current.setMover(dev.mover || mine);
   }, [h3d, mapReady, dev, stationScout]);
   // Pick a scout: ease (800 ms) to the box of their stations; clear: ease back to the farm. The
   // map's max bounds (1 km around the farm) clamp the flight.
@@ -1057,11 +1071,31 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     if (openStationId && !stationById.has(openStationId)) setOpenStationId(null);
   }, [openStationId, stationById]);
 
-  // Top view: level the map to a plan (pitch 0) and back to the 3D tilt.
+  // Top view: level the map to a plan (pitch 0) and back to the 3D tilt, the relief (terrain, the
+  // lattice's drape, the raised triads and pins) easing with the pitch on one clock. The map opens
+  // at its pitch already: nothing to ease on the first run.
+  const viewEasedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    map.easeTo({ pitch: topView ? 0 : 60, bearing: 0, duration: 500 });
+    if (!viewEasedRef.current) {
+      viewEasedRef.current = true;
+      return;
+    }
+    return easeViewMode(map, {
+      to3d: !topView,
+      exaggeration: DEFAULT_EXAGGERATION,
+      from: reliefRef.current,
+      reducedMotion: prefersReducedMotion(),
+      onFrame: (k) => {
+        reliefRef.current = k;
+        const g = reliefGridRef.current;
+        latticeRef.current?.setTerrain(g, DEFAULT_EXAGGERATION * k);
+        triadsRef.current?.setTerrain(g, DEFAULT_EXAGGERATION * k);
+        triadsRef.current?.setRelief(k);
+        pinsRef.current?.setRelief(k);
+      },
+    });
   }, [topView, mapReady]);
 
   // Patch outlines (red), patch / area pins (purple, dashed) and the area being

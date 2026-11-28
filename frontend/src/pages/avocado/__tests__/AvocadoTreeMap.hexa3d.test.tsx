@@ -67,6 +67,9 @@ function fakeMap() {
     flyTo: vi.fn(),
     jumpTo: vi.fn(),
     easeTo: vi.fn(),
+    triggerRepaint: () => {},
+    getBearing: () => 0,
+    getPitch: () => 60,
     getCenter: () => ({ lng: 36.67, lat: 0.04 }),
     getZoom: () => 17,
     getCanvas: () => ({ style: {}, clientWidth: 1200, clientHeight: 700 }),
@@ -104,11 +107,15 @@ vi.mock("../../maps/ScoutPinsLayer", () => ({
     setMover(on: boolean) {
       pins.pulse.push(on);
     }
+    setRelief(k: number) {
+      relief.pins.push(k);
+    }
     projectedPins() {
       return [];
     }
   },
 }));
+const relief = vi.hoisted(() => ({ tri: [] as number[], pins: [] as number[] }));
 const tri3 = vi.hoisted(() => ({
   data: [] as Array<Array<{ key: string; ring: [number, number][]; raiseM: number; scout: string }>>,
   visible: [] as boolean[],
@@ -129,6 +136,9 @@ vi.mock("../../maps/ScoutedTriadsLayer", () => ({
       tri3.color.push(c);
     }
     setHighlight() {}
+    setRelief(k: number) {
+      relief.tri.push(k);
+    }
     setTerrain(dem: unknown, ex: number) {
       tri3.terrain.push([dem, ex]);
     }
@@ -250,6 +260,8 @@ beforeEach(() => {
   tri3.visible.length = 0;
   tri3.color.length = 0;
   tri3.terrain.length = 0;
+  relief.tri.length = 0;
+  relief.pins.length = 0;
   try {
     window.localStorage.clear();
   } catch {
@@ -362,15 +374,28 @@ describe("hexa 3D on the block scouting map", () => {
     expect(screen.queryByText(/Ground height unavailable/)).toBeNull();
   });
 
-  it("the top view (2D) is unchanged: no relief, no columns, no pins layer", async () => {
+  it("the top view (2D) eases the relief flat and back: terrain and layers stay, nothing is re-added", async () => {
     const user = userEvent.setup();
     await renderMap();
+    await waitFor(() => expect(MAP.layers.has("scout-pins")).toBe(true));
+    const terrainCalls = MAP.terrainCalls.length;
+    const triLayer = MAP.layers.get("scouted-triads-3d");
     await user.click(screen.getByRole("button", { name: /Layers/ }));
     await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
-    await waitFor(() => expect(lastRelief()?.[0]).toBeNull());
-    expect(MAP.terrain).toBeNull(); // no terrain in 2D
-    expect(MAP.layers.has("scouted-triads-3d")).toBe(false);
-    expect(MAP.layers.has("scout-pins")).toBe(false);
+    await waitFor(() => expect(lastRelief()?.[1]).toBe(0), { timeout: 3000 });
+    expect(lastRelief()?.[0]).toBe(DEM); // the drape keeps its DEM, flat
+    expect(MAP.terrain).toMatchObject({ source: "terrain-dem", exaggeration: 0 }); // kept, flattened
+    expect(MAP.terrainCalls.length).toBe(terrainCalls); // never removed or re-set
+    expect(relief.tri.at(-1)).toBe(0);
+    expect(relief.pins.at(-1)).toBe(0);
+    expect(MAP.jumpTo).toHaveBeenLastCalledWith(expect.objectContaining({ pitch: 0 }));
     expect(screen.queryByTestId("dev-switches")).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
+    await waitFor(() => expect(lastRelief()?.[1]).toBe(1), { timeout: 3000 });
+    expect(MAP.terrain).toMatchObject({ exaggeration: 1 });
+    expect(MAP.terrainCalls.length).toBe(terrainCalls);
+    expect(MAP.layers.get("scouted-triads-3d")).toBe(triLayer); // the same layer throughout
+    expect(relief.pins.at(-1)).toBe(1);
+    expect(MAP.jumpTo).toHaveBeenLastCalledWith(expect.objectContaining({ pitch: 60 }));
   });
 });

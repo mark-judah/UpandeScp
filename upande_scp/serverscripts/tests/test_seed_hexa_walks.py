@@ -1,6 +1,6 @@
 """Seeded scout walks over a Hexa/Triad block (Hexa 3D map demo data).
 
-The fixture is a `_Test` farm with one block of Hexas (5 m side, two Triads each),
+The fixture is a `_Test` farm with one block of Hexas (5 m side, six Triads each),
 so nothing touches the real Endebess blocks.
 
 Run: bench --site <site> run-tests --module upande_scp.serverscripts.tests.test_seed_hexa_walks
@@ -24,9 +24,9 @@ M_LAT = 111_320.0
 
 
 def _hexa_polygons(cx, cy):
-	"""Two triad triangles of a hexagon centred (cx, cy) in metres."""
+	"""The six triad triangles of a flat-top hexagon centred (cx, cy) in metres."""
 	verts = [(cx + SIDE * math.cos(math.radians(60 * k)), cy + SIDE * math.sin(math.radians(60 * k))) for k in range(6)]
-	return [[(cx, cy), verts[k], verts[k + 1]] for k in (0, 1)]
+	return [[(cx, cy), verts[k], verts[(k + 1) % 6]] for k in range(6)]
 
 
 def _lnglat(x, y):
@@ -68,12 +68,12 @@ class TestSeedHexaWalks(unittest.TestCase):
 	def _seed(self):
 		self.triads = {}  # name -> (hexa bed, Polygon)
 		self.hexas = []
-		w, dy = math.sqrt(3) * SIDE, 1.5 * SIDE
+		dx, h = 1.5 * SIDE, math.sqrt(3) * SIDE
 		n = 0
 		for r in range(4):
 			for c in range(5):
 				n += 1
-				cx, cy = c * w + (w / 2 if r % 2 else 0), r * dy
+				cx, cy = c * dx, r * h + (h / 2 if c % 2 else 0)
 				bed = f"{self.block} - Hexa {n}"
 				frappe.get_doc(
 					{"doctype": "Bed", "name": bed, "greenhouse": self.block, "unit_type": "Hexa", "bed": n, "farm": self.farm}
@@ -171,7 +171,7 @@ class TestSeedHexaWalks(unittest.TestCase):
 		with_finding = frappe.db.count("Pests Scouting Entry", {"parent": ("in", names)}) + frappe.db.count(
 			"Diseases Scouting Entry", {"parent": ("in", names)}
 		)
-		self.assertTrue(0.1 < with_finding / len(names) < 0.6, with_finding / len(names))
+		self.assertTrue(0.03 < with_finding / len(names) < 0.7, with_finding / len(names))
 
 	def test_purge_removes_everything(self):
 		S.run(farm=TEST_FARM, scouts=2, days=2, per_walk=8, seed=7)
@@ -183,5 +183,7 @@ class TestSeedHexaWalks(unittest.TestCase):
 		self.assertTrue(frappe.db.exists("Employee", {"employee_name": ("like", "Hexa3D Seed Scout%")}))
 		self.assertEqual(S.purge(farm=TEST_FARM), n)
 		self.assertEqual(self._entries(), [])
-		self.assertFalse(frappe.db.exists("Employee", {"employee_name": ("like", "Hexa3D Seed Scout%")}))
+		# seed Employees go once they have no seed entries anywhere (another farm's seed may keep them)
+		for emp in frappe.get_all("Employee", filters={"employee_name": ("like", "Hexa3D Seed Scout%")}, pluck="name"):
+			self.assertTrue(frappe.db.exists("Scouting Entry", {"scouts_name": emp}), emp)
 		self.assertEqual(S.purge(farm=TEST_FARM), 0)

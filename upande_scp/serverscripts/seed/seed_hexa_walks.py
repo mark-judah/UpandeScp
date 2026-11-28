@@ -3,20 +3,23 @@
     bench --site kaitet.local execute upande_scp.serverscripts.seed.seed_hexa_walks.run
     bench --site kaitet.local execute upande_scp.serverscripts.seed.seed_hexa_walks.purge
 
-`run` creates seed Employees named "Hexa3D Seed Scout <n>" (the purge tag, raw-inserted) and, per
-scout per day, a morning and an afternoon walk: a random walk over neighbouring
-hexas (one step = an adjacent hexa) with one Coffee Scouting Entry per step,
-latitude/longitude inside a Triad of the stepped-on hexa. About 30 % of entries carry
-a pest or disease finding drawn from the Coffee Pest Filter / Disease Filter rows.
-Entries are written straight to the tables (no doc events, so no cumulative-alert
-jobs fire) and the scouting caches are invalidated afterwards. `purge` removes the
-entries and the seed Employees in one call.
+`run` creates seed Employees named "Hexa3D Seed Scout <n>" (the purge tag, raw-inserted) and
+walks them over a handful of blocks (M2, Geisha 3, J2, A7 by name, else the first blocks that
+have Hexa units). A walk moves triad -> ADJACENT triad (shared edge, crossing into the next
+hexa), self-avoiding, holding a heading so the route sweeps the block boustrophedon-style with
+some jitter; it only re-treads triads when boxed in. 20-60 s between entries, GPS inside the
+triad. Each scout owns their own block(s) and starting area and works about three days in
+four, in a morning and an afternoon session (a long break between). Findings come from the
+Coffee Pest Filter / Disease Filter rows: sparse, with a few spatially clustered hot spots.
+Entries are written straight to the tables (no doc events, so no cumulative-alert jobs fire)
+and the scouting caches are invalidated afterwards. `purge` removes the entries and the seed
+Employees in one call.
 """
 
 import json
 import math
 import random
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, timedelta
 
 import frappe
@@ -26,9 +29,12 @@ CROP = "Coffee"
 EMP_PREFIX = "Hexa3D Seed Scout"
 M_LAT = 111_320.0
 MIN_HEXAS = 10
-FINDING_RATE = 0.30
-NEIGHBOUR_FACTOR = 1.25  # x the median nearest-hexa distance
-SESSIONS = ((7 * 60, 60), (13 * 60, 60))  # (earliest start minute, start spread) — morning, afternoon
+DEFAULT_BLOCKS = ("M2", "Geisha 3", "J2", "A7")
+BASE_RATE = 0.04  # chance of a finding away from any hot spot
+HOT_RATE = 0.65  # extra chance at a hot spot's centre
+STEP_SECONDS = (20, 60)
+SESSIONS = ((7 * 60, 60), (13 * 60, 60))  # (earliest start minute, start spread) - morning, afternoon
+_KEY = 1e7  # vertex rounding for edge matching (~1 cm)
 
 
 def _ring(geojson):
@@ -44,6 +50,18 @@ def _ring(geojson):
 def _blocks(farm, blocks, max_blocks):
 	if blocks:
 		return list(blocks)
+	have = frappe.db.sql(
+		"""select distinct t.block, w.warehouse_name from `tabTriad` t
+		left join `tabWarehouse` w on w.name = t.block where t.farm = %s""",
+		farm,
+	)
+	by_label = {}
+	for name, label in have:
+		by_label[(label or "").strip().lower()] = name
+		by_label[(name or "").strip().lower()] = name
+	picked = [by_label[w.lower()] for w in DEFAULT_BLOCKS if w.lower() in by_label]
+	if picked:
+		return picked
 	rows = frappe.db.sql(
 		"""select greenhouse, count(*) n from `tabBed`
 		where farm=%s and unit_type='Hexa' group by greenhouse having n >= %s order by n, greenhouse limit %s""",
@@ -53,42 +71,185 @@ def _blocks(farm, blocks, max_blocks):
 
 
 def _block_map(block):
-	"""{hexa: [Polygon, ...]} for the block's Triads, plus hexa centres and neighbours."""
+	"""Triad graph of a block: nodes with centroids (metres), shared-edge neighbours, largest component."""
 	rows = frappe.get_all("Triad", filters={"block": block}, fields=["name", "row", "geojson"], limit_page_length=0)
-	triads = defaultdict(list)
+	nodes = []  # (name, hexa, Polygon, vertex keys)
 	for r in rows:
 		ring = _ring(r.geojson)
 		if len(ring) >= 4 and r.row:
-			triads[r.row].append((r.name, Polygon(ring)))
-	hexas = sorted(triads)
-	if not hexas:
+			nodes.append((r.name, r.row, Polygon(ring), [(round(x * _KEY), round(y * _KEY)) for x, y in ring]))
+	if not nodes:
 		return None
-	lat0 = sum(p.centroid.y for h in hexas for _, p in triads[h]) / sum(len(triads[h]) for h in hexas)
+	lat0 = sum(n[2].centroid.y for n in nodes) / len(nodes)
 	kx = M_LAT * math.cos(math.radians(lat0))
-	pts = []
-	for h in hexas:
-		cs = [p.centroid for _, p in triads[h]]
-		pts.append((sum(c.x for c in cs) / len(cs) * kx, sum(c.y for c in cs) / len(cs) * M_LAT))
-	neighbours = {h: [] for h in hexas}
-	if len(hexas) > 1:
-		nn = []
-		for i, (x, y) in enumerate(pts):
-			nn.append(min(math.hypot(x - u, y - v) for j, (u, v) in enumerate(pts) if j != i))
-		limit = sorted(nn)[len(nn) // 2] * NEIGHBOUR_FACTOR
-		for i, (x, y) in enumerate(pts):
-			for j, (u, v) in enumerate(pts):
-				if i != j and math.hypot(x - u, y - v) <= limit:
-					neighbours[hexas[i]].append(hexas[j])
-	return {"triads": triads, "hexas": hexas, "neighbours": neighbours}
+	xy = [(n[2].centroid.x * kx, n[2].centroid.y * M_LAT) for n in nodes]
+	edges, verts = defaultdict(list), defaultdict(list)
+	for i, n in enumerate(nodes):
+		keys = n[3]
+		for a, b in zip(keys, keys[1:]):
+			if a != b:
+				edges[(min(a, b), max(a, b))].append(i)
+		for k in set(keys):
+			verts[k].append(i)
+	nbrs = [set() for _ in nodes]
+	for members in edges.values():
+		for i in members:
+			nbrs[i].update(j for j in members if j != i)
+	for i, n in enumerate(nodes):  # boxed-in triads (block edge, sparse lattices) may touch at a corner
+		if len(nbrs[i]) < 2:
+			for k in set(n[3]):
+				nbrs[i].update(j for j in verts[k] if j != i)
+				for j in verts[k]:
+					if j != i and len(nbrs[j]) < 2:
+						nbrs[j].add(i)
+	seen, best = set(), []
+	for s in range(len(nodes)):
+		if s in seen:
+			continue
+		comp, q = [s], deque([s])
+		seen.add(s)
+		while q:
+			for j in nbrs[q.popleft()]:
+				if j not in seen:
+					seen.add(j)
+					comp.append(j)
+					q.append(j)
+		if len(comp) > len(best):
+			best = comp
+	hops = sorted(
+		math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]) for i in range(0, len(nodes), max(1, len(nodes) // 300)) for j in nbrs[i]
+	)
+	spacing = hops[len(hops) // 2] if hops else 3.0
+	return {"nodes": nodes, "xy": xy, "nbrs": [sorted(s) for s in nbrs], "component": best, "spacing": max(spacing, 0.5)}
 
 
 def _point_in(poly, rng):
+	c = poly.centroid
 	minx, miny, maxx, maxy = poly.bounds
-	for _ in range(60):
-		p = Point(rng.uniform(minx, maxx), rng.uniform(miny, maxy))
+	for _ in range(40):
+		p = Point(c.x + rng.uniform(-0.3, 0.3) * (maxx - minx), c.y + rng.uniform(-0.3, 0.3) * (maxy - miny))
 		if poly.contains(p):
 			return p
 	return poly.representative_point()
+
+
+def _unit(dx, dy):
+	n = math.hypot(dx, dy) or 1.0
+	return dx / n, dy / n
+
+
+class _Walker:
+	"""One scout's persistent position and heading in one block; `visited` is shared by all scouts."""
+
+	def __init__(self, bm, visited, rng):
+		self.bm, self.visited, self.rng = bm, visited, rng
+		self.cur = None
+		self.heading = (1.0, 0.0)
+		self.side = 1
+
+	def _free(self, i):
+		return self.visited[i] == 0
+
+	def _escape(self, src):
+		"""Shortest path (excluding src) to the nearest unvisited triad, or []."""
+		prev, q = {src: None}, deque([src])
+		while q and len(prev) < 4000:
+			i = q.popleft()
+			for j in self.bm["nbrs"][i]:
+				if j in prev:
+					continue
+				prev[j] = i
+				if self._free(j):
+					path = [j]
+					while prev[path[-1]] != src:
+						path.append(prev[path[-1]])
+					return path[::-1]
+				q.append(j)
+		return []
+
+	def start(self, taken):
+		"""Begin a session: continue from the last position, else far from the other scouts."""
+		comp = [i for i in self.bm["component"] if self._free(i)]
+		if self.cur is not None:
+			path = self._escape(self.cur) if not self._free(self.cur) else [self.cur]
+			if path:
+				self.cur = path[-1]
+				return self.cur
+		if not comp:
+			return None
+		cands = [self.rng.choice(comp) for _ in range(24)]
+		xy = self.bm["xy"]
+		self.cur = max(cands, key=lambda i: min([math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]) for j in taken] or [0]))
+		a = self.rng.uniform(0, 2 * math.pi)
+		self.heading = (math.cos(a), math.sin(a))
+		return self.cur
+
+	def _pick(self, direction, floor):
+		xy, rng = self.bm["xy"], self.rng
+		best, best_s = None, None
+		cx, cy = xy[self.cur]
+		for j in self.bm["nbrs"][self.cur]:
+			if not self._free(j):
+				continue
+			d = _unit(xy[j][0] - cx, xy[j][1] - cy)
+			dot = d[0] * direction[0] + d[1] * direction[1]
+			if dot < floor:
+				continue
+			s = dot + rng.gauss(0, 0.3)
+			if best_s is None or s > best_s:
+				best, best_s = j, s
+		return best
+
+	def step(self):
+		"""Next triad(s) of the walk: normally one adjacent unvisited triad ahead; at a row end a
+		sideways shift (then back the other way); when boxed in, the shortest path to fresh ground."""
+		hx, hy = self.heading
+		nxt = self._pick(self.heading, 0.15)
+		if nxt is not None:
+			self._move(nxt)
+			return [nxt]
+		for _ in range(2):  # try the other side if the first is blocked
+			side = (-hy, hx) if self.side > 0 else (hy, -hx)
+			j = self._pick(side, 0.15)
+			if j is not None:
+				self._move(j)
+				out = [j]
+				k = self._pick(side, 0.15)  # a second shift keeps successive rows apart
+				if k is not None:
+					self._move(k)
+					out.append(k)
+				self.heading = (-hx, -hy)
+				return out
+			self.side = -self.side
+		path = self._escape(self.cur)
+		for j in path:
+			self._move(j)
+		if path and self.rng.random() < 0.5:
+			self.heading = (-hx, -hy)
+		return path
+
+	def _move(self, i):
+		self.visited[i] += 1
+		self.cur = i
+
+
+def _hotspots(bm, rng):
+	"""A few hot-spot centres per block, each with a favoured finding index and an intensity."""
+	comp = bm["component"]
+	n = max(2, len(comp) // 500)
+	return [(rng.choice(comp), rng.uniform(0.6, 1.0), rng.random()) for _ in range(n)]
+
+
+def _intensity(bm, hot, i):
+	x, y = bm["xy"][i]
+	sigma = 5 * bm["spacing"]
+	best, pick = 0.0, None
+	for c, amp, tag in hot:
+		cx, cy = bm["xy"][c]
+		v = amp * math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * sigma * sigma))
+		if v > best:
+			best, pick = v, tag
+	return best, pick
 
 
 def _catalogue():
@@ -136,37 +297,59 @@ def _write(doc):
 		child.db_insert()
 
 
-def run(farm="Endebess", scouts=3, days=5, per_walk=40, seed=7, blocks=None, max_blocks=3):
+def run(farm="Endebess", scouts=3, days=5, per_walk=60, seed=7, blocks=None, max_blocks=4):
 	"""Seed Coffee walks; returns counts. Dates end today; times are daytime."""
 	rng = random.Random(seed)
 	chosen = _blocks(farm, blocks, max_blocks)
-	maps = {b: m for b in chosen if (m := _block_map(b))}
+	maps = {}
+	for b in chosen:
+		bm = _block_map(b)
+		if bm and bm["component"]:
+			maps[b] = bm
 	if not maps:
 		frappe.throw(f"No block of {farm} has Hexa/Triad units to walk.")
-	company = frappe.db.get_value("Warehouse", next(iter(maps)), "company") or frappe.db.get_value("Farm", farm, "company")
-	emps = _employees(int(scouts), company)
-	pests, diseases = _catalogue()
-	sections = frappe.get_all("Plant Section", pluck="name") or [None]
 	order = list(maps)
+	company = frappe.db.get_value("Warehouse", order[0], "company") or frappe.db.get_value("Farm", farm, "company")
+	scouts = int(scouts)
+	emps = _employees(scouts, company)
+	pests, diseases = _catalogue()
+	findings = [("pest", p) for p in pests] + [("disease", d) for d in diseases]
+	sections = frappe.get_all("Plant Section", pluck="name") or [None]
 	today = date.today()
-	made = {"entries": 0, "walks": 0, "pest_rows": 0, "disease_rows": 0, "blocks": list(maps), "employees": emps}
+	made = {"entries": 0, "walks": 0, "pest_rows": 0, "disease_rows": 0, "blocks": order, "employees": emps}
+	visited = {b: defaultdict(int) for b in order}
+	hot = {b: _hotspots(maps[b], rng) for b in order}
+	# each scout owns blocks[si::scouts]; with fewer blocks than scouts they share, from different starts
+	own = [order[si::scouts] if len(order) >= scouts else [order[si % len(order)]] for si in range(scouts)]
+	walkers, starts = {}, {b: [] for b in order}
 	last_doc_by_day = {}
 
 	for d in range(int(days)):
 		day = today - timedelta(days=int(days) - 1 - d)
 		for si, emp in enumerate(emps):
-			block = order[(si + d) % len(order)]
+			if int(days) >= 4 and (d + si) % 4 == 3:  # a day off: about three days in four
+				continue
+			block = own[si][d % len(own[si])]
 			bm = maps[block]
+			w = walkers.setdefault((si, block), _Walker(bm, visited[block], rng))
 			for start_min, spread in SESSIONS:
-				minute = start_min + rng.randrange(spread)
-				hexa = rng.choice(bm["hexas"])
+				node = w.start(starts[block])
+				if node is None:
+					continue
+				starts[block].append(node)
 				made["walks"] += 1
-				for k in range(int(per_walk)):
+				sec = (start_min + rng.randrange(spread)) * 60 + rng.randrange(60)
+				seq = [node]
+				visited[block][node] += 1
+				while len(seq) < int(per_walk):
+					got = w.step()
+					if not got:
+						break
+					seq.extend(got)
+				for k, i in enumerate(seq[: int(per_walk)]):
 					if k:
-						options = bm["neighbours"][hexa] or bm["hexas"]
-						hexa = rng.choice(options)
-						minute += rng.randint(1, 4)
-					tname, tpoly = rng.choice(bm["triads"][hexa])
+						sec += rng.randint(*STEP_SECONDS)
+					tname, hexa, tpoly, _ = bm["nodes"][i]
 					p = _point_in(tpoly, rng)
 					doc = frappe.get_doc(
 						{
@@ -178,24 +361,29 @@ def run(farm="Endebess", scouts=3, days=5, per_walk=40, seed=7, blocks=None, max
 							"row": hexa,
 							"triad": tname,
 							"date_of_capture": day,
-							"time_of_capture": f"{minute // 60:02d}:{minute % 60:02d}:{rng.randrange(60):02d}",
+							"time_of_capture": f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}",
 							"latitude": f"{p.y:.7f}",
 							"longitude": f"{p.x:.7f}",
 						}
 					)
-					if rng.random() < FINDING_RATE and (pests or diseases):
-						if pests and (not diseases or rng.random() < 0.75):
-							pest, stages = rng.choice(pests)
+					level, tag = _intensity(bm, hot[block], i)
+					if findings and rng.random() < BASE_RATE + HOT_RATE * level:
+						if tag is not None and level > 0.25 and rng.random() < 0.8:
+							kind, item = findings[int(tag * len(findings)) % len(findings)]
+						else:
+							kind, item = rng.choice(findings)
+						name, stages = item
+						count = 1 + int(level * rng.uniform(2, 10))
+						if kind == "pest":
 							doc.append(
 								"pests_scouting_entry",
-								{"plant_section": rng.choice(sections), "pest": pest, "stage": rng.choice(stages), "count": rng.randint(1, 10)},
+								{"plant_section": rng.choice(sections), "pest": name, "stage": rng.choice(stages), "count": count},
 							)
 							made["pest_rows"] += 1
 						else:
-							disease, stages = rng.choice(diseases)
 							doc.append(
 								"diseases_scouting_entry",
-								{"plant_section": rng.choice(sections), "disease": disease, "stage": rng.choice(stages)},
+								{"plant_section": rng.choice(sections), "disease": name, "stage": rng.choice(stages)},
 							)
 							made["disease_rows"] += 1
 					_write(doc)

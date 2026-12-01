@@ -194,6 +194,46 @@ class TestBuild(unittest.TestCase):
 		got = {(u["farm"], u["cost_center"], u["kind"]): u["value"] for u in self.report["unattributed"]}
 		self.assertEqual(got, {("FarmA", "Store CC", "chemical"): 80.0, ("FarmA", "Main - X", "chemical"): 20.0})
 
+	def test_unattributed_says_which_material_request_and_who_issued_it(self):
+		lines = [
+			_l(stock_entry="SE-1", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=80.0,
+			   material_request="MR-1", requested_by="Jane Req", issued_by="keeper@x", issued_by_name="Kim Keeper"),
+			_l(stock_entry="SE-2", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=20.0,
+			   material_request="MR-1", requested_by="Jane Req", issued_by="keeper@x", issued_by_name="Kim Keeper"),
+			_l(stock_entry="SE-3", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=5.0,
+			   issued_by="other@x", issued_by_name="Otto"),
+		]
+		r = _build(lines)
+		top = r["unattributed"][0]
+		self.assertEqual((top["material_request"], top["requested_by"], top["issued_by_name"]), ("MR-1", "Jane Req", "Kim Keeper"))
+		self.assertAlmostEqual(top["value"], 100.0)
+		self.assertEqual(top["stock_entries"], ["SE-1", "SE-2"])
+		self.assertIsNone(r["unattributed"][1]["material_request"])
+		by_mr = {m["material_request"]: m for m in r["unattributed_by_mr"]}
+		self.assertEqual((by_mr["MR-1"]["value"], by_mr["MR-1"]["stock_entries"]), (100.0, 2))
+		self.assertEqual(by_mr[None]["value"], 5.0)
+		by_who = {m["issued_by"]: m["value"] for m in r["unattributed_by_issuer"]}
+		self.assertEqual(by_who, {"keeper@x": 100.0, "other@x": 5.0})
+		# the totals are unchanged by the breakdown
+		self.assertAlmostEqual(r["grand_total"], 105.0)
+
+	def test_foliar_by_greenhouse_lists_every_foliar_that_reached_a_house(self):
+		lines = [
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=50.0, qty=2.0),
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=30.0, qty=1.0, targets=None),
+			_l(item_code="FOL-B", item_name="Fol B", item_group="Fertilizer", amount=10.0, qty=1.0),
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=7.0, greenhouse=None),
+			_l(amount=300.0),  # a chemical: not in the foliar list
+		]
+		r = _build(lines)
+		self.assertEqual(len(r["foliar_by_greenhouse"]), 1)
+		gh = r["foliar_by_greenhouse"][0]
+		self.assertAlmostEqual(gh["value"], 90.0)  # the no-targets foliar still counts for its house
+		self.assertEqual([(i["item_code"], i["value"], i["qty"]) for i in gh["items"]], [("FOL-A", 80.0, 3.0), ("FOL-B", 10.0, 1.0)])
+
 	def test_cost_per_target_answers_what_treating_a_pest_cost(self):
 		per = {t["target"]: t for t in self.report["cost_per_target"]}
 		self.assertEqual(set(per), {"Thrips", "Botrytis"})  # Nutrition is not a pest

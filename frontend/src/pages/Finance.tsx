@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
-import { CircleSlash, Info, Split, Target, TriangleAlert } from "lucide-react";
+import { CircleSlash, Info, Leaf, Split, Target, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import {
@@ -61,6 +61,8 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
   const [data, setData] = useState<ChemicalCostReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // how the unattributed spend is broken down: by Material Request, by who issued it, or line by line
+  const [unattrBy, setUnattrBy] = useState<"request" | "issuer" | "detail">("request");
 
   useEffect(() => {
     if (view !== "target") return;
@@ -375,6 +377,59 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                 </Card>
               ))}
 
+              {!!data.foliar_by_greenhouse?.length && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Leaf className="h-4 w-4 text-emerald-600 dark:text-emerald-500" />
+                      Foliars by greenhouse
+                    </CardTitle>
+                    <CardDescription>
+                      Every foliar product that reached each greenhouse in the period, with the
+                      quantity and what it cost.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="min-w-0 p-0">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Farm</th>
+                            <th className="text-left px-3 py-2">Greenhouse</th>
+                            <th className="text-left px-3 py-2">Foliars</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.foliar_by_greenhouse.map((g) => (
+                            <tr key={`${g.farm}-${g.greenhouse}`} className="border-b last:border-0 align-top">
+                              <td className="px-3 py-2 font-medium">{g.farm}</td>
+                              <td className="px-3 py-2">{g.greenhouse}</td>
+                              <td className="px-3 py-2">
+                                <ul className="space-y-0.5">
+                                  {g.items.map((i) => (
+                                    <li key={i.item_code} className="flex justify-between gap-3 text-xs">
+                                      <span>
+                                        {i.item_name}{" "}
+                                        <span className="text-muted-foreground tabular-nums">
+                                          {i.qty} {i.uom || ""}
+                                        </span>
+                                      </span>
+                                      <span className="tabular-nums text-muted-foreground">{money(i.value)}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums font-medium">{money(g.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {!!data.unattributed.length && (
                 <Card>
                   <CardHeader className="pb-2">
@@ -390,35 +445,94 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                       </span>{" "}
                       of {money(data.grand_total)}.
                     </CardDescription>
+                    {data.unattributed_by_mr ? (
+                      <Tabs value={unattrBy} onValueChange={(v) => setUnattrBy(v as typeof unattrBy)} className="pt-1">
+                        <TabsList>
+                          <TabsTrigger value="request">By material request</TabsTrigger>
+                          <TabsTrigger value="issuer">By who issued</TabsTrigger>
+                          <TabsTrigger value="detail">Detail</TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    ) : null}
                   </CardHeader>
-                  <CardContent className="p-0">
-                    <table className="w-full text-sm border-collapse">
-                      <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
-                        <tr>
-                          <th className="text-left px-3 py-2">Farm</th>
-                          <th className="text-left px-3 py-2">Cost centre</th>
-                          <th className="text-left px-3 py-2">Kind</th>
-                          <th className="text-right px-3 py-2">Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.unattributed.map((u) => (
-                          <tr
-                            key={`${u.farm}-${u.cost_center}-${u.kind}`}
-                            className="border-b last:border-0"
-                          >
-                            <td className="px-3 py-2 font-medium">{u.farm}</td>
-                            <td className="px-3 py-2">{u.cost_center}</td>
-                            <td className="px-3 py-2 text-xs text-muted-foreground">
-                              {KIND_LABEL[u.kind] || u.kind}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">
-                              {money(u.value)}
-                            </td>
+                  <CardContent className="min-w-0 p-0">
+                    <div className="overflow-x-auto">
+                    {unattrBy === "request" && data.unattributed_by_mr ? (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Material request</th>
+                            <th className="text-left px-3 py-2">Requested by</th>
+                            <th className="text-right px-3 py-2">Issues</th>
+                            <th className="text-right px-3 py-2">Value</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {data.unattributed_by_mr.map((m) => (
+                            <tr key={m.material_request || "-"} className="border-b last:border-0">
+                              <td className="px-3 py-2 font-medium">
+                                {m.material_request || <span className="text-muted-foreground">No material request</span>}
+                              </td>
+                              <td className="px-3 py-2">{m.requested_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.stock_entries}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{money(m.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : unattrBy === "issuer" && data.unattributed_by_issuer ? (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Issued by</th>
+                            <th className="text-right px-3 py-2">Issues</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.unattributed_by_issuer.map((m) => (
+                            <tr key={m.issued_by || "-"} className="border-b last:border-0">
+                              <td className="px-3 py-2 font-medium">{m.issued_by_name || m.issued_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.stock_entries}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{money(m.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Farm</th>
+                            <th className="text-left px-3 py-2">Cost centre</th>
+                            <th className="text-left px-3 py-2">Kind</th>
+                            <th className="text-left px-3 py-2">Material request</th>
+                            <th className="text-left px-3 py-2">Issued by</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.unattributed.map((u) => (
+                            <tr
+                              key={`${u.farm}-${u.cost_center}-${u.kind}-${u.material_request || ""}-${u.issued_by || ""}`}
+                              className="border-b last:border-0"
+                            >
+                              <td className="px-3 py-2 font-medium">{u.farm}</td>
+                              <td className="px-3 py-2">{u.cost_center}</td>
+                              <td className="px-3 py-2 text-xs text-muted-foreground">
+                                {KIND_LABEL[u.kind] || u.kind}
+                              </td>
+                              <td className="px-3 py-2">{u.material_request || "—"}</td>
+                              <td className="px-3 py-2">{u.issued_by_name || u.issued_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {money(u.value)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    </div>
                   </CardContent>
                 </Card>
               )}

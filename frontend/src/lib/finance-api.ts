@@ -58,6 +58,39 @@ export interface UnattributedEntry {
   cost_center: string;
   kind: ProductKind;
   value: number;
+  /** the Material Request it was issued against, if any */
+  material_request?: string | null;
+  /** who raised that request (the request's employee) */
+  requested_by?: string | null;
+  /** who issued it out of the store (the stock entry's creator) */
+  issued_by?: string | null;
+  issued_by_name?: string | null;
+  stock_entries?: string[];
+}
+
+/** Unattributed spend rolled up by Material Request. */
+export interface UnattributedByRequest {
+  material_request: string | null;
+  requested_by?: string | null;
+  value: number;
+  /** how many stock entries */
+  stock_entries: number;
+}
+
+/** Unattributed spend rolled up by who issued it. */
+export interface UnattributedByIssuer {
+  issued_by: string | null;
+  issued_by_name?: string | null;
+  value: number;
+  stock_entries: number;
+}
+
+/** Foliar products that reached one greenhouse over the period. */
+export interface FoliarByGreenhouse {
+  farm: string;
+  greenhouse: string;
+  value: number;
+  items: { item_code: string; item_name: string; value: number; qty: number; uom: string | null }[];
 }
 
 /** A product with no targets recorded; its cost can only ever be split. */
@@ -89,6 +122,10 @@ export interface ChemicalCostReport {
   farms: FinanceFarm[];
   cost_per_target: TargetCost[];
   unattributed: UnattributedEntry[];
+  /** absent on an older server */
+  unattributed_by_mr?: UnattributedByRequest[];
+  unattributed_by_issuer?: UnattributedByIssuer[];
+  foliar_by_greenhouse?: FoliarByGreenhouse[];
   untargeted_items: UntargetedItem[];
   no_valuation: NoValuationLine[];
   totals_by_kind: Record<ProductKind, number>;

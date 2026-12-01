@@ -42,7 +42,7 @@ from frappe.utils import flt, now_datetime
 
 from upande_scp.serverscripts.common import crop_catalog, crop_protection, crop_scope
 
-FINANCE_ROLES = ("SCP General Manager", "System Manager")
+FINANCE_ROLES = ("SCP General Manager", "System Manager", "SCP CEO")
 NUTRITION = "Nutrition"
 UNATTRIBUTED = "Unattributed"
 UNASSIGNED_FARM = "Unassigned"
@@ -57,13 +57,17 @@ _SQL = """
 	       sed.amount, sed.cost_center,
 	       i.item_group, i.item_name,
 	       wo.custom_greenhouse AS greenhouse, wo.custom_targets AS targets,
-	       gh.custom_farm AS gh_farm, sw.custom_farm AS src_farm
+	       gh.custom_farm AS gh_farm, sw.custom_farm AS src_farm,
+	       se.owner AS issued_by, iu.full_name AS issued_by_name,
+	       sed.material_request, mr.custom_employee_name AS requested_by
 	FROM `tabStock Entry` se
 	JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
 	JOIN `tabItem` i ON i.name = sed.item_code
 	LEFT JOIN `tabWork Order` wo ON wo.name = se.work_order
 	LEFT JOIN `tabWarehouse` gh ON gh.name = wo.custom_greenhouse
 	LEFT JOIN `tabWarehouse` sw ON sw.name = sed.s_warehouse
+	LEFT JOIN `tabUser` iu ON iu.name = se.owner
+	LEFT JOIN `tabMaterial Request` mr ON mr.name = sed.material_request
 	WHERE se.docstatus = 1
 	  AND se.purpose IN %(purposes)s
 	  AND se.posting_date BETWEEN %(f)s AND %(t)s
@@ -124,7 +128,8 @@ def _build(lines, *, pests, diseases, product_targets, classify, is_wip, farm_sc
 	valid = set(pests) | set(diseases)
 	names: dict = {}
 	data: dict = {}  # farm -> (greenhouse, kind) -> target -> cell
-	unattributed: dict = {}  # (farm, cost_center, kind) -> value
+	unattributed: dict = {}  # (farm, cost_center, kind, material_request, issued_by) -> entry
+	foliar_gh: dict = {}  # (farm, greenhouse) -> {value, items: code -> {value, qty, uom}}
 	untargeted: dict = {}
 	no_valuation: list = []
 	per_target: dict = {}  # target -> {value, attributed, split, houses}
@@ -174,10 +179,28 @@ def _build(lines, *, pests, diseases, product_targets, classify, is_wip, farm_sc
 			if t and t in valid and t not in plan_targets:
 				plan_targets.append(t)
 
+		# Foliar per greenhouse: every foliar line that reached a known greenhouse, whatever its
+		# targets (a foliar without a matching target still went to that house).
+		if kind == "foliar" and r.get("greenhouse"):
+			fg = foliar_gh.setdefault((f, r["greenhouse"]), {"value": 0.0, "items": {}})
+			fg["value"] += amount
+			it = fg["items"].setdefault(code, {"value": 0.0, "qty": 0.0, "uom": r.get("stock_uom")})
+			it["value"] += amount
+			it["qty"] += flt(r.get("qty"))
+
 		buckets, is_split = _attribute(kind, ptargets, plan_targets)
 		if not buckets or not r.get("greenhouse"):
-			key = (f, r.get("cost_center") or UNATTRIBUTED, kind)
-			unattributed[key] = unattributed.get(key, 0.0) + amount
+			mr = r.get("material_request") or ""
+			who = r.get("issued_by") or ""
+			key = (f, r.get("cost_center") or UNATTRIBUTED, kind, mr, who)
+			u = unattributed.setdefault(key, {
+				"value": 0.0,
+				"issued_by_name": r.get("issued_by_name") or who,
+				"requested_by": r.get("requested_by") or "",
+				"stock_entries": set(),
+			})
+			u["value"] += amount
+			u["stock_entries"].add(r.get("stock_entry"))
 			continue
 
 		share = amount / len(buckets)
@@ -249,10 +272,60 @@ def _build(lines, *, pests, diseases, product_targets, classify, is_wip, farm_sc
 
 	unattributed_out = sorted(
 		(
-			{"farm": fm, "cost_center": cc, "kind": k, "value": round(v, 2)}
-			for (fm, cc, k), v in unattributed.items()
+			{
+				"farm": fm,
+				"cost_center": cc,
+				"kind": k,
+				"value": round(u["value"], 2),
+				# who/what it came through: the Material Request (if any) and who issued it out
+				"material_request": mr or None,
+				"requested_by": u["requested_by"] or None,
+				"issued_by": who or None,
+				"issued_by_name": u["issued_by_name"] or None,
+				"stock_entries": sorted(u["stock_entries"]),
+			}
+			for (fm, cc, k, mr, who), u in unattributed.items()
 		),
-		key=lambda x: -x["value"],
+		key=lambda x: (-x["value"], x["farm"], x["material_request"] or "", x["issued_by"] or ""),
+	)
+
+	def _rollup(field, label_field=None):
+		acc: dict = {}
+		for u in unattributed_out:
+			key = u[field] or ""
+			a = acc.setdefault(key, {field: u[field], "value": 0.0, "stock_entries": set()})
+			if label_field:
+				a[label_field] = u[label_field]
+			a["value"] += u["value"]
+			a["stock_entries"].update(u["stock_entries"])
+		return sorted(
+			({**a, "value": round(a["value"], 2), "stock_entries": len(a["stock_entries"])} for a in acc.values()),
+			key=lambda x: -x["value"],
+		)
+
+	foliar_by_greenhouse = sorted(
+		(
+			{
+				"farm": fm,
+				"greenhouse": gh,
+				"value": round(fg["value"], 2),
+				"items": sorted(
+					(
+						{
+							"item_code": c,
+							"item_name": names.get(c, c),
+							"value": round(i["value"], 2),
+							"qty": round(i["qty"], 3),
+							"uom": i["uom"],
+						}
+						for c, i in fg["items"].items()
+					),
+					key=lambda x: -x["value"],
+				),
+			}
+			for (fm, gh), fg in foliar_gh.items()
+		),
+		key=lambda x: (x["farm"], -x["value"], x["greenhouse"]),
 	)
 	untargeted_out = sorted(
 		({**u, "value": round(u["value"], 2)} for u in untargeted.values()),
@@ -267,6 +340,9 @@ def _build(lines, *, pests, diseases, product_targets, classify, is_wip, farm_sc
 		"farms": farms_out,
 		"cost_per_target": cost_per_target,
 		"unattributed": unattributed_out,
+		"unattributed_by_mr": _rollup("material_request", "requested_by"),
+		"unattributed_by_issuer": _rollup("issued_by", "issued_by_name"),
+		"foliar_by_greenhouse": foliar_by_greenhouse,
 		"untargeted_items": untargeted_out,
 		"no_valuation": no_valuation,
 		"totals_by_kind": {k: round(v, 2) for k, v in totals_by_kind.items()},

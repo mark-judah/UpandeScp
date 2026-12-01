@@ -130,6 +130,30 @@ describe("Finance page", () => {
     expect(screen.getByText("Kapkolia")).toBeInTheDocument();
   });
 
+  it("breaks unattributed spend down by material request, by who issued it, and lists foliars per greenhouse", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    fetchMock.mockResolvedValueOnce({
+      ...REPORT,
+      unattributed: [
+        { ...REPORT.unattributed[0], material_request: "MAT-MR-2026-00042", requested_by: "Jane Req", issued_by: "kim@x", issued_by_name: "Kim Keeper", stock_entries: ["SE-1"] },
+      ],
+      unattributed_by_mr: [{ material_request: "MAT-MR-2026-00042", requested_by: "Jane Req", value: 4326894.71, stock_entries: 3 }],
+      unattributed_by_issuer: [{ issued_by: "kim@x", issued_by_name: "Kim Keeper", value: 4326894.71, stock_entries: 3 }],
+      foliar_by_greenhouse: [
+        { farm: "Chepsito", greenhouse: "Chepsito GH 19 - KR", value: 1200, items: [{ item_code: "F1", item_name: "Calcium Nitrate", value: 1200, qty: 25, uom: "Kg" }] },
+      ],
+    });
+    render(<Finance />);
+    await waitFor(() => expect(screen.getByText("Foliars by greenhouse")).toBeInTheDocument());
+    expect(screen.getByText("Chepsito GH 19 - KR")).toBeInTheDocument();
+    expect(screen.getByText("Calcium Nitrate")).toBeInTheDocument();
+    // by material request first
+    expect(screen.getByText("MAT-MR-2026-00042")).toBeInTheDocument();
+    expect(screen.getByText("Jane Req")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "By who issued" }));
+    await waitFor(() => expect(screen.getByText("Kim Keeper")).toBeInTheDocument());
+  });
+
   it("lists the products with no targets as an actionable backlog", async () => {
     render(<Finance />);
     await waitFor(() =>

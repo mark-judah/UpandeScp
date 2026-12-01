@@ -87,3 +87,5 @@ upande_scp.patches.v1_0.seed_report_email_schedule
 upande_scp.patches.v1_0.start_batch_claims
 # SCP CEO: sees every farm and its scouting regardless of company.
 upande_scp.patches.v1_0.create_scp_ceo_role
+# Drop the temporary Material Request requester field added on live before the finance fix (marker-guarded).
+upande_scp.patches.v1_0.remove_temporary_mr_requester_field

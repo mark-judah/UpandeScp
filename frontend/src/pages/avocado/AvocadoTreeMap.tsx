@@ -33,6 +33,7 @@ import {
   paintFieldColors,
   pointFeatures,
   removeFieldChunks,
+  setChunkFocus,
   setChunkVisibility,
   setFieldTriBlocks,
   setFieldTriZoom,
@@ -56,18 +57,52 @@ import {
 import { warmBasemapTiles } from "../maps/warm-basemap";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
-import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, type TriadItem } from "../maps/ScoutedTriadsLayer";
+import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, triadColors, type TriadItem } from "../maps/ScoutedTriadsLayer";
+import { APRON_MARGIN_M, BLOCK_SURFACE_LAYER_ID, BlockSurfaceLayer, surfaceBase } from "../maps/BlockSurfaceLayer";
+import { bakeOsm, loadOsmFeatures, type BakeBlock, type OsmFeature } from "../maps/osm-ground";
 import { easeViewMode, setSoftHillshade, setTerrainExaggeration } from "../maps/soft-view";
 import { entryPoint } from "@/lib/unit-key";
 import { pickPin } from "../maps/pins-geometry";
-import { DEFAULT_EXAGGERATION, buildHexa3d } from "./hexa-3d";
+import { boxInFocus, mapFocus } from "../maps/focus";
+import { DEFAULT_EXAGGERATION, buildHexa3d, coveredTriads, stationsOf } from "./hexa-3d";
 import { formatPct, scopeStats } from "./scope-stats";
 import { TogglePill } from "@/components/TogglePill";
-import { loadDevSwitches, saveDevSwitches, type DevSwitches } from "./dev-switches";
+import { COVER_RADII, loadCoverRadius, loadDevSwitches, saveCoverRadius, saveDevSwitches, type DevSwitches } from "./dev-switches";
 import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
+import { installCpuTerrainPick } from "../maps/terrain-cpu-pick";
 
 /** MapLibre terrain's raster-dem source (3D on hexa farms only). */
 const TERRAIN_SOURCE = "terrain-dem";
+/** Our flat block layers; on a Hexa farm their outlines and names are baked into the ground. */
+const BLOCK_LAYERS = ["blocks-fill", "blocks-line", "blocks-labels"];
+/** The baked map: the farm overview's resolution (metres per pixel, or coarser to fit 4096 px), and
+ *  the sharp tile around the view — its size, resolution and the zoom it starts at. */
+const OVERVIEW_M_PER_PX = 2;
+const DETAIL_SIZE_M = 1200;
+const DETAIL_M_PER_PX = 0.5;
+const DETAIL_MIN_ZOOM = 16;
+const toMerc = (lng: number, lat: number): [number, number] => [
+  (lng + 180) / 360,
+  (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2,
+];
+/** The basemap's vector sources (the style's own; ours are GeoJSON / raster-dem / custom). */
+function basemapSourceIds(map: maplibregl.Map): string[] {
+  const src = map.getStyle()?.sources ?? {};
+  return Object.keys(src).filter((id) => (src[id] as { type?: string }).type === "vector");
+}
+/** The basemap's tile URL template ({z}/{x}/{y}), once its TileJSON has loaded. */
+function basemapTileTemplate(map: maplibregl.Map): string | null {
+  for (const id of basemapSourceIds(map)) {
+    const t = (map.getSource(id) as unknown as { tiles?: string[] } | undefined)?.tiles?.[0];
+    if (t && /^https?:/.test(t)) return t;
+  }
+  return null;
+}
+/** Hexa farms draw their ground as one procedurally-textured mesh per block on a farm "apron"
+ *  (BlockSurfaceLayer), with MapLibre's 3D terrain OFF — it was what made the map heavy (a GPU
+ *  read-back per mouse move, a draping pass per frame). false = the instanced lattice +
+ *  ScoutedTriadsLayer on MapLibre terrain, as before. */
+const USE_BLOCK_SURFACE = false; // the 3D ground lives on branch feat/hexa-3d-ground; here the map stays flat
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
   fetchBlocksGeojson,
@@ -629,12 +664,33 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     return m;
   }, [blocks, triBlockNames]);
   const latticeRef = useRef<FieldLatticeLayer | null>(null);
+  // Hexa farms: the ground as one procedurally-textured mesh per block (BlockSurfaceLayer).
+  const surfaceRef = useRef<BlockSurfaceLayer | null>(null);
+  // bumped as blocks reach the surface, so their scouted colours are applied
+  const [surfaceEpoch, setSurfaceEpoch] = useState(0);
+  /** block name -> its outline (GeoJSON Polygon / MultiPolygon rings, as a list of polygons) */
+  const blockOutlines = useMemo(() => {
+    const m = new Map<string, number[][][][]>();
+    for (const f of blocks?.features ?? []) {
+      const b = String(f.properties?.block ?? "");
+      const g = f.geometry as { type?: string; coordinates?: unknown } | null;
+      if (!b || !g) continue;
+      const polys = g.type === "Polygon" ? [g.coordinates as number[][][]] : g.type === "MultiPolygon" ? (g.coordinates as number[][][][]) : [];
+      if (polys.length) m.set(b, [...(m.get(b) ?? []), ...polys]);
+    }
+    return m;
+  }, [blocks]);
+  const blockOutlinesRef = useRef(blockOutlines);
+  blockOutlinesRef.current = blockOutlines;
   const setInstance = (held: unknown, i: number, c: string | null) =>
     latticeRef.current?.setColor(held as HeldLattice, i, c);
   const visRef = useRef({ tri: showHex, hexa: showRows });
   visRef.current = { tri: showHex, hexa: showRows };
-  const treeColorsRef = useRef(treeColors);
-  treeColorsRef.current = treeColors;
+  // On a hexa farm the scouted area is ScoutedTriadsLayer's (scout colours, the inspected radius),
+  // so the lattice's own triangles and the block wash stay unpainted: no second, flat colouring.
+  const latticeColors = useMemo(() => (hexaFarm ? new Map<string, string>() : treeColors), [hexaFarm, treeColors]);
+  const treeColorsRef = useRef(latticeColors);
+  treeColorsRef.current = latticeColors;
 
   // The whole farm, once it is picked: every block's lattice, nearest the view first, a chunk
   // (~CHUNK_TRIADS triangles) at a time in the background. Full triangles and Hexa outlines go to
@@ -651,10 +707,21 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     setFieldVisibility(map, visRef.current);
     removeFieldChunks(map);
     if (map.getLayer(LATTICE_LAYER_ID)) map.removeLayer(LATTICE_LAYER_ID);
+    if (map.getLayer(BLOCK_SURFACE_LAYER_ID)) map.removeLayer(BLOCK_SURFACE_LAYER_ID);
     const field = (farmFieldRef.current = new FarmLattice());
-    const layer = (latticeRef.current = new FieldLatticeLayer(triZoom));
-    layer.setVisible(visRef.current);
-    map.addLayer(layer, map.getLayer("blocks-line") ? "blocks-line" : undefined);
+    const surface = USE_BLOCK_SURFACE ? new BlockSurfaceLayer({ reducedMotion: prefersReducedMotion() }) : null;
+    surfaceRef.current = surface;
+    const layer = surface ? null : new FieldLatticeLayer(triZoom);
+    latticeRef.current = layer;
+    if (surface) {
+      surface.setVisible(visRef.current);
+      if (reliefGridRef.current) surface.setTerrain(reliefGridRef.current, DEFAULT_EXAGGERATION * reliefRef.current);
+      // above the flat GeoJSON block layers (the apron covers them), below the stations / pins
+      map.addLayer(surface, belowStations(map));
+    } else if (layer) {
+      layer.setVisible(visRef.current);
+      map.addLayer(layer, map.getLayer("blocks-line") ? "blocks-line" : undefined);
+    }
     paintedRef.current = { units: null, blocks: null };
     const c = map.getCenter();
     const dist = (b: string) => {
@@ -697,7 +764,17 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         // tenth) to a small GeoJSON source of their own.
         const source = `${CHUNK_PREFIX}${i}`;
         const held = chunks[i].map((b) => field.add(b, got.get(b)!, source));
-        layer.addBlocks(held);
+        if (surface) {
+          // one mesh per block; its clipped edge triads are simply the mesh's own edge
+          surface.addBlocks(held.map((h) => ({ held: h, outline: blockOutlinesRef.current.get(h.name) ?? [] })));
+          done += chunks[i].length;
+          setFarmLoad({ done, total });
+          setSurfaceEpoch((n) => n + 1);
+          await new Promise((r) => window.setTimeout(r, 0));
+          if (!alive) return;
+          continue;
+        }
+        layer!.addBlocks(held);
         const url = URL.createObjectURL(new Blob([edgePiecesGeojsonText(held)], { type: "application/json" }));
         pending.set(source, url);
         addFieldChunk(map, String(i), url, triZoom, visRef.current);
@@ -710,7 +787,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           }),
         );
         paintLatticeColors(map, (n) => field.lookup(n), setInstance, null, here);
-        layer.repaint();
+        layer!.repaint();
         done += chunks[i].length;
         setFarmLoad({ done, total });
         await new Promise((r) => window.setTimeout(r, 0)); // let the page paint between chunks
@@ -735,19 +812,19 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !map.getSource("fg-tri")) return;
-    const perBlock = blockColors(data?.entries ?? [], treeColors);
+    const perBlock = blockColors(data?.entries ?? [], latticeColors);
     const field = farmFieldRef.current;
-    paintLatticeColors(map, (n) => field.lookup(n), setInstance, paintedRef.current.units, treeColors);
+    paintLatticeColors(map, (n) => field.lookup(n), setInstance, paintedRef.current.units, latticeColors);
     latticeRef.current?.repaint();
     paintFieldColors(map, { idByName: new Map() }, null, new Map(), {
       prev: paintedRef.current.blocks,
       next: perBlock,
     });
-    paintedRef.current = { units: treeColors, blocks: perBlock };
+    paintedRef.current = { units: latticeColors, blocks: perBlock };
     (map.getSource("fg-pts") as maplibregl.GeoJSONSource | undefined)?.setData(
-      pointFeatures(data?.entries ?? [], treeColors) as never,
+      pointFeatures(data?.entries ?? [], latticeColors) as never,
     );
-  }, [treeColors, data, fieldIndex, mapReady]);
+  }, [latticeColors, data, fieldIndex, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -755,7 +832,44 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     setFieldVisibility(map, { tri: showHex, hexa: showRows });
     setChunkVisibility(map, { tri: showHex, hexa: showRows });
     latticeRef.current?.setVisible({ tri: showHex, hexa: showRows });
+    surfaceRef.current?.setVisible({ tri: showHex, hexa: showRows });
   }, [showHex, showRows, mapReady, fieldIndex]);
+
+  // Focus (maps/focus, as the tree map's detail radius): only blocks near the view's centre, zoomed
+  // in, draw their triangles — the GPU lattice and the scouted area decide per frame; the clipped
+  // edge pieces (a MapLibre layer) are filtered to those blocks here, re-set only when the set
+  // of blocks in focus changes.
+  const chunksIn = farmLoad?.done ?? -1;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !blockBoxes.size) return;
+    const mx = (lng: number) => (lng + 180) / 360;
+    const my = (lat: number) => {
+      const s = Math.sin((lat * Math.PI) / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    };
+    const boxes = [...blockBoxes].map(([b, x]) => [b, [mx(x[0]), my(x[3]), mx(x[2]), my(x[1])]] as const);
+    let last = "";
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const f = mapFocus(map);
+      const on = boxes.filter(([, x]) => boxInFocus(x, f)).map(([b]) => b);
+      const sig = on.join("\u0000");
+      if (sig === last) return;
+      last = sig;
+      setChunkFocus(map, on);
+    };
+    const onMove = () => {
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
+    apply();
+    map.on("move", onMove);
+    return () => {
+      map.off("move", onMove);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [mapReady, blockBoxes, chunksIn]);
 
   // Hexa 3D: on a farm with Hexas the tilted view turns on MapLibre terrain (the free Terrarium
   // DEM) and drapes everything on it — block outlines, edge pieces and extrusions natively, the
@@ -769,6 +883,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const reliefRef = useRef(topView ? 0 : 1);
   // Dev switches (hexa 3D): raised triads / pins (and the string between them) / pulse. Per viewer.
   const [dev, setDev] = useState<DevSwitches>(loadDevSwitches);
+  // metres credited around each station (0 = only the triad stood on); drawn area and "Area visited"
+  const [coverRadius, setCoverRadiusState] = useState<number>(loadCoverRadius);
+  const setCoverRadius = (v: number) => {
+    setCoverRadiusState(v);
+    saveCoverRadius(v);
+  };
   const setDevSwitch = (k: keyof DevSwitches, v: boolean) =>
     setDev((cur) => {
       const next = { ...cur, [k]: v };
@@ -787,7 +907,13 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   useEffect(() => {
     if (!hexaFarm || !farmBox || dem?.farm === farmKey) return;
     let alive = true;
-    loadFarmDem(farmBox).then((grid) => alive && setDem({ farm: farmKey, grid }));
+    // the heights reach as far as the surface's apron, so its relief eases out without streaks
+    const pad = (m: number) => {
+      const dLat = m / 111320;
+      const dLng = m / (111320 * Math.cos((((farmBox[1] + farmBox[3]) / 2) * Math.PI) / 180));
+      return [farmBox[0] - dLng, farmBox[1] - dLat, farmBox[2] + dLng, farmBox[3] + dLat] as BBox;
+    };
+    loadFarmDem(USE_BLOCK_SURFACE ? pad(APRON_MARGIN_M) : farmBox).then((grid) => alive && setDem({ farm: farmKey, grid }));
     return () => {
       alive = false;
     };
@@ -795,27 +921,126 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const grid = dem && dem.farm === farmKey ? dem.grid : null;
   const terrainOn = hexaFarm && !!grid;
   const reliefGridRef = useRef<DemGrid | null>(null);
-  reliefGridRef.current = terrainOn ? grid : null;
+  // MapLibre's 3D terrain only when the Dev "Terrain" switch asks for it: the map is flat by default
+  const mlTerrain = terrainOn && dev.terrain;
+  reliefGridRef.current = USE_BLOCK_SURFACE ? (terrainOn ? grid : null) : mlTerrain ? grid : null;
   const triadsRef = useRef<ScoutedTriadsLayer | null>(null);
   const loadedBlocks = farmLoad?.done ?? -1; // re-run as each chunk of the farm arrives
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    if (terrainOn) {
+    // Dev "Terrain": MapLibre's own 3D terrain, plain (no CPU pick swap), to feel what it costs
+    const maplibreTerrain = mlTerrain;
+    if (maplibreTerrain) {
       if (!map.getSource(TERRAIN_SOURCE))
         map.addSource(TERRAIN_SOURCE, { type: "raster-dem", tiles: [TERRARIUM_URL], encoding: "terrarium", tileSize: 256, maxzoom: DEM_ZOOM });
       const e = ex * reliefRef.current;
       if (!map.getTerrain?.()) map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: e });
       else setTerrainExaggeration(map, e);
-      setSoftHillshade(map, true, { tiles: TERRARIUM_URL, maxzoom: DEM_ZOOM, beforeId: "blocks-fill" });
+      // the ground under the pointer on the CPU, not by a GPU read-back per mouse move (the stutter);
+      // the Dev "Terrain" test keeps MapLibre exactly as it ships
+      if (!USE_BLOCK_SURFACE) installCpuTerrainPick(map);
+      setSoftHillshade(map, false, { tiles: TERRARIUM_URL, maxzoom: DEM_ZOOM });
     } else {
       if (map.getTerrain?.()) map.setTerrain(null);
       setSoftHillshade(map, false, { tiles: TERRARIUM_URL, maxzoom: DEM_ZOOM });
     }
-    latticeRef.current?.setTerrain(terrainOn ? grid : null, ex * reliefRef.current);
-    triadsRef.current?.setTerrain(terrainOn ? grid : null, ex * reliefRef.current);
+    latticeRef.current?.setTerrain(mlTerrain ? grid : null, ex * reliefRef.current);
+    triadsRef.current?.setTerrain(mlTerrain ? grid : null, ex * reliefRef.current);
+    surfaceRef.current?.setTerrain(terrainOn ? grid : null, ex * reliefRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terrainOn, grid, ex, mapReady, fieldIndex]);
+  }, [terrainOn, grid, ex, mapReady, fieldIndex, dev.terrain]);
+  // Dev "Ground": our block surface (hexas, scouted colours) on / off
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getLayer(BLOCK_SURFACE_LAYER_ID)) return;
+    map.setLayoutProperty(BLOCK_SURFACE_LAYER_ID, "visibility", dev.ground ? "visible" : "none");
+    // Our ground carries its own map (OpenStreetMap, baked: osm-ground) with the block outlines and
+    // names, so MapLibre's basemap and our flat block layers stand down while it shows: one map.
+    const basemap = new Set(basemapSourceIds(map));
+    for (const l of map.getStyle()?.layers ?? []) {
+      const src = (l as { source?: string }).source;
+      if ((src && basemap.has(src)) || BLOCK_LAYERS.includes(l.id))
+        map.setLayoutProperty(l.id, "visibility", dev.ground ? "none" : "visible");
+    }
+  }, [dev.ground, mapReady, surfaceEpoch]);
+
+  // The farm's OpenStreetMap, baked onto our ground: the overview once per farm (the basemap's own
+  // vector tiles), the sharp tile around the view each time the map settles zoomed in.
+  const osmRef = useRef<{ key: string; features: OsmFeature[]; blocks: BakeBlock[]; detailAt: string } | null>(null);
+  const [osmTick, setOsmTick] = useState(0);
+  const osmWaitedRef = useRef(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    const surface = surfaceRef.current;
+    if (!map || !mapReady || !surface || !blocks || !blockBoxes.size) return;
+    const template = basemapTileTemplate(map);
+    if (!template) {
+      // the basemap's TileJSON has not loaded yet: try once more when the map settles
+      if (!osmWaitedRef.current) {
+        osmWaitedRef.current = true;
+        map.once("idle", () => setOsmTick((n) => n + 1));
+      }
+      return;
+    }
+    const box = [...blockBoxes.values()].reduce<BBox | null>(
+      (u, x) => (u ? [Math.min(u[0], x[0]), Math.min(u[1], x[1]), Math.max(u[2], x[2]), Math.max(u[3], x[3])] : x),
+      null,
+    );
+    if (!box) return;
+    const key = `${farmKey}|${blockBoxes.size}`;
+    let alive = true;
+    const [x0, y1] = toMerc(box[0], box[1]);
+    const [x1, y0] = toMerc(box[2], box[3]);
+    const mpm = 1 / (2 * Math.PI * 6378137 * Math.cos((((box[1] + box[3]) / 2) * Math.PI) / 180));
+    const mg = APRON_MARGIN_M * mpm;
+    const area = [x0 - mg, y0 - mg, x1 + mg, y1 + mg];
+    const bakeBlocks: BakeBlock[] = (blocks.features ?? [])
+      .filter((f) => blockBoxes.has(String(f.properties?.block ?? "")))
+      .map((f) => {
+        const g = f.geometry as { type?: string; coordinates?: unknown };
+        const polys = g.type === "Polygon" ? [g.coordinates as number[][][]] : g.type === "MultiPolygon" ? (g.coordinates as number[][][][]) : [];
+        return {
+          name: String(f.properties?.block ?? ""),
+          label: String(f.properties?.block_label ?? f.properties?.block ?? ""),
+          rings: polys.flat().map((r) => r.map(([lng, lat]) => toMerc(lng, lat))),
+        };
+      });
+    const bakeDetail = () => {
+      const o = osmRef.current;
+      if (!o || !surfaceRef.current) return;
+      if (map.getZoom() < DETAIL_MIN_ZOOM) {
+        if (o.detailAt) surfaceRef.current.setMapBake(1, null);
+        o.detailAt = "";
+        return;
+      }
+      const c = map.getCenter();
+      const [cx, cy] = toMerc(c.lng, c.lat);
+      const half = (DETAIL_SIZE_M / 2) * mpm;
+      // re-bake only when the view has moved well inside the current tile's edge
+      const at = `${Math.round(cx / (half / 2))}:${Math.round(cy / (half / 2))}`;
+      if (at === o.detailAt) return;
+      o.detailAt = at;
+      surfaceRef.current.setMapBake(1, bakeOsm(o.features, o.blocks, [cx - half, cy - half, cx + half, cy + half], DETAIL_M_PER_PX, mpm, "detail"));
+    };
+    (async () => {
+      if (osmRef.current?.key !== key) {
+        const features = await loadOsmFeatures(template, area);
+        if (!alive || surfaceRef.current !== surface) return;
+        osmRef.current = { key, features, blocks: bakeBlocks, detailAt: "" };
+        const mPerPx = Math.max(OVERVIEW_M_PER_PX, (area[2] - area[0]) / mpm / 4096, (area[3] - area[1]) / mpm / 4096);
+        surface.setMapBake(0, bakeOsm(features, bakeBlocks, area, mPerPx, mpm, "overview"));
+        surface.setBuildings(features);
+      }
+      bakeDetail();
+    })();
+    map.on("moveend", bakeDetail);
+    return () => {
+      alive = false;
+      map.off("moveend", bakeDetail);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, blocks, blockBoxes, surfaceEpoch, farmKey, osmTick]);
 
   const findingFilter = view.findingFilter;
   const h3d = useMemo(() => {
@@ -823,15 +1048,48 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     return buildHexa3d({
       entries: data.entries,
       field: farmFieldRef.current,
-      groundAt: grid ? (lng, lat) => sampleDem(grid, lng, lat) * ex : undefined,
+      // pins stand on our ground (relative heights) or, with MapLibre's terrain on, on that (absolute)
+      // (flat map: no ground height at all — pins stand on the map)
+      groundAt: grid
+        ? USE_BLOCK_SURFACE && !dev.terrain
+          ? (lng, lat) => Math.max(sampleDem(grid, lng, lat) - surfaceBase(grid), 0) * ex
+          : dev.terrain
+            ? (lng, lat) => sampleDem(grid, lng, lat) * ex
+            : undefined
+        : undefined,
       filter: findingFilter,
       // a scout picked in the scout filter: only their triads, in a shade of their colour
       scout: stationScout || null,
       scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
+      radiusM: coverRadius,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexaFarm, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks]);
+  }, [hexaFarm, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks, coverRadius, dev.terrain]);
   const pinsRef = useRef<ScoutPinsLayer | null>(null);
+  // The scouted area on the surface: each scouted triad in its scout's clay tint; out of focus, the
+  // whole hexa it is in. A few bytes per block's texture, no geometry.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const fine = new Map<string, string>();
+    const coarse = new Map<string, string>();
+    if (h3d && dev.triads) {
+      const tint = new Map<string, string>();
+      const tintOf = (sc: string) => {
+        let t = tint.get(sc);
+        if (!t) {
+          const on = triadColors(scoutColors.get(sc) || "#2BA6E0").on;
+          t = "#" + on.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+          tint.set(sc, t);
+        }
+        return t;
+      };
+      for (const f of h3d.triads.features as { properties: { key: string; scout: string } }[])
+        fine.set(f.properties.key, tintOf(f.properties.scout));
+      for (const h of h3d.hexas) if (!coarse.has(h.key)) coarse.set(h.key, tintOf(h.scout));
+    }
+    surface.setColors(fine, coarse);
+  }, [h3d, dev.triads, scoutColors, surfaceEpoch]);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -842,26 +1100,32 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       pinsRef.current = null;
       return;
     }
-    // SCOUTED-TRIADS (begin): the scouted area, each scouted triad a raised bevelled prism on the
-    // terrain (ScoutedTriadsLayer: one instanced draw, the lattice's DEM). The picked scout (Scouts
-    // legend) already narrows h3d to their triads and shades its colour, so no dimming here.
-    if (!triadsRef.current || !map.getLayer(SCOUTED_TRIADS_LAYER_ID)) {
+    // SCOUTED-TRIADS (begin): the scouted area, every triad within the inspected radius of a
+    // station, flat on the terrain in a shade of its scout's colour (ScoutedTriadsLayer: one
+    // instanced draw, the lattice's DEM). The picked scout (Scouts legend) already narrows h3d to
+    // their triads, so no dimming here.
+    if (USE_BLOCK_SURFACE) {
+      // the surface draws the scouted area (effect below); no separate triads layer
+    } else if (!triadsRef.current || !map.getLayer(SCOUTED_TRIADS_LAYER_ID)) {
       triadsRef.current = new ScoutedTriadsLayer();
-      triadsRef.current.setTerrain(grid, ex * reliefRef.current);
+      triadsRef.current.setTerrain(mlTerrain ? grid : null, ex * reliefRef.current);
       triadsRef.current.setRelief(reliefRef.current);
       map.addLayer(triadsRef.current, belowStations(map));
     }
-    const items: TriadItem[] = [];
-    let color: string | null = null;
-    for (const f of h3d.triads.features as { properties: { key: string; top: number; color: string }; geometry: { coordinates: [number, number][][] } }[]) {
-      const key = f.properties.key;
-      color ??= f.properties.color;
-      items.push({ key, ring: f.geometry.coordinates[0].slice(0, 3), raiseM: f.properties.top, scout: h3d.info.get(key)?.visits[0]?.scout ?? "" });
+    if (triadsRef.current && !USE_BLOCK_SURFACE) {
+      const items: TriadItem[] = [];
+      for (const f of h3d.triads.features as { properties: { key: string; top: number; scout: string; block: string }; geometry: { coordinates: [number, number][][] } }[]) {
+        const ring = f.geometry.coordinates[0];
+        // a full triangle is 3 corners (+ closing point); a clipped edge piece is drawn by its first 3
+        items.push({ key: f.properties.key, ring: ring.slice(0, 3), raiseM: f.properties.top, scout: f.properties.scout, block: f.properties.block });
+      }
+      // out of focus (away from the view's centre, or zoomed out) a block shows whole Hexas instead
+      for (const h of h3d.hexas) items.push({ key: h.key, ring: h.ring.slice(0, 3), raiseM: 0, scout: h.scout, block: h.block, coarse: true });
+      triadsRef.current.setScoutColors((sc) => scoutColors.get(sc) || "#2BA6E0");
+      triadsRef.current.setData(items);
+      triadsRef.current.setHighlight(null);
+      triadsRef.current.setVisible(dev.triads);
     }
-    triadsRef.current.setData(items);
-    if (color) triadsRef.current.setColor(color);
-    triadsRef.current.setHighlight(null);
-    triadsRef.current.setVisible(dev.triads);
     // SCOUTED-TRIADS (end)
     if (!pinsRef.current || !map.getLayer(SCOUT_PINS_LAYER_ID)) {
       pinsRef.current = new ScoutPinsLayer(prefersReducedMotion());
@@ -874,6 +1138,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     const mine = !!stationScout;
     pinsRef.current.setVisible(dev.pins || mine);
     pinsRef.current.setMover(dev.mover || mine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [h3d, mapReady, dev, stationScout]);
   // Pick a scout: ease (800 ms) to the box of their stations; clear: ease back to the farm. The
   // map's max bounds (1 km around the farm) clamp the flight.
@@ -914,7 +1179,13 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         const key = pickPin(at, proj);
         // no pin there (or pins hidden): the raised triad under the pointer, tooltip at the pointer
         const p = key ? proj.find((q) => q.key === key) : null;
-        const tk = p ? null : triadsRef.current?.pick(at[0], at[1]) ?? null;
+        let tk: string | null = null;
+        if (!p && surfaceRef.current) {
+          // the ground under the pointer, by a ray cast on the farm's DEM (no GPU read-back)
+          const ll = surfaceRef.current.surfaceAt(at[0], at[1]);
+          const k = ll ? farmFieldRef.current.pick(ll[0], ll[1]) : null;
+          tk = k && h3d.info.has(k) ? k : null;
+        } else if (!p) tk = triadsRef.current?.pick(at[0], at[1]) ?? null;
         const hit = p ? { key: p.key, x: p.xy[0], y: p.xy[1] } : tk ? { key: tk, x: at[0], y: at[1] } : null;
         setHoverPin((cur) => (hit ? (cur?.key === hit.key && cur.x === hit.x ? cur : hit) : null));
       });
@@ -1092,6 +1363,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         const g = reliefGridRef.current;
         latticeRef.current?.setTerrain(g, DEFAULT_EXAGGERATION * k);
         triadsRef.current?.setTerrain(g, DEFAULT_EXAGGERATION * k);
+        surfaceRef.current?.setTerrain(g, DEFAULT_EXAGGERATION * k);
         triadsRef.current?.setRelief(k);
         pinsRef.current?.setRelief(k);
       },
@@ -1225,7 +1497,10 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       // Close enough to see Hexas: a click names the triangle under it (lattice maths, the
       // same the grid was cut with) instead of flying to the block.
       if (map.getZoom() >= HEXA_LINE_ZOOM - FADE_DZ) {
-        const triad = farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat); // on terrain, lngLat is where the cursor meets the ground
+        // where the cursor meets the ground: the surface's ray cast on a Hexa farm (MapLibre's own
+        // lngLat is the flat map plane there), else MapLibre's (on its terrain)
+        const ground = surfaceRef.current?.surfaceAt(e.point.x, e.point.y);
+        const triad = ground ? farmFieldRef.current.pick(ground[0], ground[1]) : farmFieldRef.current.pick(e.lngLat.lng, e.lngLat.lat);
         if (triad) {
           const visits = triadVisitsRef.current.get(triad);
           if (visits)
@@ -1300,8 +1575,15 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   );
   // Top chip: scouted share of the area in scope (the block picked, else the farm) and stations covered.
   const stats = useMemo(
-    () => scopeStats(data?.entries ?? [], fieldIndex?.counts ?? {}, block && shownBlocks.has(block) ? new Set([block]) : shownBlocks),
-    [data, fieldIndex, shownBlocks, block],
+    () =>
+      scopeStats(
+        data?.entries ?? [],
+        fieldIndex?.counts ?? {},
+        block && shownBlocks.has(block) ? new Set([block]) : shownBlocks,
+        hexaFarm ? coveredTriads(stationsOf(data?.entries ?? [], farmFieldRef.current), (lng, lat) => farmFieldRef.current.pick(lng, lat), coverRadius).keys() : undefined,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, fieldIndex, shownBlocks, block, hexaFarm, loadedBlocks, coverRadius],
   );
   const triadTotal = fieldIndex?.triads ?? 0;
   // What this farm is mapped in: trees, Hexas/triangles, or only block outlines (null = not known yet).
@@ -1442,6 +1724,17 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
               <TogglePill pressed={dev.triads} onPressedChange={(v) => setDevSwitch("triads", v)}>Scouted area</TogglePill>
               <TogglePill pressed={dev.pins} onPressedChange={(v) => setDevSwitch("pins", v)}>Pins</TogglePill>
               <TogglePill pressed={dev.mover} onPressedChange={(v) => setDevSwitch("mover", v)}>Moving marker</TogglePill>
+              <TogglePill pressed={dev.terrain} onPressedChange={(v) => setDevSwitch("terrain", v)}>Terrain</TogglePill>
+              {USE_BLOCK_SURFACE ? (
+                <TogglePill pressed={dev.ground} onPressedChange={(v) => setDevSwitch("ground", v)}>Ground</TogglePill>
+              ) : null}
+              <FilterSelect
+                label="Coverage"
+                value={String(coverRadius)}
+                onChange={(v) => setCoverRadius(Number(v) || 0)}
+                options={COVER_RADII.map(String)}
+                format={(o) => (o === "0" ? "Station only" : `${o} m around`)}
+              />
             </div>
           ) : null}
           {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} maxBounds={openBounds ? bufferBounds(openBounds) : null} /> : null}

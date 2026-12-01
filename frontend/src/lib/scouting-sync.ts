@@ -19,6 +19,7 @@
 import { call } from "./frappe";
 import {
   putEntries,
+  replaceWeekEntries,
   normalize,
   getEntriesInRange,
   getMeta,
@@ -183,10 +184,10 @@ export async function hydrateRange(
 ): Promise<() => Promise<void>> {
   await clearLegacyMonthsRegistry();
   const missing = await getMissingWeeks(from, to, crop, greenhouse);
-  const fetched: Array<{ key: string; rows: IdbEntry[] }> = [];
+  const fetched: Array<{ key: string; from: string; to: string; rows: IdbEntry[] }> = [];
   const persist = async () => {
     for (const w of fetched) {
-      if (w.rows.length) await putEntries(w.rows);
+      await replaceWeekEntries(w.rows, w.from, w.to, { crop, greenhouse });
       await markWeekLoaded(w.key, crop, greenhouse);
       for (const r of w.rows) if (fresh.get(r.name) === r) fresh.delete(r.name);
     }
@@ -213,9 +214,9 @@ export async function hydrateRange(
         if (opts.defer) {
           const rows = entries.map(normalize);
           for (const r of rows) fresh.set(r.name, r);
-          fetched.push({ key: w.key, rows });
+          fetched.push({ key: w.key, from: w.from, to: w.to, rows });
         } else {
-          if (entries.length) await putEntries(entries);
+          await replaceWeekEntries(entries, w.from, w.to, { crop, greenhouse });
           await markWeekLoaded(w.key, crop, greenhouse);
         }
       } catch (err) {
@@ -378,10 +379,8 @@ export async function refreshRecentWeeks(
             },
           );
           const entries = resp?.entries || [];
-          if (entries.length) {
-            await putEntries(entries);
-            touched = true;
-          }
+          const dropped = await replaceWeekEntries(entries, w.from, w.to, { crop, greenhouse });
+          if (entries.length || dropped) touched = true;
         } catch (err) {
           console.error("[scouting-sync] recent refresh failed", w.key, err);
         }

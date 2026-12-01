@@ -57,9 +57,12 @@ function fakeGl() {
   });
   return { gl: gl as unknown as WebGL2RenderingContext, calls, sources };
 }
+const Y_LAT = (2 * Math.atan(Math.exp(Y0 / R)) - Math.PI / 2) * (180 / Math.PI);
 const fakeMap = () =>
   ({
     getZoom: () => 20,
+    // the view centred on the test block, zoomed in: the block is in focus (draws its triangles)
+    getCenter: () => ({ lng: 36.67, lat: Y_LAT }),
     getBounds: () => ({ getWest: () => -180, getEast: () => 180, getNorth: () => 85, getSouth: () => -85 }),
     triggerRepaint: () => undefined,
   }) as never;
@@ -95,13 +98,15 @@ describe("FieldLatticeLayer on terrain", () => {
     f.layer.setTerrain(DEM, 3);
     expect(f.layer.renderingMode).toBe("3d");
     const up = f.calls.filter((c) => c[0] === "texImage2D");
-    expect(up).toHaveLength(1);
+    // the heights, and the slope for the clay light (computed once, filtered: one fetch per vertex)
+    expect(up).toHaveLength(2);
     expect(up[0].slice(3, 6)).toEqual(["R32F", 512, 512]);
     expect(up[0][9]).toBe(DEM.data);
+    expect(up[1].slice(3, 6)).toEqual(["RG16F", 512, 512]);
     const terr = f.sources.filter((s) => s.includes("texelFetch(u_dem") && s.includes("demH(q)"));
     expect(terr.length).toBe(3); // triangles, triangle lines, Hexa outlines: per vertex, from q
     f.layer.setTerrain(DEM, 5); // same DEM, new exaggeration: no re-upload
-    expect(f.calls.filter((c) => c[0] === "texImage2D")).toHaveLength(1);
+    expect(f.calls.filter((c) => c[0] === "texImage2D")).toHaveLength(2);
   });
 
   it("draws in MapLibre's depth with the exaggeration and the DEM origin relative to the farm reference", () => {
@@ -132,7 +137,9 @@ describe("FieldLatticeLayer on terrain", () => {
     expect(f.layer.renderingMode).toBe("2d");
     expect(programsUsed(after)).toEqual(programsUsed(before));
     expect(programsUsed(lifted)).not.toEqual(programsUsed(before));
-    expect(after.map((c) => c[0])).toEqual(before.map((c) => c[0]));
+    // the same GL calls (uniform locations are cached after the first frame, so lookups are not compared)
+    const ops = (fr: typeof before) => fr.map((c) => c[0]).filter((op) => op !== "getUniformLocation");
+    expect(ops(after)).toEqual(ops(before));
     expect(after.some((c) => String(c[1]).endsWith(":u_dem_o"))).toBe(false);
     expect(after.some((c) => c[0] === "disable" && c[1] === "DEPTH_TEST")).toBe(true);
   });

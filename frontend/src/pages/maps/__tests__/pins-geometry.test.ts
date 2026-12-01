@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POLE_M, headMerc, loopOffset, mercPerMetre, pickPin, pointAlong, projectMerc, stringPolyline, type PinDatum } from "../pins-geometry";
+import { POLE_M, REPLAY_SPEED, headMerc, loopOffset, mercPerMetre, pickPin, pointAlong, projectMerc, stringPolyline, type PinDatum } from "../pins-geometry";
 import { ScoutPinsLayer } from "../ScoutPinsLayer";
 
 const pin = (key: string, lng: number, lat: number, topM = 0): PinDatum => ({ key, lngLat: [lng, lat], topM });
@@ -102,7 +102,7 @@ describe("ScoutPinsLayer", () => {
     expect(layer.renderingMode).toBe("3d");
     expect(layer.stringCount).toBe(2);
   });
-  it("keeps the cube moving: one paced frame request per frame drawn while the mover is on", () => {
+  it("keeps the glow moving: one paced frame request per frame drawn while the mover is on", () => {
     const { map, layer } = setup();
     layer.render({} as never, I16);
     layer.render({} as never, I16); // a map frame in between does not stack timers
@@ -111,17 +111,20 @@ describe("ScoutPinsLayer", () => {
     expect(map.triggerRepaint).toHaveBeenCalledTimes(1);
     expect(layer.isMoving).toBe(true);
   });
-  it("moves each cube along its string in walking order at a steady pace", () => {
+  it("replays each walk at its capture times: a station-to-station move takes the time the scout took", () => {
     const { layer } = setup();
-    const start = layer.moverPositions(0);
-    const later = layer.moverPositions(1);
-    expect(start).toHaveLength(2);
-    // string 1 starts at A's head, string 2 at B's head
+    layer.setData([...pins.values()], [{ color: "#c0392b", keys: ["A", "B", "C"], secs: [0, 600, 660] }]);
     const d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-    expect(d(start[0], start[1])).toBeGreaterThan(5);
-    expect(d(start[0], later[0])).toBeCloseTo(5, 1); // 5 m in one second, still on the first leg
+    const [a0] = layer.moverPositions(0);
+    const [b] = layer.moverPositions(600 / REPLAY_SPEED); // 10 min walked = 10 s on screen: at B
+    const [half] = layer.moverPositions(300 / REPLAY_SPEED);
+    const [bc] = layer.moverPositions(630 / REPLAY_SPEED); // the quick B -> C leg, halfway
+    const full = d(a0, b);
+    expect(full).toBeGreaterThan(1);
+    expect(d(a0, half)).toBeCloseTo(full / 2, 3);
+    expect(d(b, bc)).toBeGreaterThan(0);
   });
-  it("reduced motion parks the cube at the walk start and requests no frames; strings stay drawn", () => {
+  it("reduced motion parks the glow at the walk start and requests no frames; strings stay drawn", () => {
     const { map, layer } = setup();
     layer.setReducedMotion(true);
     expect(layer.moverPositions(3)).toEqual(layer.moverPositions(0));

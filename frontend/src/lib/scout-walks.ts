@@ -13,7 +13,8 @@ export type WalkEntry = {
   block?: string;
 };
 export type PressureEntry = WalkEntry;
-export type Walk = { scout: string; block: string; day: string; keys: string[] };
+/** ``secs``: each key's capture time, seconds after the walk's first (NaN when unreadable). */
+export type Walk = { scout: string; block: string; day: string; keys: string[]; secs: number[] };
 
 // Mirrors NAME_RE in field-geo.ts: "<block> - Hexa <n> - Triad <t>".
 const TRIAD_RE = /^(.*) - Hexa (\d+) - Triad (\d+)$/;
@@ -28,6 +29,12 @@ export function hexaKeyOf(triad: string): { block: string; hexa: number; key: st
 const toMin = (stamp: string): number => {
   const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(stamp);
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : NaN;
+};
+
+/** A stamp ("YYYY-MM-DD HH:MM[:SS]") in seconds (UTC-naive); NaN when unreadable. */
+export const toSec = (stamp: string): number => {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?/.exec(stamp);
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) / 1000 : NaN;
 };
 
 type Step = { scout: string; block: string; day: string; key: string; stamp: string };
@@ -81,9 +88,10 @@ function runs(entries: WalkEntry[], gapMin: number, keyOf: KeyOf = hexaKeyOf): S
 }
 
 export function buildWalks(entries: WalkEntry[], gapMin = WALK_GAP_MIN, keyOf: KeyOf = hexaKeyOf): Walk[] {
-  return runs(entries, gapMin, keyOf).map((r) => ({
-    scout: r[0].scout, block: r[0].block, day: r[0].day, keys: r.map((s) => s.key),
-  }));
+  return runs(entries, gapMin, keyOf).map((r) => {
+    const t0 = toSec(r[0].stamp);
+    return { scout: r[0].scout, block: r[0].block, day: r[0].day, keys: r.map((s) => s.key), secs: r.map((s) => toSec(s.stamp) - t0) };
+  });
 }
 
 export function hexaPressure<E extends PressureEntry>(entries: E[], matches: (e: E) => number): Map<string, number> {

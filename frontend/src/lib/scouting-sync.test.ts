@@ -35,3 +35,26 @@ describe("readEntries crop filter", () => {
     expect(await readEntries("2026-09-01", "2026-09-07", { crop: "Avocado" })).toHaveLength(0);
   });
 });
+
+describe("staleNames (a re-fetched week drops what the server deleted)", () => {
+  it("drops cached rows of the fetched scope the server no longer returns", async () => {
+    const { staleNames } = await import("@/lib/idb");
+    const cached = [
+      { name: "kept", crop_scouted: "Avocado" },
+      { name: "deleted", crop_scouted: "Avocado" },
+      { name: "rose", crop_scouted: "Rose" },
+      { name: "legacy" },
+    ];
+    expect(staleNames(cached, [{ name: "kept" }], { crop: "avocado" })).toEqual(["deleted"]);
+  });
+  it("with a greenhouse scope only that greenhouse / block is touched; unscoped drops every missing row", async () => {
+    const { staleNames } = await import("@/lib/idb");
+    const cached = [
+      { name: "a", greenhouse: "GH 1" },
+      { name: "b", block: "GH 1" },
+      { name: "c", greenhouse: "GH 2" },
+    ];
+    expect(staleNames(cached, [], { greenhouse: "GH 1" })).toEqual(["a", "b"]);
+    expect(staleNames(cached, [{ name: "c" }])).toEqual(["a", "b"]);
+  });
+});

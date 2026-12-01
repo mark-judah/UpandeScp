@@ -23,10 +23,14 @@ export const HEXA_LINE_ZOOM = 16.5;
 export const POINT_ZOOM = 14;
 /** The same unscouted tone the trees and the legend use (pest-colour UNSCOUTED_TONE). */
 export const UNSCOUTED_TRI = "#7c8b6a";
-/** Lattice outlines: a warm grey, light (matches FieldLatticeLayer's LINE_RGB and alphas). */
-export const LINE_GREY = "#6e695d";
-export const TRI_LINE_OPACITY = 0.2;
-export const HEXA_LINE_OPACITY = 0.34;
+/** The lattice ground, clay look: a warm near-white, nearly opaque — the scene is high-key and
+ *  the terrain's light and shadow (FieldLatticeLayer) carry the depth, not the colour. */
+export const CLAY_GROUND = "#f2efe8";
+export const CLAY_GROUND_OPACITY = 0.92;
+/** Lattice outlines: a light warm grey, faint (matches FieldLatticeLayer's LINE_RGB and alphas). */
+export const LINE_GREY = "#a39d90";
+export const TRI_LINE_OPACITY = 0.14;
+export const HEXA_LINE_OPACITY = 0.22;
 
 export const FG_LAYERS = ["fg-tri-fill", "fg-tri-line", "fg-hexa-line", "fg-pts", "blocks-heat", "blocks-heat-tri"] as const;
 
@@ -99,7 +103,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         source: "fg-tri",
         minzoom: TRI_ZOOM - FADE_DZ,
         paint: {
-          "fill-color": ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never,
+          "fill-color": ["coalesce", ["feature-state", "c"], CLAY_GROUND] as never,
           "fill-opacity": triFillOpacity(TRI_ZOOM) as never,
         },
       },
@@ -213,7 +217,7 @@ export function fadeIn(z: number, to: number) {
 /** Visited triangles strong, unscouted faint, both ramping in over the fade. */
 export function triFillOpacity(triZoom: number) {
   const visited = ["to-boolean", ["feature-state", "c"]];
-  return ["interpolate", ["linear"], ["zoom"], triZoom - FADE_DZ, 0, triZoom, ["case", visited, 0.88, 0.28]];
+  return ["interpolate", ["linear"], ["zoom"], triZoom - FADE_DZ, 0, triZoom, ["case", visited, 0.88, CLAY_GROUND_OPACITY]];
 }
 
 function heatTriOpacity(triZoom: number) {
@@ -303,7 +307,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       minzoom: triZoom - FADE_DZ,
       layout: vis(visible.tri),
       paint: {
-        "fill-color": ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never,
+        "fill-color": ["coalesce", ["feature-state", "c"], CLAY_GROUND] as never,
         "fill-opacity": triFillOpacity(triZoom) as never,
       },
     },
@@ -347,6 +351,14 @@ export function setChunkVisibility(map: maplibregl.Map, v: { tri: boolean; hexa:
   const { fill, line, hexa } = chunkLayerIds(map);
   for (const id of [...fill, ...line]) map.setLayoutProperty(id, "visibility", v.tri ? "visible" : "none");
   for (const id of hexa) map.setLayoutProperty(id, "visibility", v.hexa ? "visible" : "none");
+}
+
+/** Focus (./focus): edge-piece triangles only on the blocks named (``null`` = every block). */
+export function setChunkFocus(map: maplibregl.Map, blocks: string[] | null): void {
+  const isTri = ["!", ["has", "k"]];
+  const filter = (blocks ? ["all", isTri, ["in", ["get", "b"], ["literal", blocks]]] : isTri) as never;
+  const { fill, line } = chunkLayerIds(map);
+  for (const id of [...fill, ...line]) map.setFilter(id, filter);
 }
 
 /** Where a triad is drawn: a GPU instance of the lattice layer, or a feature of an edge-piece

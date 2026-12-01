@@ -1,6 +1,6 @@
 /**
  * Pure geometry for the scout pins layer (ScoutPinsLayer): where each pin head is, the string
- * through a walk's pins, where the moving cube is along it, and picking a pin under the pointer.
+ * through a walk's pins, where the marker is along it, and picking a pin under the pointer.
  */
 
 /** A scouted hexa's pin: ``topM`` = where the pole starts (ground × exaggeration + column), metres. */
@@ -8,16 +8,53 @@ export interface PinDatum {
   key: string;
   lngLat: [number, number];
   topM: number;
+  /** the head's colour: the scout who last stood there (absent = the neutral pin ink) */
+  color?: string;
 }
 /** One walk: its pins in walking order, drawn in the scout's colour. */
 export interface StringDatum {
   color: string;
   keys: string[];
+  /** each key's capture time, seconds after the walk's start: the marker replays them (optional) */
+  secs?: number[];
+}
+
+/** The marker replays a walk at this many times real time (1 s on screen = 1 min walked). */
+export const REPLAY_SPEED = 60;
+/** It rests this long (screen seconds) at the walk's end before starting over. */
+export const REPLAY_REST_S = 1.5;
+
+/**
+ * Where the marker is after ``tSec`` screen seconds on a walk timed by ``times`` (seconds after its
+ * start, one per point, non-decreasing): the segment it is on and how far along (0..1), moving
+ * between two stations in the time the scout took and looping after a rest at the end. Times that
+ * are missing or not increasing fall back to an even pace.
+ */
+export function replayAt(times: ArrayLike<number>, tSec: number, speed = REPLAY_SPEED): { seg: number; f: number } {
+  const n = times.length;
+  if (n < 2) return { seg: 0, f: 0 };
+  let ok = Number.isFinite(times[0]);
+  for (let i = 1; i < n && ok; i++) ok = Number.isFinite(times[i]) && times[i] >= times[i - 1];
+  const T = (i: number) => (ok ? times[i] - times[0] : i * 60);
+  const total = T(n - 1);
+  if (!(total > 0)) return { seg: 0, f: 0 };
+  const loop = total + REPLAY_REST_S * speed;
+  const w = (Math.max(0, tSec) * speed) % loop;
+  if (w >= total) return { seg: n - 2, f: 1 };
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (T(mid) <= w) lo = mid;
+    else hi = mid;
+  }
+  const d = T(lo + 1) - T(lo);
+  return { seg: lo, f: d > 0 ? (w - T(lo)) / d : 1 };
 }
 
 /** Pole length above the column top (metres); the head sits at its top. */
 export const POLE_M = 3;
-/** The moving cube's steady pace along a string (metres per second). */
+/** The marker's steady pace along a string (metres per second). */
 export const MOVER_SPEED_MPS = 5;
 
 // MapLibre's own earth (mean radius 6 371 008.8 m), so heights agree with its 3D layers.

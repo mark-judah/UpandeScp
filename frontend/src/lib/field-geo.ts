@@ -499,6 +499,7 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
   const out: string[] = [];
   for (const b of blocks) {
     const { enc, cells } = b;
+    const props = `{"b":${JSON.stringify(b.name)}}`; // the block, for the focus filter
     for (const [i, t, ring] of enc.e) {
       const pts: string[] = [];
       for (let j = 0; j + 1 < ring.length; j += 2) {
@@ -507,7 +508,7 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
       }
       pts.push(pts[0]);
       const id = b.clip.get(i * 8 + t);
-      out.push(`{"type":"Feature","id":${id},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      out.push(`{"type":"Feature","id":${id},"properties":${props},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
     for (const [own, delta] of enc.x ?? []) {
       const pts: string[] = [];
@@ -519,7 +520,7 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
         pts.push(`[${fmt(x / 1e7)},${fmt(y / 1e7)}]`);
       }
       const id = b.clip.get(own);
-      out.push(`{"type":"Feature","id":${id},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      out.push(`{"type":"Feature","id":${id},"properties":${props},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
   }
   return `{"type":"FeatureCollection","features":[${out.join(",")}]}`;

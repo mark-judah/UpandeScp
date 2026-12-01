@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { AvocadoTreeMap } from "./AvocadoTreeMap";
-import type { AvocadoView, MapUnitKind } from "./tree-map-types";
+import type { AvocadoView } from "./tree-map-types";
 import { deriveScoutColors, deriveScoutRoster } from "./derive-scouts";
 import { fetchScoutLookup } from "@/lib/scouting-api";
 import { RowsSkeleton } from "@/components/Loading";
-
-const UNIT_WORDS: Record<MapUnitKind, string> = {
-  trees: "Orchard trees",
-  triads: "Mapped fields",
-  blocks: "Blocks",
-};
 
 export function AvocadoScouting({ crop = "Avocado" }: { crop?: string } = {}) {
   const [scoutNames, setScoutNames] = useState<Record<string, string>>({});
@@ -21,9 +15,8 @@ export function AvocadoScouting({ crop = "Avocado" }: { crop?: string } = {}) {
   const view = useMemo<AvocadoView>(
     () => ({
       title: "Scouting Map",
-      subtitle: "Orchard trees · per-scout coloring · click a block to fly in",
-      subtitleFor: (unit) =>
-        unit ? `${UNIT_WORDS[unit]} · per-scout coloring · click a block to fly in` : "Per-scout coloring · click a block to fly in",
+      // no eyebrow line: the map, the scouts list and the date filter say it all
+      subtitle: "",
       showTracks: true,
       deriveColors: deriveScoutColors,
       panelTitle: "Scouts",

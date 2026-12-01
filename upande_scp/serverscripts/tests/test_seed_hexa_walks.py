@@ -215,3 +215,39 @@ class TestSeedHexaWalks(unittest.TestCase):
 		for emp in frappe.get_all("Employee", filters={"employee_name": ("like", "Hexa3D Seed Scout%")}, pluck="name"):
 			self.assertTrue(frappe.db.exists("Scouting Entry", {"scouts_name": emp}), emp)
 		self.assertEqual(S.purge(farm=TEST_FARM), 0)
+
+
+class TestMonthPass(TestSeedHexaWalks):
+	"""run_month's building block: ONE complete pass over a block, at a fast and a slow pace."""
+
+	def _pass(self, speed, seed=4):
+		import random
+
+		bm = S._block_map(self.block)
+		return S._pass_sessions(bm, random.Random(seed), speed)
+
+	def test_one_pass_covers_the_block_and_ends(self):
+		for speed in ("fast", "slow"):
+			sessions = self._pass(speed)
+			self.assertTrue(sessions)
+			stations = [p for s in sessions for p in s]
+			# the pass reaches both ends of the block along its long axis
+			bm = S._block_map(self.block)
+			us = [S._Zigzag(bm, None, 0.0, full=True)._u((x, y)) for x, y, _, _ in stations]
+			u0, u1 = bm["urange"]
+			self.assertLess(min(us) - u0, 0.25 * (u1 - u0))
+			self.assertLess(u1 - max(us), 0.25 * (u1 - u0))
+
+	def test_fast_scout_is_quicker_per_station(self):
+		def pace(sessions):
+			ts = [(s[-1][3] - s[0][3]) / (len(s) - 1) for s in sessions if len(s) > 1]
+			return sum(ts) / len(ts)
+
+		self.assertLess(pace(self._pass("fast")) * 2, pace(self._pass("slow")))
+
+	def test_sessions_fit_their_working_time_and_never_jump(self):
+		for speed in ("fast", "slow"):
+			for k, s in enumerate(self._pass(speed)):
+				self.assertLessEqual(s[-1][3], S.MONTH_SESSIONS[k % 2][2] * 60 + 300)
+				for a, b in zip(s, s[1:]):
+					self.assertLessEqual(math.hypot(b[0] - a[0], b[1] - a[1]), 2 * S.STATION_SPACING_M)

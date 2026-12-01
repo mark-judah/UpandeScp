@@ -1,8 +1,8 @@
 /**
- * The hexa 3D view's data, pure: the scouted area as raised triangles (each triad scouted in range,
- * raised above the terrain by its finding count, in ONE colour), a pin on each scouted triad, and
- * each scout's walks as strings through those pins in capture-time order. Built from the entries the
- * map already holds; nothing here touches the map.
+ * The hexa 3D view's data, pure: the scouted area (the triads scouts actually stood on, plus any
+ * within COVER_RADIUS_M of a station when that is set), flat on the terrain, in its scout's colour), a pin on each station's triad, and each scout's walks
+ * as strings through those pins in capture-time order. Built from the entries the map already
+ * holds; nothing here touches the map.
  *
  * Unscouted triads are never raised or lowered: no record is not evidence of absence.
  */
@@ -18,6 +18,60 @@ export const DEFAULT_EXAGGERATION = 1;
 export const RAISE_BASE_M = 0.6;
 /** The one colour of raised (scouted) triads when no scout is picked. */
 export const RAISED_COLOR = "#C8553D";
+/** What a scout is credited with around a station (metres). 0 = only the triad they stood on is
+ *  lit (and counted in "Area visited"); a radius would also light the triads around it. */
+export const COVER_RADIUS_M = 0;
+/** Sampling step inside the circle (metres): under a triad's in-circle diameter (5 m side ≈ 2.9 m),
+ *  so every triad wholly inside the circle is hit. */
+export const COVER_STEP_M = 2;
+/** Pins stand on the flat scouted area (lattice lift + clearance, metres above the ground). */
+export const PIN_BASE_M = 0.75;
+
+/**
+ * The triads covered around each station: each station triad's centre, every lattice triad within
+ * ``radiusM`` (sampled on a COVER_STEP_M grid with ``pick``). The value is the scout who covered it
+ * last; a station's own triad always keeps the scout who stood there. ``stations`` are station triad name → its visits (time-ordered).
+ */
+export function coveredTriads(
+  stations: Iterable<[string, [number, number], string]>,
+  pick: (lng: number, lat: number) => string | null,
+  radiusM = COVER_RADIUS_M,
+  stepM = COVER_STEP_M,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const n = Math.floor(radiusM / stepM);
+  const r2 = radiusM * radiusM;
+  const list = [...stations];
+  for (const [, [lng, lat], scout] of list) {
+    const dLat = stepM / 111320;
+    const dLng = stepM / (111320 * Math.cos((lat * Math.PI) / 180));
+    for (let i = -n; i <= n; i++)
+      for (let j = -n; j <= n; j++) {
+        if ((i * i + j * j) * stepM * stepM > r2 || (i === 0 && j === 0)) continue;
+        const t = pick(lng + i * dLng, lat + j * dLat);
+        if (t) out.set(t, scout);
+      }
+  }
+  // a station's own triad is always its own scout's (where they actually stood)
+  for (const [key, , scout] of list) out.set(key, scout);
+  return out;
+}
+
+/** Station triads (with their centres and last scout) of some entries, for ``coveredTriads``. */
+export function stationsOf(entries: Entry[], field: FarmLattice): [string, [number, number], string][] {
+  const out: [string, [number, number], string][] = [];
+  for (const [name, v] of pinVisits(entries, triadKeyOf)) {
+    const ring = triadRing(field, name);
+    if (!ring || ring.length < 3) continue;
+    out.push([name, centreOf(ring), v[v.length - 1]?.scout ?? ""]);
+  }
+  return out;
+}
+
+const centreOf = (ring: [number, number][]): [number, number] => [
+  ring.reduce((s, p) => s + p[0], 0) / ring.length,
+  ring.reduce((s, p) => s + p[1], 0) / ring.length,
+];
 
 export type ObsKind = "pest" | "disease";
 export interface Finding {
@@ -65,8 +119,18 @@ export interface ScoutedTriad {
   byObs: Map<string, Finding>;
 }
 
+/** A coarse piece of the scouted area: one of the six triangles of a scouted Hexa. */
+export interface HexaPiece {
+  key: string;
+  ring: [number, number][];
+  scout: string;
+  block: string;
+}
+
 export interface Hexa3d {
-  /** raised triads, as fill-extrusion features (heights above the terrain) */
+  /** the scouted Hexas, out of focus: each as its six triangles, in its scout's colour */
+  hexas: HexaPiece[];
+  /** the scouted area: covered triads, flat (top 0), each with its scout */
   triads: { type: "FeatureCollection"; features: unknown[] };
   pins: PinDatum[];
   strings: StringDatum[];
@@ -88,6 +152,8 @@ export function buildHexa3d(args: {
   filter?: FindingFilter;
   scout?: string | null;
   scoutColor: (scout: string) => string;
+  /** the inspected radius around a station (COVER_RADIUS_M) */
+  radiusM?: number;
 }): Hexa3d {
   const { field, groundAt, filter, scout, scoutColor } = args;
   const entries = scout ? args.entries.filter((e) => e.scouts_name === scout) : args.entries;
@@ -104,6 +170,7 @@ export function buildHexa3d(args: {
     }
   }
   const features: unknown[] = [];
+  const stations: [string, [number, number], string][] = [];
   const pins: PinDatum[] = [];
   const info: Hexa3d["info"] = new Map();
   for (const [name, v] of visits) {
@@ -112,19 +179,36 @@ export function buildHexa3d(args: {
     if (!ring || ring.length < 3 || !k) continue; // block not loaded / no such triad: skipped, never thrown
     const byObs = found.get(name) ?? new Map<string, Finding>();
     const count = [...byObs.values()].reduce((n, f) => n + f.count, 0);
-    const raise = raiseM(count);
-    features.push({
-      type: "Feature",
-      properties: { key: name, base: 0, top: raise, color, count },
-      geometry: { type: "Polygon", coordinates: [[...ring, ring[0]]] },
-    });
-    const c: [number, number] = [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length];
-    pins.push({ key: name, lngLat: c, topM: (groundAt ? groundAt(c[0], c[1]) : 0) + raise });
+    const c = centreOf(ring);
+    stations.push([name, c, v[v.length - 1]?.scout ?? ""]);
+    pins.push({ key: name, lngLat: c, topM: (groundAt ? groundAt(c[0], c[1]) : 0) + PIN_BASE_M, color: scoutColor(v[v.length - 1]?.scout ?? "") });
     info.set(name, { block: k.block, hexa: k.hexa, t: Number(name.slice(name.lastIndexOf(" ") + 1)), visits: v, count, byObs });
   }
+  const hexaScout = new Map<string, [string, number, string]>(); // block|no -> [block, no, scout]
+  for (const [name, sc] of coveredTriads(stations, (lng, lat) => field.pick(lng, lat), args.radiusM)) {
+    const ring = triadRing(field, name);
+    const hk = hexaKeyOf(name);
+    if (!ring || ring.length < 3 || !hk) continue;
+    features.push({
+      type: "Feature",
+      properties: { key: name, base: 0, top: 0, color, scout: sc, block: hk.block, count: info.get(name)?.count ?? 0 },
+      geometry: { type: "Polygon", coordinates: [[...ring, ring[0]]] },
+    });
+    if (!hexaScout.has(hk.key)) hexaScout.set(hk.key, [hk.block, hk.hexa, sc]);
+  }
+  const hexas: HexaPiece[] = [];
+  for (const [block, no, sc] of hexaScout.values())
+    for (let t = 1; t <= 6; t++) {
+      const key = `${block} - Hexa ${no} - Triad ${t}`;
+      const ring = triadRing(field, key);
+      if (ring && ring.length >= 3) hexas.push({ key, ring, scout: sc, block });
+    }
   const pinned = new Set(pins.map((p) => p.key));
   const strings: StringDatum[] = buildWalks(entries, undefined, triadKeyOf)
-    .map((w) => ({ color: scoutColor(w.scout), keys: w.keys.filter((key) => pinned.has(key)) }))
+    .map((w) => {
+      const idx = w.keys.map((key, i) => (pinned.has(key) ? i : -1)).filter((i) => i >= 0);
+      return { color: scoutColor(w.scout), keys: idx.map((i) => w.keys[i]), secs: idx.map((i) => w.secs[i]) };
+    })
     .filter((s) => s.keys.length >= 2);
-  return { triads: { type: "FeatureCollection", features }, pins, strings, info };
+  return { triads: { type: "FeatureCollection", features }, hexas, pins, strings, info };
 }

@@ -12,6 +12,9 @@
  *
  * Fades mirror the flicker fix: each layer ramps in over FADE_DZ zoom before its threshold.
  *
+ * Focus (./focus, as the tree map's detail radius): only blocks near the view's centre, zoomed in,
+ * draw their triangles and triangle outlines; every other block shows its Hexa outlines only.
+ *
  * Calm lines: outlines are a warm grey, thin and light, and each segment fades by its own on-screen
  * size — an edge shorter than a few pixels (far away in a tilted view, or zoomed out) melts away
  * instead of piling into a dark moiré — and everything fades into the paper haze with distance
@@ -27,18 +30,23 @@
  */
 import maplibregl from "maplibre-gl";
 import type { HeldLattice } from "@/lib/field-geo";
-import { demScale, type DemGrid } from "@/lib/farm-dem";
-import { FADE_DZ, HEXA_LINE_ZOOM, TRI_LINE_ZOOM, UNSCOUTED_TRI } from "./field-layers";
+import { demGradient, demScale, type DemGrid } from "@/lib/farm-dem";
+import { CLAY_GROUND, CLAY_GROUND_OPACITY, FADE_DZ, HEXA_LINE_OPACITY, HEXA_LINE_ZOOM, LINE_GREY, TRI_LINE_OPACITY, TRI_LINE_ZOOM } from "./field-layers";
 import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange, worldSize } from "./soft-view";
+import { boxInFocus, mapFocus } from "./focus";
 
 export const LATTICE_LAYER_ID = "fg-lattice";
 const C = 2 * Math.PI * 6378137; // Web-Mercator metres per mercator unit
 const VISITED_ALPHA = 0.88;
-const UNSCOUTED_ALPHA = 0.28;
-const HEXA_ALPHA = 0.34;
-const TRI_LINE_ALPHA = 0.2;
-/** Outline colour: a warm grey (the ink softened toward the paper), not black. */
-export const LINE_RGB: [number, number, number] = [0x6e / 255, 0x69 / 255, 0x5d / 255];
+const UNSCOUTED_ALPHA = CLAY_GROUND_OPACITY;
+const HEXA_ALPHA = HEXA_LINE_OPACITY;
+const TRI_LINE_ALPHA = TRI_LINE_OPACITY;
+/** Outline colour: a light warm grey (field-layers LINE_GREY), not black. */
+export const LINE_RGB: [number, number, number] = [
+  parseInt(LINE_GREY.slice(1, 3), 16) / 255,
+  parseInt(LINE_GREY.slice(3, 5), 16) / 255,
+  parseInt(LINE_GREY.slice(5, 7), 16) / 255,
+];
 /** On-screen edge length (CSS px) over which an outline fades in: gone below LO, full above HI. */
 export const LINE_FADE_PX: [number, number] = [4, 18];
 
@@ -47,7 +55,7 @@ function hexRgb(hex: string): [number, number, number] {
   const v = parseInt(h.length === 3 ? h.replace(/(.)/g, "$1$1") : h.slice(0, 6), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
-const UNSCOUTED_RGB = hexRgb(UNSCOUTED_TRI);
+const UNSCOUTED_RGB = hexRgb(CLAY_GROUND);
 
 /** 0 at z - FADE_DZ, 1 at z. */
 export function fade(zoom: number, z: number): number {
@@ -79,6 +87,18 @@ float demH(vec2 q) {
   float h00 = texelFetch(u_dem, a, 0).r; float h10 = texelFetch(u_dem, ivec2(b.x, a.y), 0).r;
   float h01 = texelFetch(u_dem, ivec2(a.x, b.y), 0).r; float h11 = texelFetch(u_dem, b, 0).r;
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+uniform highp sampler2D u_grad;
+// Clay light: the ground's slope (u_grad: precomputed per DEM pixel, hardware-filtered, one fetch)
+// against a north-west sun, normalised so flat ground keeps its colour; sun-facing slopes
+// brighten, the far side falls into soft shadow.
+float clayLit(vec2 q) {
+  vec2 uv = ((q - u_dem_o) * u_dem_n + 0.5) / vec2(textureSize(u_grad, 0));
+  vec2 g = texture(u_grad, uv).rg * u_ex;
+  vec3 gn = normalize(vec3(-g.x, -g.y, 1.0));
+  const vec3 SUN = vec3(-0.4729, -0.5780, 0.7357); // normalize(-0.45, -0.55, 0.7)
+  const float AMB = 0.55;
+  return clamp((AMB + (1.0 - AMB) * max(dot(gn, SUN), 0.0)) / (AMB + (1.0 - AMB) * SUN.z), 0.62, 1.08);
 }`;
 const Z_TERRAIN: Z = {
   decl: DEM_GLSL,
@@ -94,6 +114,9 @@ const SOFT = `uniform vec3 u_haze; uniform vec3 u_hazeCol; uniform float u_pxk; 
 float hazeAt(float w) { return u_haze.z * smoothstep(u_haze.x, u_haze.y, w); }
 float sizeFade(float units, float w) { return smoothstep(u_fpx.x, u_fpx.y, units * u_pxk / max(w, 1e-6)); }`;
 
+/** Clay light (terrain only): DEM_GLSL's ``clayLit`` — one filtered fetch per vertex. */
+const CLAY_LIGHT_GLSL = "rgb *= clayLit(q);";
+
 const vsTri = (r: Z) => `#version 300 es
 in vec2 a_c; in float a_t; in vec4 a_col; ${r.decl}
 uniform mat4 u_m; uniform mat2 u_lin; uniform vec2 u_o; uniform float u_side; uniform float u_alpha;
@@ -106,7 +129,9 @@ void main() {
   vec2 q = u_o + u_lin * p;
   gl_Position = u_m * vec4(q, ${r.z(TRI_LIFT_M)}, 1.0);
   float a = a_col.a * u_alpha;
-  v_col = vec4(mix(a_col.rgb, u_hazeCol, hazeAt(gl_Position.w)) * a, a);
+  vec3 rgb = a_col.rgb;
+  ${r.decl.includes("demH") ? CLAY_LIGHT_GLSL : ""}
+  v_col = vec4(mix(rgb, u_hazeCol, hazeAt(gl_Position.w)) * a, a);
 }`;
 
 // Triangle outline: 3 segments = 6 vertices per instance, corners [C, Va, Vb].
@@ -184,6 +209,21 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   return p;
 }
 
+/** The DEM's slope (farm-dem demGradient) as an RG16F texture, LINEAR-filtered, so the clay light
+ *  is one hardware-interpolated fetch per vertex. Into ``tex`` or a new one. */
+export function uploadGradTexture(gl: WebGL2RenderingContext, dem: DemGrid, tex: WebGLTexture | null): WebGLTexture {
+  const t = tex ?? gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, dem.w, dem.h, 0, gl.RG, gl.FLOAT, demGradient(dem));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return t;
+}
+
 /** The DEM as an R32F texture (nearest; the shader interpolates), into ``tex`` or a new one. */
 export function uploadDemTexture(gl: WebGL2RenderingContext, dem: DemGrid, tex: WebGLTexture | null): WebGLTexture {
   const t = tex ?? gl.createTexture()!;
@@ -209,6 +249,8 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   private pending: GpuBlock[] = [];
   private ref: [number, number] | null = null;
   private byHeld = new Map<HeldLattice, GpuBlock>();
+  /** uniform locations per program (looked up once) */
+  private locs = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private progTri: WebGLProgram | null = null;
   private progTriLine: WebGLProgram | null = null;
   private progHex: WebGLProgram | null = null;
@@ -218,10 +260,13 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   /** The farm's DEM (null = flat) and its texture. */
   private dem: DemGrid | null = null;
   private demTex: WebGLTexture | null = null;
+  private gradTex: WebGLTexture | null = null;
   private ex = 1;
   private visible = { tri: true, hexa: true };
   /** Last frame's time (ms) and a rolling count, for the measurements. */
   frameMs = 0;
+  /** How many blocks drew their triangles in the last frame (focus). */
+  focusedCount = 0;
 
   constructor(
     private triZoom: number,
@@ -256,7 +301,9 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
       }
       for (const p of [this.progTri, this.progTriLine, this.progHex, this.progTri3, this.progTriLine3, this.progHex3]) if (p) gl.deleteProgram(p);
       if (this.demTex) gl.deleteTexture(this.demTex);
+      if (this.gradTex) gl.deleteTexture(this.gradTex);
       this.demTex = null;
+      this.gradTex = null;
     }
     this.blocks = [];
     this.byHeld.clear();
@@ -290,6 +337,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
 
   private uploadDem(): void {
     this.demTex = uploadDemTexture(this.gl!, this.dem!, this.demTex);
+    this.gradTex = uploadGradTexture(this.gl!, this.dem!, this.gradTex);
   }
 
   get triangleCount(): number {
@@ -444,27 +492,38 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
       /* no haze */
     }
     const pxk = worldSize(map) * haze.w0;
+    // Uniform locations are looked up once per program, not per block per frame.
+    const loc = (p: WebGLProgram, name: string) => {
+      let byName = this.locs.get(p);
+      if (!byName) this.locs.set(p, (byName = new Map()));
+      let l = byName.get(name);
+      if (l === undefined) byName.set(name, (l = g.getUniformLocation(p, name)));
+      return l;
+    };
     const uniforms = (p: WebGLProgram, b: GpuBlock) => {
-      g.uniformMatrix4fv(g.getUniformLocation(p, "u_m"), false, m);
-      g.uniform3f(g.getUniformLocation(p, "u_haze"), haze.near, haze.far, haze.near < 1e29 ? HAZE_MAX : 0);
-      g.uniform3fv(g.getUniformLocation(p, "u_hazeCol"), HAZE_RGB);
-      g.uniform1f(g.getUniformLocation(p, "u_pxk"), pxk);
-      g.uniform2f(g.getUniformLocation(p, "u_fpx"), LINE_FADE_PX[0], LINE_FADE_PX[1]);
-      g.uniformMatrix2fv(g.getUniformLocation(p, "u_lin"), false, b.lin);
-      g.uniform2fv(g.getUniformLocation(p, "u_o"), b.o);
-      g.uniform1f(g.getUniformLocation(p, "u_side"), b.side);
+      g.uniformMatrix4fv(loc(p, "u_m"), false, m);
+      g.uniform3f(loc(p, "u_haze"), haze.near, haze.far, haze.near < 1e29 ? HAZE_MAX : 0);
+      g.uniform3fv(loc(p, "u_hazeCol"), HAZE_RGB);
+      g.uniform1f(loc(p, "u_pxk"), pxk);
+      g.uniform2f(loc(p, "u_fpx"), LINE_FADE_PX[0], LINE_FADE_PX[1]);
+      g.uniformMatrix2fv(loc(p, "u_lin"), false, b.lin);
+      g.uniform2fv(loc(p, "u_o"), b.o);
+      g.uniform1f(loc(p, "u_side"), b.side);
       if (relief) {
-        g.uniform1f(g.getUniformLocation(p, "u_mpm"), b.mpm);
-        g.uniform1f(g.getUniformLocation(p, "u_ex"), this.ex);
-        g.uniform1i(g.getUniformLocation(p, "u_dem"), 0);
-        g.uniform2fv(g.getUniformLocation(p, "u_dem_o"), demO);
-        g.uniform1f(g.getUniformLocation(p, "u_dem_n"), demN);
+        g.uniform1f(loc(p, "u_mpm"), b.mpm);
+        g.uniform1f(loc(p, "u_ex"), this.ex);
+        g.uniform1i(loc(p, "u_dem"), 0);
+        g.uniform1i(loc(p, "u_grad"), 1);
+        g.uniform2fv(loc(p, "u_dem_o"), demO);
+        g.uniform1f(loc(p, "u_dem_n"), demN);
       }
     };
     // DEM origin relative to the farm reference (float64 here, small in float32), pixels per unit.
     const demN = this.dem ? demScale(this.dem) : 0;
     const demO = new Float32Array(this.dem ? [this.dem.x0 / demN - rx, this.dem.y0 / demN - ry] : [0, 0]);
     if (relief) {
+      g.activeTexture(g.TEXTURE1);
+      g.bindTexture(g.TEXTURE_2D, this.gradTex);
       g.activeTexture(g.TEXTURE0);
       g.bindTexture(g.TEXTURE_2D, this.demTex);
     }
@@ -472,10 +531,13 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     const progTriLine = relief ? this.progTriLine3! : this.progTriLine!;
     const progHex = relief ? this.progHex3! : this.progHex!;
     const shown = this.blocks.filter(inView);
+    const focus = mapFocus(map);
+    const focused = shown.filter((b) => boxInFocus(b.merc, focus));
+    this.focusedCount = focused.length;
     if (fTri > 0) {
       g.useProgram(progTri);
       g.uniform1f(g.getUniformLocation(progTri, "u_alpha"), fTri);
-      for (const b of shown) {
+      for (const b of focused) {
         if (b.dirty && b.colorBuf) {
           g.bindBuffer(g.ARRAY_BUFFER, b.colorBuf);
           g.bufferSubData(g.ARRAY_BUFFER, 0, b.colors);
@@ -492,7 +554,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
       g.useProgram(progTriLine);
       const al = TRI_LINE_ALPHA * fLine;
       g.uniform4f(g.getUniformLocation(progTriLine, "u_col"), LINE_RGB[0], LINE_RGB[1], LINE_RGB[2], al);
-      for (const b of shown) {
+      for (const b of focused) {
         uniforms(progTriLine, b);
         g.bindVertexArray(b.vaoTriLine!);
         g.drawArraysInstanced(g.LINES, 0, 6, b.nTri);
@@ -512,6 +574,9 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (relief) {
       g.depthMask(true);
       g.bindTexture(g.TEXTURE_2D, null);
+      g.activeTexture(g.TEXTURE1);
+      g.bindTexture(g.TEXTURE_2D, null);
+      g.activeTexture(g.TEXTURE0);
     }
     this.frameMs = performance.now() - t0;
     void gl;

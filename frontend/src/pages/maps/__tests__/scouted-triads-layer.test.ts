@@ -9,9 +9,13 @@ import {
   buildTriadInstances,
   highlightMask,
   triadColors,
+  clayTint,
   softTone,
   type TriadItem,
+  focusFlags,
+  shownAt,
 } from "../ScoutedTriadsLayer";
+import { FOCUS_MIN_ZOOM, focusAt } from "../focus";
 
 const tri = (key: string, lng: number, lat: number, raiseM: number, scout: string): TriadItem => ({
   key,
@@ -112,9 +116,9 @@ describe("highlight", () => {
     expect(Array.from(highlightMask(["Ann", "Bo", "Ann"], "Ann"))).toEqual([1, 0, 1]);
     expect(Array.from(highlightMask(["Ann", "Bo"], "Zed"))).toEqual([0, 0]);
   });
-  it("colours: a softened base for highlighted, a pale dim toward the paper for the rest", () => {
+  it("colours: the base's clay tint for highlighted, a pale dim toward the paper for the rest", () => {
     const { on, dim } = triadColors("#C8553D");
-    expect(on.map((v) => Math.round(v * 255))).toEqual(softTone([0xc8, 0x55, 0x3d]).map(Math.round));
+    expect(on.map((v) => Math.round(v * 255))).toEqual(clayTint([0xc8, 0x55, 0x3d]).map(Math.round)); // the scout's clay tint
     for (let i = 0; i < 3; i++) expect(dim[i]).toBeGreaterThan(on[i] - 1e-9);
     expect(Math.max(...dim) - Math.min(...dim)).toBeLessThan(Math.max(...on) - Math.min(...on)); // less saturated
   });
@@ -155,7 +159,8 @@ describe("ScoutedTriadsLayer", () => {
   });
   const setup = () => {
     const f = fakeGl();
-    const map = { triggerRepaint: vi.fn(), getCanvas: () => ({ clientWidth: 200, clientHeight: 100 }) };
+    // centred on the triads, zoomed in: their block (none given = always fine) is in focus
+    const map = { triggerRepaint: vi.fn(), getCanvas: () => ({ clientWidth: 200, clientHeight: 100 }), getCenter: () => ({ lng: 34.8, lat: 1.06 }), getZoom: () => 19 };
     const layer = new ScoutedTriadsLayer();
     layer.onAdd(map as never, f.gl);
     layer.setData(ITEMS);
@@ -168,15 +173,16 @@ describe("ScoutedTriadsLayer", () => {
     layer.render({} as never, I16);
     expect(draws(calls)).toEqual([]);
   });
-  it("shown: ONE instanced draw of the 39-vertex prism for every triad, depth-tested", () => {
+  it("shown: ONE instanced draw of the flat triangle (no walls, no bevel) for every triad, depth-tested", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
     layer.render({} as never, I16);
-    expect(draws(calls)).toEqual([["drawArraysInstanced", "TRIANGLES", 0, 39, 3]]);
+    expect(draws(calls)).toEqual([["drawArraysInstanced", "TRIANGLES", 0, 3, 3]]);
+    expect(calls).toContainEqual(["uniform1f", expect.stringMatching(/:u_bevel$/), 0]);
     expect(calls).toContainEqual(["enable", "DEPTH_TEST"]);
     expect(layer.count).toBe(3);
   });
-  it("relief eases the raise (u_k) and at 0 (the top view) draws and picks nothing", () => {
+  it("relief eases the raise (u_k); the flat area is still drawn in the top view (0)", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
     layer.setRelief(0.4);
@@ -186,8 +192,7 @@ describe("ScoutedTriadsLayer", () => {
     calls.length = 0;
     layer.setRelief(0);
     layer.render({} as never, I16);
-    expect(draws(calls)).toEqual([]);
-    expect(layer.pick(10, 10)).toBeNull();
+    expect(draws(calls)).toHaveLength(1);
   });
   it("uploads the instance buffer once, not per frame", () => {
     const { layer, calls } = setup();
@@ -197,16 +202,18 @@ describe("ScoutedTriadsLayer", () => {
     const floatUploads = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 3 * FLOATS_PER_INSTANCE);
     expect(floatUploads.length).toBe(1);
   });
-  it("highlight rewrites the per-instance highlight buffer and the colour uniforms", () => {
+  it("each triad in its scout's clay tint; a highlight pales the other scouts", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
-    layer.setColor("#2BA6E0");
+    layer.setScoutColors((sc) => (sc === "Bo" ? "#2BA6E0" : "#C8553D"));
     layer.setHighlight("Bo");
     layer.render({} as never, I16);
-    const hl = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 3).pop();
-    expect(Array.from(hl![2] as Float32Array)).toEqual([0, 1, 0]);
-    const on = calls.find((c) => c[0] === "uniform3fv" && String(c[1]).endsWith(":u_on"));
-    expect((on![2] as number[]).map((v) => Math.round(v * 255))).toEqual(softTone([0x2b, 0xa6, 0xe0]).map(Math.round));
+    const col = calls.filter((c) => c[0] === "bufferData" && c[2] instanceof Float32Array && (c[2] as Float32Array).length === 9).pop();
+    const a = Array.from(col![2] as Float32Array).map((v) => Math.round(v * 255));
+    // Bo, lit: Bo's clay tint (float32 in the buffer: within one step)
+    clayTint([0x2b, 0xa6, 0xe0]).forEach((v, i) => expect(Math.abs(a[3 + i] - v)).toBeLessThanOrEqual(1));
+    const ann = triadColors("#C8553D");
+    expect(a.slice(0, 3)).toEqual(ann.dim.map((v) => Math.round(v * 255))); // Ann, paled
   });
   it("on terrain it stands on the shared DEM (the lattice's demH) and uploads it once", () => {
     const { layer, calls, sources } = setup();
@@ -215,7 +222,7 @@ describe("ScoutedTriadsLayer", () => {
     layer.render({} as never, I16);
     layer.render({} as never, I16);
     expect(sources.some((s) => s.includes("float demH(vec2 q)") && s.includes("demH(p) * u_ex"))).toBe(true);
-    expect(calls.filter((c) => c[0] === "texImage2D").length).toBe(1);
+    expect(calls.filter((c) => c[0] === "texImage2D").length).toBe(2); // heights + slope, once
     expect(calls).toContainEqual(["uniform1f", expect.stringMatching(/:u_ex$/), 1]);
   });
   it("picks the triad under the pointer on its top face, null elsewhere or when hidden", () => {
@@ -237,5 +244,28 @@ describe("ScoutedTriadsLayer", () => {
     expect(layer.pick(-50, -50)).toBeNull();
     layer.setVisible(false);
     expect(layer.pick(px, py)).toBeNull();
+  });
+});
+
+describe("focus: triads near the view centre, Hexas elsewhere", () => {
+  const items: TriadItem[] = [
+    { ...tri("A - Hexa 1 - Triad 1", 34.8, 1.06, 0, "Ann"), block: "A" },
+    { ...tri("A - Hexa 1 - Triad 1", 34.8, 1.06, 0, "Ann"), block: "A", coarse: true },
+    { ...tri("Z - Hexa 1 - Triad 1", 34.81, 1.06, 0, "Ann"), block: "Z" }, // ~1.1 km east
+    { ...tri("Z - Hexa 1 - Triad 1", 34.81, 1.06, 0, "Ann"), block: "Z", coarse: true },
+  ];
+  const inst = buildTriadInstances(items);
+  const shown = (f: ReturnType<typeof focusAt>) => {
+    const flags = focusFlags(inst.boxes, inst.blocks.length, f);
+    return items.map((_, i) => shownAt(inst.meta, i, flags));
+  };
+  it("zoomed in on block A: A's triads, Z's Hexas", () => {
+    expect(shown(focusAt(34.8, 1.06, 19))).toEqual([true, false, false, true]);
+  });
+  it("zoomed out: every block as Hexas", () => {
+    expect(shown(focusAt(34.8, 1.06, 15))).toEqual([false, true, false, true]);
+  });
+  it("the shader makes the same choice", () => {
+    expect(FOCUS_MIN_ZOOM).toBeGreaterThan(15);
   });
 });

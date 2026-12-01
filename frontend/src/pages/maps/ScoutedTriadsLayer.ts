@@ -1,35 +1,30 @@
 /**
- * The scouted area on the hexa 3D view: each scouted triad a raised, bevelled prism standing on the
- * terrain — one custom MapLibre WebGL2 layer, ONE instanced draw for every triad.
+ * The scouted area on the hexa map: every triad a scout covered, flat on the terrain in exactly
+ * THAT scout's colour (the legend's, the string's, the pin head's) — one custom MapLibre WebGL2 layer, ONE instanced draw for every triad.
  *
- * Geometry: a single 39-vertex template prism (no bottom face) is shared by all instances. Each
- * template vertex says which corner it is (0..2), whether it is pulled in for the bevel, its level
- * (ground / shoulder / top) and its face (top, a chamfer, a wall). Per instance only the triad's three
- * corners (mercator units relative to a farm reference, float32 — millimetres) and its raise (metres)
- * go to the GPU; the vertex shader builds the prism: the top face is the triangle shrunk about its
- * incentre (a uniform edge inset = the bevel), joined to the full-size shoulder by three 45° chamfers,
- * with vertical walls down to the ground. Gently shaded by face (a high ambient and a soft north-west
- * sun on the face normal), the walls darkening a little toward the ground (a soft contact shadow), so
- * the shape reads without hard contrast. Far prisms fade into the paper haze (soft-view hazeRange).
+ * A triad is drawn as its own triangle (the top face of a template prism whose bevel and walls are no
+ * longer used: no extrusion), draped on the same DEM the lattice drapes on (FieldLatticeLayer's
+ * DEM_GLSL) a hair above the lattice's own triangles (TRI_LIFT_M + TOP_CLEAR_M), so the two never
+ * z-fight. Per instance: its three corners (mercator relative to a farm reference, float32) and its
+ * colour (RGB, refilled on a highlight change, never geometry). Solid and unshaded, so it reads as the
+ * scout's own colour; far triads still fade into the paper haze.
  *
- * Terrain: every vertex stands on the same DEM the lattice drapes on (FieldLatticeLayer's DEM_GLSL,
- * MapLibre's pixel convention), times the terrain exaggeration; the raise is real metres above it
- * (never exaggerated), as the pins' ``topM``. A raise never sits below the lattice's own triangles
- * (TRI_LIFT_M), so the two never z-fight.
+ * Focus (./focus, as the tree map): an item is either FINE (a scouted triad) or COARSE (one of the six
+ * triangles of a scouted Hexa). Blocks in focus — near the view's centre, zoomed in — draw their fine
+ * items; every other block its coarse ones, so out of focus the scouted area reads as whole Hexas.
+ * Both sets sit in the one instance buffer; per frame only a small uniform of per-block flags
+ * changes (the vertex shader drops what is not shown), never a buffer.
  *
- * Colour: one colour for all raised triads (``setColor``), softened toward the paper (``softTone``:
- * a calmer, less saturated version of the pest colour). ``setHighlight(scout)`` keeps that scout's
- * triads in the colour and DIMS the others (pale, toward the paper) — a per-instance float, refilled
- * on change, never geometry.
- *
- * ``setRelief(k)`` (0..1) scales the raise while the view eases to the top view and back; at 0 the
- * prisms are not drawn (the flat lattice shows the scouted triangles there).
+ * ``setScoutColors(fn)`` gives each scout's colour (softened toward the paper, ``softTone``);
+ * ``setHighlight(scout)`` keeps that scout's triads in colour and pales the others. Drawn in the top
+ * view too (flat), so 2D and 3D show the same scouted area.
  */
 import type maplibregl from "maplibre-gl";
 import { demScale, sampleDem, type DemGrid } from "@/lib/farm-dem";
-import { DEM_GLSL, TRI_LIFT_M, uploadDemTexture } from "./FieldLatticeLayer";
+import { DEM_GLSL, TRI_LIFT_M, uploadDemTexture, uploadGradTexture } from "./FieldLatticeLayer";
 import { mercPerMetre, mercXY, projectMerc } from "./pins-geometry";
 import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange } from "./soft-view";
+import { boxInFocus, mapFocus, type Focus } from "./focus";
 
 export const SCOUTED_TRIADS_LAYER_ID = "scouted-triads-3d";
 
@@ -40,12 +35,26 @@ export interface TriadItem {
   /** metres above the terrain (hexa-3d raiseM) */
   raiseM: number;
   scout: string;
+  /** its block (focus is per block); absent = always shown as fine */
+  block?: string;
+  /** part of a scouted Hexa, shown when the block is out of focus */
+  coarse?: boolean;
 }
+
+/** Blocks the focus flags can tell apart (a vec4 uniform array of MAX_FOCUS_BLOCKS / 4). */
+export const MAX_FOCUS_BLOCKS = 256;
 
 /** Bevel (chamfer) size, metres: horizontal inset = vertical drop. Capped by the triangle and raise. */
 export const BEVEL_M = 0.35;
 /** A prism's top never sits below this far over the lattice's triangles (metres × exaggeration). */
 export const TOP_CLEAR_M = 0.15;
+/** Opacity of the scouted area: solid (the clay look shades it; nothing shows through). */
+export const TRIAD_ALPHA = 1;
+/** Clay look: how far a scout's colour is lifted toward the paper — a pale tint of the same hue,
+ *  so the scene stays high-key and the light and shadow of the ground carry the depth. The
+ *  pins, strings and marker keep the full colour as the accent. */
+export const CLAY_TINT = 0.5;
+/* Clay light: FieldLatticeLayer DEM_GLSL ``clayLit`` (one slope texture shared in spirit by both layers). */
 /** Where dimmed (non-highlighted) triads land between the colour and the paper. */
 const DIM_TOWARD = 0.72;
 /** How far the lit colour is softened: toward the paper, and toward its own grey. */
@@ -93,6 +102,11 @@ export interface TriadInstances {
   scouts: string[];
   /** per instance centroid, mercator (float64), for CPU picking */
   centre: Float64Array;
+  /** per instance [block index, coarse 0/1] */
+  meta: Float32Array<ArrayBuffer>;
+  /** block names by index and their mercator boxes [x0, y0, x1, y1] */
+  blocks: string[];
+  boxes: Float64Array;
 }
 
 /** The instance buffer for the items (a typed-array fill, no per-triad objects). Rings with fewer
@@ -105,17 +119,36 @@ export function buildTriadInstances(items: TriadItem[], ref?: [number, number]):
   const keys: string[] = new Array(n);
   const scouts: string[] = new Array(n);
   const r: [number, number] = ref ?? (n ? mercXY(ok[0].ring[0][0], ok[0].ring[0][1]) : [0, 0]);
+  const meta = new Float32Array(n * 2);
+  const blocks: string[] = [];
+  const blockIdx = new Map<string, number>();
+  const box: number[] = [];
   for (let i = 0; i < n; i++) {
     const it = ok[i];
     const o = i * FLOATS_PER_INSTANCE;
     let sx = 0;
     let sy = 0;
+    const bname = it.block ?? "";
+    let bi = blockIdx.get(bname);
+    if (bi === undefined) {
+      bi = blocks.length;
+      blockIdx.set(bname, bi);
+      blocks.push(bname);
+      box.push(Infinity, Infinity, -Infinity, -Infinity);
+    }
+    meta[i * 2] = it.block === undefined ? -1 : bi;
+    meta[i * 2 + 1] = it.coarse ? 1 : 0;
     for (let c = 0; c < 3; c++) {
       const [x, y] = mercXY(it.ring[c][0], it.ring[c][1]);
       data[o + c * 2] = x - r[0];
       data[o + c * 2 + 1] = y - r[1];
       sx += x;
       sy += y;
+      const b4 = bi * 4;
+      box[b4] = Math.min(box[b4], x);
+      box[b4 + 1] = Math.min(box[b4 + 1], y);
+      box[b4 + 2] = Math.max(box[b4 + 2], x);
+      box[b4 + 3] = Math.max(box[b4 + 3], y);
     }
     data[o + 6] = it.raiseM;
     centre[i * 2] = sx / 3;
@@ -123,7 +156,26 @@ export function buildTriadInstances(items: TriadItem[], ref?: [number, number]):
     keys[i] = it.key;
     scouts[i] = it.scout;
   }
-  return { ref: r, data, n, keys, scouts, centre };
+  return { ref: r, data, n, keys, scouts, centre, meta, blocks, boxes: Float64Array.from(box) };
+}
+
+/** Per-block focus flags (1 = in focus) for the shader, packed as vec4s. Pure. */
+export function focusFlags(boxes: ArrayLike<number>, nBlocks: number, f: Focus, out?: Float32Array): Float32Array {
+  const a = out ?? new Float32Array(MAX_FOCUS_BLOCKS);
+  a.fill(0);
+  for (let b = 0; b < Math.min(nBlocks, MAX_FOCUS_BLOCKS); b++)
+    a[b] = boxInFocus([boxes[b * 4], boxes[b * 4 + 1], boxes[b * 4 + 2], boxes[b * 4 + 3]], f) ? 1 : 0;
+  return a;
+}
+
+/** An instance is drawn: fine ones of blocks in focus, coarse ones of the rest; an item with no
+ *  block (index -1) always as fine. Mirrors the vertex shader. Pure. */
+export function shownAt(meta: ArrayLike<number>, i: number, flags: ArrayLike<number>): boolean {
+  const b = meta[i * 2];
+  const coarse = meta[i * 2 + 1] > 0.5;
+  if (b < 0) return !coarse;
+  const on = b < MAX_FOCUS_BLOCKS && flags[b] > 0.5;
+  return coarse ? !on : on;
 }
 
 /** 1 per highlighted instance, 0 dimmed; every instance 1 when no scout is highlighted. */
@@ -131,6 +183,25 @@ export function highlightMask(scouts: string[], scout: string | null, out?: Floa
   const m = out && out.length === scouts.length ? out : new Float32Array(scouts.length);
   for (let i = 0; i < scouts.length; i++) m[i] = !scout || scouts[i] === scout ? 1 : 0;
   return m;
+}
+
+/** Per instance RGB (0..1): the scout's colour, or its pale shade when another scout is
+ *  highlighted. */
+export function instanceColors(
+  scouts: string[],
+  colorOf: (scout: string) => string,
+  highlight: string | null,
+  out?: Float32Array<ArrayBuffer>,
+): Float32Array<ArrayBuffer> {
+  const a = out && out.length === scouts.length * 3 ? out : new Float32Array(scouts.length * 3);
+  const memo = new Map<string, ReturnType<typeof triadColors>>();
+  for (let i = 0; i < scouts.length; i++) {
+    const sc = scouts[i];
+    let c = memo.get(sc);
+    if (!c) memo.set(sc, (c = triadColors(colorOf(sc))));
+    a.set(!highlight || sc === highlight ? c.on : c.dim, i * 3);
+  }
+  return a;
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
@@ -149,9 +220,14 @@ export function softTone(c: [number, number, number]): [number, number, number] 
   }) as [number, number, number];
 }
 
-/** The lit colour (softened) and the dimmed one (0..1 RGB) for a base colour. */
+/** The clay tint of a scout's colour (0..255): the same hue lifted toward the paper. */
+export function clayTint(c: [number, number, number]): [number, number, number] {
+  return c.map((v, i) => v + (PAPER[i] - v) * CLAY_TINT) as [number, number, number];
+}
+
+/** The lit colour (the scout's clay tint) and the dimmed one (0..1 RGB) for a base colour. */
 export function triadColors(base: string): { on: [number, number, number]; dim: [number, number, number] } {
-  const c = softTone(hexToRgb(base));
+  const c = clayTint(hexToRgb(base));
   const on = c.map((v) => v / 255) as [number, number, number];
   const dim = c.map((v, i) => (v + (PAPER[i] - v) * DIM_TOWARD) / 255) as [number, number, number];
   return { on, dim };
@@ -159,23 +235,33 @@ export function triadColors(base: string): { on: [number, number, number]; dim: 
 
 /* ---------- shaders ---------- */
 
-const LOC = { a_v: 0, a_p0: 1, a_p1: 2, a_p2: 3, a_raise: 4, a_hl: 5 } as const;
+const LOC = { a_v: 0, a_p0: 1, a_p1: 2, a_p2: 3, a_raise: 4, a_col: 5, a_meta: 6 } as const;
 
 const vs = (relief: boolean) => `#version 300 es
-in vec4 a_v; in vec2 a_p0; in vec2 a_p1; in vec2 a_p2; in float a_raise; in float a_hl;
+in vec4 a_v; in vec2 a_p0; in vec2 a_p1; in vec2 a_p2; in float a_raise; in vec3 a_col; in vec2 a_meta;
+uniform vec4 u_focus[${MAX_FOCUS_BLOCKS / 4}];
 ${relief ? DEM_GLSL : "uniform float u_ex; uniform float u_mpm;"}
-uniform mat4 u_m; uniform float u_bevel; uniform float u_minTop; uniform vec3 u_on; uniform vec3 u_dim; uniform vec3 u_sun;
+uniform mat4 u_m; uniform float u_bevel; uniform float u_minTop; uniform vec3 u_sun;
 uniform float u_k; uniform vec3 u_haze;
 out vec3 v_col; out float v_fog;
 float cr(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
+bool shown() {
+  int b = int(a_meta.x + 0.5);
+  bool coarse = a_meta.y > 0.5;
+  if (a_meta.x < -0.5) return !coarse;
+  bool on = b < ${MAX_FOCUS_BLOCKS} && u_focus[b / 4][b - (b / 4) * 4] > 0.5;
+  return coarse ? !on : on;
+}
 void main() {
+  if (!shown()) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); v_col = vec3(0.0); v_fog = 0.0; return; }
   vec2 P[3] = vec2[3](a_p0, a_p1, a_p2);
   int ci = int(a_v.x + 0.5);
   float la = length(a_p1 - a_p2), lb = length(a_p2 - a_p0), lc = length(a_p0 - a_p1);
   float per = max(la + lb + lc, 1e-12);
   vec2 I = (la * a_p0 + lb * a_p1 + lc * a_p2) / per;          // incentre
   float r = abs(cr(a_p1 - a_p0, a_p2 - a_p0)) / per;            // inradius (mercator units)
-  float top = max(a_raise, u_minTop * u_ex) * u_k;               // metres above the ground
+  // metres above the ground: the raise (0 for the flat scouted area), never below the lattice
+  float top = max(a_raise * u_k, u_minTop * max(u_ex, 0.2));
   float d = min(u_bevel * u_mpm, min(0.4 * r, 0.4 * top * u_mpm)); // bevel, mercator units
   vec2 p = P[ci];
   if (a_v.y > 0.5) p = I + (p - I) * ((r - d) / max(r, 1e-12));
@@ -194,15 +280,21 @@ void main() {
     n = f < 3 ? normalize(vec3(o, 1.0)) : vec3(o, 0.0);
   }
   float lit = 0.7 + 0.3 * max(dot(n, u_sun), 0.0);
-  if (f < 0) lit += 0.04;                    // the top catches a little more sky
+  if (f < 0) {
+    // Clay light on the draped top: the ground's own slope (from the DEM) against the sun,
+    // normalised so flat ground is exactly the tint; sun-facing slopes brighten, the far side
+    // falls into soft shadow. Flat (no terrain): the tint as is.
+${relief ? "lit = clayLit(p);" : "lit = 1.0;"}
+  }
   if (f >= 3 && lv == 0) lit *= 0.86;        // walls darken softly toward the ground
-  v_col = mix(u_dim, u_on, a_hl) * lit;
+  v_col = a_col * lit;
   v_fog = u_haze.z * smoothstep(u_haze.x, u_haze.y, gl_Position.w);
 }`;
 
 const FS = `#version 300 es
 precision mediump float; in vec3 v_col; in float v_fog; uniform vec3 u_hazeCol; out vec4 o;
-void main() { o = vec4(mix(v_col, u_hazeCol, v_fog), 1.0); }`;
+uniform float u_alpha;
+void main() { o = vec4(mix(v_col, u_hazeCol, v_fog), u_alpha); }`;
 
 function compile(gl: WebGL2RenderingContext, vsrc: string, fsrc: string): WebGLProgram {
   const p = gl.createProgram()!;
@@ -240,15 +332,18 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   private tplBuf: WebGLBuffer | null = null;
   private instBuf: WebGLBuffer | null = null;
   private hlBuf: WebGLBuffer | null = null;
+  private metaBuf: WebGLBuffer | null = null;
+  private flags = new Float32Array(MAX_FOCUS_BLOCKS);
   private inst: TriadInstances = buildTriadInstances([]);
-  private hl: Float32Array<ArrayBuffer> = new Float32Array(0);
+  private hl: Float32Array<ArrayBuffer> = new Float32Array(0); // per-instance RGB
   private instDirty = false;
   private hlDirty = false;
   private visible = false;
   private highlight: string | null = null;
-  private colors = triadColors("#C8553D");
+  private colorOf: (scout: string) => string = () => "#C8553D";
   private dem: DemGrid | null = null;
   private demTex: WebGLTexture | null = null;
+  private gradTex: WebGLTexture | null = null;
   private demDirty = false;
   private ex = 1;
   private relief = 1;
@@ -271,6 +366,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     gl.bufferData(gl.ARRAY_BUFFER, buildPrismTemplate(), gl.STATIC_DRAW);
     this.instBuf = gl.createBuffer();
     this.hlBuf = gl.createBuffer();
+    this.metaBuf = gl.createBuffer();
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     const attr = (buf: WebGLBuffer | null, loc: number, size: number, type: number, norm: boolean, stride: number, off: number, div: number) => {
@@ -285,7 +381,8 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     attr(this.instBuf, LOC.a_p1, 2, gl.FLOAT, false, S, 8, 1);
     attr(this.instBuf, LOC.a_p2, 2, gl.FLOAT, false, S, 16, 1);
     attr(this.instBuf, LOC.a_raise, 1, gl.FLOAT, false, S, 24, 1);
-    attr(this.hlBuf, LOC.a_hl, 1, gl.FLOAT, false, 4, 0, 1); // float: a 1-byte stride is not honoured everywhere (ANGLE)
+    attr(this.hlBuf, LOC.a_col, 3, gl.FLOAT, false, 12, 0, 1);
+    attr(this.metaBuf, LOC.a_meta, 2, gl.FLOAT, false, 8, 0, 1);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     this.instDirty = this.hlDirty = true;
@@ -295,15 +392,17 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   onRemove(): void {
     const gl = this.gl;
     if (gl) {
-      for (const b of [this.tplBuf, this.instBuf, this.hlBuf]) if (b) gl.deleteBuffer(b);
+      for (const b of [this.tplBuf, this.instBuf, this.hlBuf, this.metaBuf]) if (b) gl.deleteBuffer(b);
       if (this.vao) gl.deleteVertexArray(this.vao);
       for (const p of [this.prog, this.prog3]) if (p) gl.deleteProgram(p);
       if (this.demTex) gl.deleteTexture(this.demTex);
+      if (this.gradTex) gl.deleteTexture(this.gradTex);
     }
-    this.tplBuf = this.instBuf = this.hlBuf = null;
+    this.tplBuf = this.instBuf = this.hlBuf = this.metaBuf = null;
     this.vao = null;
     this.prog = this.prog3 = null;
     this.demTex = null;
+    this.gradTex = null;
     this.gl = null;
     this.map = null;
   }
@@ -312,7 +411,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   setData(items: TriadItem[]): void {
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
     this.inst = buildTriadInstances(items);
-    this.hl = highlightMask(this.inst.scouts, this.highlight);
+    this.hl = instanceColors(this.inst.scouts, this.colorOf, this.highlight);
     const lat = items.find((it) => it.ring?.length >= 3)?.ring[0][1] ?? 0;
     this.mpm = mercPerMetre(lat);
     this.instDirty = this.hlDirty = true;
@@ -326,17 +425,26 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** Keep this scout's triads in the colour and dim the rest; ``null`` = all in the colour. */
+  /** Keep this scout's triads in their colour and pale the rest; ``null`` = every scout in colour. */
   setHighlight(scout: string | null): void {
     this.highlight = scout || null;
-    this.hl = highlightMask(this.inst.scouts, this.highlight, this.hl);
-    this.hlDirty = true;
-    this.map?.triggerRepaint();
+    this.refill();
   }
 
-  /** The one colour of raised triads (hex). */
+  /** Each scout's colour (hex); their triads take exactly it. */
+  setScoutColors(colorOf: (scout: string) => string): void {
+    this.colorOf = colorOf;
+    this.refill();
+  }
+
+  /** One colour for every triad (hex). */
   setColor(base: string): void {
-    this.colors = triadColors(base);
+    this.setScoutColors(() => base);
+  }
+
+  private refill(): void {
+    this.hl = instanceColors(this.inst.scouts, this.colorOf, this.highlight, this.hl);
+    this.hlDirty = true;
     this.map?.triggerRepaint();
   }
 
@@ -348,7 +456,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** Raise scale with the view's 3D-ness (0 = top view: not drawn, 1 = full). */
+  /** Raise scale with the view's 3D-ness (0 = top view, 1 = full); the flat area is drawn at both. */
   setRelief(k: number): void {
     const v = Math.min(1, Math.max(0, k));
     if (v === this.relief) return;
@@ -365,19 +473,20 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
   pick(x: number, y: number): string | null {
     const m = this.matrix;
     const canvas = this.map?.getCanvas();
-    if (!m || !canvas || !this.visible || !this.inst.n || this.relief <= 0) return null;
+    if (!m || !canvas || !this.visible || !this.inst.n) return null;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const { data, centre, ref, n } = this.inst;
-    const minTop = (TRI_LIFT_M + TOP_CLEAR_M) * this.ex;
+    const minTop = (TRI_LIFT_M + TOP_CLEAR_M) * Math.max(this.ex, 0.2);
     let best: string | null = null;
     let bestW = Infinity;
     for (let i = 0; i < n; i++) {
+      if (!shownAt(this.inst.meta, i, this.flags)) continue;
       const o = i * FLOATS_PER_INSTANCE;
       const cx = centre[i * 2];
       const cy = centre[i * 2 + 1];
       const g = this.dem ? sampleDemMerc(this.dem, cx, cy) * this.ex : 0;
-      const z = (g + Math.max(data[o + 6], minTop) * this.relief) * this.mpm;
+      const z = (g + Math.max(data[o + 6] * this.relief, minTop)) * this.mpm;
       const s: [number, number][] = [];
       for (let c = 0; c < 3; c++) {
         const q = projectMerc(m, [data[o + c * 2] + ref[0], data[o + c * 2 + 1] + ref[1], z], w, h);
@@ -396,7 +505,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, args: unknown): void {
     const g = this.gl;
-    if (!g || !this.prog || !this.visible || !this.inst.n || this.relief <= 0) return;
+    if (!g || !this.prog || !this.visible || !this.inst.n) return;
     const a = args as { defaultProjectionData?: { mainMatrix?: ArrayLike<number> }; matrix?: ArrayLike<number> };
     const M = a?.defaultProjectionData?.mainMatrix ?? a?.matrix ?? (Array.isArray(args) ? (args as number[]) : null);
     if (!M || M.length !== 16) return;
@@ -404,6 +513,8 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     if (this.instDirty) {
       g.bindBuffer(g.ARRAY_BUFFER, this.instBuf);
       g.bufferData(g.ARRAY_BUFFER, this.inst.data, g.STATIC_DRAW);
+      g.bindBuffer(g.ARRAY_BUFFER, this.metaBuf);
+      g.bufferData(g.ARRAY_BUFFER, this.inst.meta, g.STATIC_DRAW);
       this.instDirty = false;
     }
     if (this.hlDirty) {
@@ -413,6 +524,7 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     }
     if (this.demDirty && this.dem) {
       this.demTex = uploadDemTexture(g, this.dem, this.demTex);
+      this.gradTex = uploadGradTexture(g, this.dem, this.gradTex);
       this.demDirty = false;
     }
     const relief = !!this.dem && !!this.demTex;
@@ -427,10 +539,11 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     g.uniformMatrix4fv(u("u_m"), false, m);
     g.uniform1f(u("u_mpm"), this.mpm);
     g.uniform1f(u("u_ex"), this.ex);
-    g.uniform1f(u("u_bevel"), BEVEL_M);
+    g.uniform1f(u("u_bevel"), 0); // flat: the full triangle, no chamfer
     g.uniform1f(u("u_minTop"), TRI_LIFT_M + TOP_CLEAR_M);
-    g.uniform3fv(u("u_on"), this.colors.on);
-    g.uniform3fv(u("u_dim"), this.colors.dim);
+    g.uniform1f(u("u_alpha"), TRIAD_ALPHA);
+    if (this.map) focusFlags(this.inst.boxes, this.inst.blocks.length, mapFocus(this.map), this.flags);
+    g.uniform4fv(u("u_focus"), this.flags);
     g.uniform3fv(u("u_sun"), SUN);
     g.uniform1f(u("u_k"), this.relief);
     const haze = this.map ? hazeOf(this.map, M) : null;
@@ -439,21 +552,31 @@ export class ScoutedTriadsLayer implements maplibregl.CustomLayerInterface {
     if (relief) {
       const dem = this.dem!;
       const n = demScale(dem);
+      g.activeTexture(g.TEXTURE1);
+      g.bindTexture(g.TEXTURE_2D, this.gradTex);
       g.activeTexture(g.TEXTURE0);
       g.bindTexture(g.TEXTURE_2D, this.demTex);
       g.uniform1i(u("u_dem"), 0);
+      g.uniform1i(u("u_grad"), 1);
       g.uniform2f(u("u_dem_o"), dem.x0 / n - rx, dem.y0 / n - ry);
       g.uniform1f(u("u_dem_n"), n);
     }
     g.enable(g.DEPTH_TEST);
     g.depthMask(true);
-    g.disable(g.BLEND);
+    g.enable(g.BLEND);
+    g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
     g.disable(g.CULL_FACE);
     g.disable(g.STENCIL_TEST);
     g.bindVertexArray(this.vao);
-    g.drawArraysInstanced(g.TRIANGLES, 0, PRISM_VERTS, this.inst.n);
+    // only the top face (the template's first three vertices): flat, no walls
+    g.drawArraysInstanced(g.TRIANGLES, 0, 3, this.inst.n);
     g.bindVertexArray(null);
-    if (relief) g.bindTexture(g.TEXTURE_2D, null);
+    if (relief) {
+      g.bindTexture(g.TEXTURE_2D, null);
+      g.activeTexture(g.TEXTURE1);
+      g.bindTexture(g.TEXTURE_2D, null);
+      g.activeTexture(g.TEXTURE0);
+    }
     g.enable(g.BLEND);
   }
 }

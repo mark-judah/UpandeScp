@@ -105,3 +105,54 @@ export async function loadFarmDem(box: BBox, z = DEM_ZOOM, fetchTile = fetchTerr
   const got = await Promise.all(tiles.map(async ([x, y]) => ({ x, y, rgba: await fetchTile(z, x, y) })));
   return assembleDem(z, got);
 }
+
+const gradCache = new WeakMap<DemGrid, Float32Array>();
+
+/**
+ * The ground's slope per DEM pixel, computed once (cached per grid): interleaved (dh/dx, dh/dy) in
+ * metres per metre, x east and y south, by central differences (one-sided at the edges; a missing
+ * height gives a flat 0). The clay light reads it from a filtered texture — one fetch per vertex —
+ * instead of sampling the heights four times around every vertex every frame. Exaggeration is
+ * applied in the shader, so changing it costs nothing here.
+ */
+export function demGradient(dem: DemGrid): Float32Array {
+  const hit = gradCache.get(dem);
+  if (hit) return hit;
+  const { w, h, data } = dem;
+  const n = demScale(dem);
+  // metres per DEM pixel at the grid's middle latitude
+  const yMid = (dem.y0 + h / 2) / n;
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * yMid)));
+  const mpp = (40075016.686 * Math.cos(lat)) / n;
+  const out = new Float32Array(w * h * 2);
+  const at = (i: number, j: number) => data[Math.min(h - 1, Math.max(0, j)) * w + Math.min(w - 1, Math.max(0, i))];
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const il = Math.max(0, i - 1), ir = Math.min(w - 1, i + 1);
+      const jt = Math.max(0, j - 1), jb = Math.min(h - 1, j + 1);
+      const gx = (at(ir, j) - at(il, j)) / (Math.max(ir - il, 1) * mpp);
+      const gy = (at(i, jb) - at(i, jt)) / (Math.max(jb - jt, 1) * mpp);
+      out[(j * w + i) * 2] = Number.isFinite(gx) ? gx : 0;
+      out[(j * w + i) * 2 + 1] = Number.isFinite(gy) ? gy : 0;
+    }
+  gradCache.set(dem, out);
+  return out;
+}
+
+const rangeCache = new WeakMap<DemGrid, { lo: number; hi: number }>();
+
+/** The grid's lowest and highest finite heights (metres), cached. Hexa farms draw their ground
+ *  relative to ``lo`` (MapLibre's terrain is off there), so pins and the ground share it. */
+export function demRange(dem: DemGrid): { lo: number; hi: number } {
+  const hit = rangeCache.get(dem);
+  if (hit) return hit;
+  let lo = Infinity, hi = -Infinity;
+  for (const v of dem.data)
+    if (Number.isFinite(v)) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+  const r = Number.isFinite(lo) ? { lo, hi } : { lo: 0, hi: 0 };
+  rangeCache.set(dem, r);
+  return r;
+}

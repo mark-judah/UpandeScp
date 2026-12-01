@@ -1,34 +1,34 @@
 /**
- * Pins, strings and the moving cube on the hexa 3D view: one custom MapLibre layer drawn with three.js.
+ * Pins, strings and the moving marker on the hexa 3D view: one custom MapLibre layer drawn with three.js.
  *
  * One pin per scouted hexa — a thin pole standing on its column (or the ground) with a small head —
  * as two instanced meshes. Each walk is a line through its pins' heads in walking order, in the
- * scout's colour. With the mover on, a small cube in the scout's colour travels along each string in
- * walking order at a steady pace (MOVER_SPEED_MPS), looping, turned to face the way it walks: one
- * instanced mesh, one instance per string, its matrices refilled per frame (no geometry is built
- * per frame). Pins, heads and cubes share one lit material, shaded exactly like the raised triads
- * (ambient + a soft north-west sun on the face normal), so the scene reads as one light.
+ * scout's colour. With the mover on, a small solid ball in the scout's colour replays each walk: it
+ * moves from station to station in the time the scout took (REPLAY_SPEED times real time, so a fast
+ * scout hurries and a slow one lingers), rests at the end and starts over. One instanced mesh, one
+ * instance per string, its matrices refilled per frame (no geometry is built per frame). Pins, heads
+ * and balls share one lit material (ambient + a soft north-west sun on the face normal).
  *
  * Frames: the layer asks for the next frame only while it is visible, has strings and the mover is
  * on (about 30 per second, not every display frame); otherwise it draws only when the map does.
- * Reduced motion: the cube is parked at the walk's start and nothing animates.
+ * Reduced motion: the marker is parked at the walk's start and nothing animates.
  *
  * ``setRelief(k)`` (0..1) scales everything's height — ground × exaggeration, column and pole —
  * with the terrain while the view eases between the top view and 3D; at 0 nothing is drawn.
- * ``setVisible`` shows / hides pins, strings and cubes together. Both start off.
+ * ``setVisible`` shows / hides pins, strings and the marker together. Both start off.
  */
 import * as THREE from "three";
 import type maplibregl from "maplibre-gl";
-import { MOVER_SPEED_MPS, POLE_M, headMerc, loopOffset, mercPerMetre, mercXY, pointAlong, projectMerc, type PinDatum, type StringDatum } from "./pins-geometry";
+import { POLE_M, headMerc, mercPerMetre, mercXY, projectMerc, replayAt, type PinDatum, type StringDatum } from "./pins-geometry";
 
 export const SCOUT_PINS_LAYER_ID = "scout-pins";
 /** Pin ink: the brand ink softened toward the paper, so a forest of poles reads grey, not black. */
 export const PIN_INK = "#57534a";
 const POLE_R_M = 0.06;
 const HEAD_R_M = 0.32;
-/** Edge of the moving cube (metres). */
-export const CUBE_M = 0.8;
-/** Frame interval while the mover runs (ms): ~30 fps is smooth for a walking cube and halves the cost. */
+/** Radius of the moving ball (metres). */
+export const ORB_R_M = 0.5;
+/** Frame interval while the mover runs (ms): ~30 fps is smooth for a walking marker and halves the cost. */
 const MOVER_FRAME_MS = 33;
 /** String opacity: the scout's colour, a touch see-through so crossings stay calm. */
 const STRING_OPACITY = 0.82;
@@ -36,7 +36,7 @@ const STRING_OPACITY = 0.82;
 /** The raised triads' sun in this layer's local frame [east, up, south] (theirs is [east, south, up]). */
 const SUN = new THREE.Vector3(-0.45, 0.7, -0.55).normalize();
 
-/** One lit material for pins, heads and cubes: per-instance colour (sRGB, as given), flat light. */
+/** One lit material for pins and heads: per-instance colour (sRGB, as given), flat light. */
 const LIT_VS = `
 attribute vec3 a_col;
 uniform vec3 u_sun;
@@ -50,6 +50,7 @@ void main() {
 const LIT_FS = `
 varying vec3 v_col;
 void main() { gl_FragColor = vec4(v_col, 1.0); }`;
+
 
 function litMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({ vertexShader: LIT_VS, fragmentShader: LIT_FS, uniforms: { u_sun: { value: SUN } } });
@@ -73,6 +74,16 @@ interface Walk {
   pts: Float32Array;
   cum: Float32Array;
   len: number;
+  /** each point's capture time, seconds after the walk's start (NaN unknown) */
+  times: Float64Array;
+}
+
+/** Where the replayed marker is on a walk at ``tSec`` (local metres); the walk start when parked. */
+function markerAt(w: Walk, tSec: number, moving: boolean): [number, number, number] {
+  const { seg, f } = moving ? replayAt(w.times, tSec) : { seg: 0, f: 0 };
+  const a = seg * 3;
+  const b = Math.min(seg + 1, w.times.length - 1) * 3;
+  return [0, 1, 2].map((k) => w.pts[a + k] + (w.pts[b + k] - w.pts[a + k]) * f) as [number, number, number];
 }
 
 export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
@@ -89,7 +100,8 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
   private strings: StringDatum[] = [];
   private walks: Walk[] = [];
   private lines = 0;
-  private cubes: THREE.InstancedMesh | null = null;
+  /** the moving ball, one instance per walk */
+  private orbs: THREE.InstancedMesh | null = null;
   /** Anchor (mercator) and metres → mercator scale of the local frame the meshes are built in. */
   private anchor: [number, number] = [0, 0];
   private meter = 1;
@@ -135,7 +147,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** The cube actually travels: requested, not reduced motion. */
+  /** The marker actually travels: requested, not reduced motion. */
   private get motion(): boolean {
     return this.mover && !this.reduced;
   }
@@ -146,7 +158,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** Pins, their strings and the cubes, shown or hidden together. Hidden: nothing drawn, no frame loop. */
+  /** Pins, their strings and the marker, shown or hidden together. Hidden: nothing drawn, no frame loop. */
   setVisible(on: boolean): void {
     if (on === this.visible) return;
     this.visible = on;
@@ -154,7 +166,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** The moving cube on each string; off = no cube, no animation frames requested. */
+  /** The moving marker on each string; off = no marker, no animation frames requested. */
   setMover(on: boolean): void {
     if (on === this.mover) return;
     this.mover = on;
@@ -162,7 +174,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** @deprecated the pulse became the moving cube: use ``setMover``. */
+  /** @deprecated the pulse became the moving marker: use ``setMover``. */
   setPulse(on: boolean): void {
     this.setMover(on);
   }
@@ -179,7 +191,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     return this.visible;
   }
 
-  /** The cube is travelling (and so asking for frames). */
+  /** The marker is travelling (and so asking for frames). */
   get isMoving(): boolean {
     return this.motion && this.visible && this.walks.length > 0 && this.relief > 0;
   }
@@ -206,9 +218,9 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     return out;
   }
 
-  /** Where each string's cube is (local metres) at time ``tSec``: walk start when not moving. */
+  /** Where each string's marker is (local metres) at time ``tSec``: walk start when not moving. */
   moverPositions(tSec: number): [number, number, number][] {
-    return this.walks.map((w) => pointAlong(w.pts, w.cum, this.motion ? loopOffset(tSec, w.len, MOVER_SPEED_MPS) : 0).p);
+    return this.walks.map((w) => markerAt(w, tSec, this.motion));
   }
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, args: unknown): void {
@@ -217,9 +229,9 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
       : (args as { defaultProjectionData?: { mainMatrix?: ArrayLike<number> } } | undefined)?.defaultProjectionData?.mainMatrix;
     if (!raw || raw.length !== 16 || !this.visible || this.relief <= 0) return;
     this.matrix = Array.from(raw);
-    if (this.cubes) {
-      this.cubes.visible = this.mover;
-      if (this.mover) this.placeCubes(((typeof performance !== "undefined" ? performance.now() : 0) - this.t0) / 1000);
+    if (this.orbs) {
+      this.orbs.visible = this.mover;
+      if (this.mover) this.placeOrbs(((typeof performance !== "undefined" ? performance.now() : 0) - this.t0) / 1000);
     }
     if (this.renderer && this.pins.length) {
       // Local frame: metres east, up, south of the anchor (as TreesLayer), heights × relief.
@@ -248,14 +260,14 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.timer = null;
   }
 
-  private placeCubes(tSec: number): void {
-    const c = this.cubes!;
+  private placeOrbs(tSec: number): void {
+    const c = this.orbs!;
     const { m, q, p, s, up } = this.tmp;
     this.walks.forEach((w, i) => {
-      const at = pointAlong(w.pts, w.cum, this.motion ? loopOffset(tSec, w.len, MOVER_SPEED_MPS) : 0);
-      p.set(at.p[0], at.p[1], at.p[2]);
-      // face the way it walks (turn about the vertical only, so it never tips)
-      q.setFromAxisAngle(up, Math.atan2(at.dir[0], at.dir[2]));
+      const at = markerAt(w, tSec, this.motion);
+      // sits on the string, a little above it so it never cuts into it
+      p.set(at[0], at[1] + ORB_R_M * 0.6, at[2]);
+      q.setFromAxisAngle(up, 0);
       m.compose(p, q, s);
       c.setMatrixAt(i, m);
     });
@@ -273,7 +285,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     }
     this.walks = [];
     this.lines = 0;
-    this.cubes = null;
+    this.orbs = null;
   }
 
   /** LngLat + height → local metres [east, up, south]. */
@@ -294,7 +306,9 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     poleGeo.translate(0, POLE_M / 2, 0);
     poleGeo.setAttribute("a_col", colorAttr(n, () => ink));
     const headGeo = new THREE.SphereGeometry(HEAD_R_M, 12, 8);
-    headGeo.setAttribute("a_col", colorAttr(n, () => ink));
+    // the head in the colour of the scout who stood there (as their area, string and ball); the pole stays ink
+    const pinCols = this.pins.map((p) => (p.color ? rgb(p.color) : ink));
+    headGeo.setAttribute("a_col", colorAttr(n, (i) => pinCols[i]));
     const poles = new THREE.InstancedMesh(poleGeo, litMaterial(), n);
     const heads = new THREE.InstancedMesh(headGeo, litMaterial(), n);
     const m = new THREE.Matrix4();
@@ -312,9 +326,19 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     poles.frustumCulled = false;
     heads.frustumCulled = false;
     this.group.add(poles, heads);
-    const cubeCols: [number, number, number][] = [];
+    const orbCols: [number, number, number][] = [];
+    // Every walk's string goes into ONE LineSegments (per-vertex colour): one draw call, not one per walk.
+    const segPos: number[] = [];
+    const segCol: number[] = [];
     for (const s of this.strings) {
-      const pts = s.keys.map((k) => byKey.get(k)).filter((v): v is THREE.Vector3 => !!v);
+      const pts: THREE.Vector3[] = [];
+      const ts: number[] = [];
+      s.keys.forEach((k, i) => {
+        const v = byKey.get(k);
+        if (!v) return;
+        pts.push(v);
+        ts.push(s.secs?.[i] ?? NaN);
+      });
       if (pts.length < 2) continue;
       const pos = new Float32Array(pts.length * 3);
       const cum = new Float32Array(pts.length);
@@ -325,24 +349,37 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
         cum[i] = len;
       });
       if (!(len > 0)) continue;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: new THREE.Color(s.color), transparent: true, opacity: STRING_OPACITY }));
-      line.frustumCulled = false;
-      this.group.add(line);
+      const c = new THREE.Color(s.color);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        segPos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        segCol.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      }
       this.lines++;
-      this.walks.push({ pts: pos, cum, len });
-      cubeCols.push(rgb(s.color));
+      this.walks.push({ pts: pos, cum, len, times: Float64Array.from(ts) });
+      orbCols.push(rgb(s.color));
+    }
+    if (segPos.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(segPos, 3));
+      geo.setAttribute("color", new THREE.Float32BufferAttribute(segCol, 3));
+      const strings = new THREE.LineSegments(
+        geo,
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: STRING_OPACITY }),
+      );
+      strings.frustumCulled = false;
+      this.group.add(strings);
     }
     if (this.walks.length) {
-      const cubeGeo = new THREE.BoxGeometry(CUBE_M, CUBE_M, CUBE_M);
-      cubeGeo.setAttribute("a_col", colorAttr(cubeCols.length, (i) => cubeCols[i]));
-      const cubes = new THREE.InstancedMesh(cubeGeo, litMaterial(), this.walks.length);
-      cubes.frustumCulled = false;
-      cubes.visible = false;
-      this.cubes = cubes;
-      this.placeCubes(0);
-      this.group.add(cubes);
+      const geo = new THREE.IcosahedronGeometry(ORB_R_M, 2);
+      geo.setAttribute("a_col", colorAttr(orbCols.length, (i) => orbCols[i]));
+      const orbs = new THREE.InstancedMesh(geo, litMaterial(), this.walks.length);
+      orbs.frustumCulled = false;
+      orbs.visible = false;
+      this.orbs = orbs;
+      this.placeOrbs(0);
+      this.group.add(orbs);
     }
   }
 

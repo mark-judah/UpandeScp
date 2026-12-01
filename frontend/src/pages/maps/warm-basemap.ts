@@ -30,6 +30,8 @@ export function warmBasemapTiles(map: maplibregl.Map, box: BBox): Promise<number
   for (const id of Object.keys(map.getStyle()?.sources ?? {})) {
     const src = map.getSource(id) as unknown as { tiles?: string[]; minzoom?: number; maxzoom?: number; type?: string } | undefined;
     if (!src || (src.type !== "vector" && src.type !== "raster") || !src.tiles?.length) continue;
+    // only web tiles: a source drawn in the page (a custom protocol, e.g. hexa-tiles) is not fetched
+    if (!/^https?:\/\//.test(src.tiles[0])) continue;
     urls.push(...basemapTileUrls(src.tiles[0], box, src.minzoom ?? 0, src.maxzoom ?? 14));
   }
   let i = 0;

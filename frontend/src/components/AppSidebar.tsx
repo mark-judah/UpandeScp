@@ -101,12 +101,13 @@ interface NavSection {
 
 const STORE_KEEPER_ROLE = "SCP Chemical Store Keeper";
 // Crop-protection finances: the same roles the server's FINANCE_ROLES admits.
-const FINANCE_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
+const FINANCE_ROLES = ["SCP General Manager", "SCP CEO", "System Manager", "Administrator"];
 // Personnel (spec P3): the same roles serverscripts/sprayers/api.py and
 // serverscripts/scouts/api.py admit. A creator or supervisor is held to their
 // rostered farms by the server; the nav only decides whether the page shows.
 const SPRAY_PERSONNEL_ROLES = [
   "SCP General Manager",
+  "SCP CEO",
   "SCP Spray Plan Creator",
   "SCP Spray Supervisor",
   "System Manager",
@@ -114,6 +115,7 @@ const SPRAY_PERSONNEL_ROLES = [
 ];
 const SCOUT_PERSONNEL_ROLES = [
   "SCP General Manager",
+  "SCP CEO",
   "SCP Scouting User",
   "System Manager",
   "Administrator",
@@ -302,6 +304,7 @@ const ROSE_NAV: NavSection[] = [
           "SCP Spray Plan Approver",
           "SCP Spray Supervisor",
           "SCP General Manager",
+          "SCP CEO",
           "SCP Scouting User",
           "System Manager",
           "Administrator",
@@ -581,7 +584,24 @@ function navForCrop(crop: string): NavSection[] {
     : crop === "avocado" ? AVOCADO_NAV
     : crop === "coffee" ? COFFEE_NAV
     : DEFAULT_CROP_NAV;
-  return [...withFarmAccess(base), IT_SECTION];
+  return settingsLast([...withFarmAccess(base), IT_SECTION]);
+}
+
+/** The views that make up a rail's Settings section. */
+const SETTINGS_VIEWS = new Set<View>(["settings", "spray-plan-access", "structure"]);
+
+/** Settings sits at the very bottom of every rail: the settings views are lifted out of whatever
+ *  section declares them (each keeps its own role rules) into one last "Settings" section, and a
+ *  section left empty is dropped. */
+function settingsLast(sections: NavSection[]): NavSection[] {
+  const settings: NavItem[] = [];
+  const rest: NavSection[] = [];
+  for (const sec of sections) {
+    const keep = sec.items.filter((it) => !(it.kind === "view" && SETTINGS_VIEWS.has(it.view)));
+    settings.push(...sec.items.filter((it) => it.kind === "view" && SETTINGS_VIEWS.has(it.view)));
+    if (keep.length) rest.push(keep.length === sec.items.length ? sec : { ...sec, items: keep });
+  }
+  return settings.length ? [...rest, { label: "Settings", items: settings }] : rest;
 }
 
 function userHasAnyRole(required: string[] | undefined, userRoles: string[]): boolean {

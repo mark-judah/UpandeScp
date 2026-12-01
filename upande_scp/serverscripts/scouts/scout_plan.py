@@ -41,7 +41,7 @@ _quality = import_module("upande_scp.serverscripts.dashboard_aggregates._quality
 
 DOCTYPE = "Scout Assignment"
 EDIT_ROLES = {"SCP General Manager", "System Manager", "SCP Scouting User", "Administrator"}
-READ_ROLES = EDIT_ROLES | {"SCP Spray Plan Creator", "SCP Spray Plan Approver", "SCP Spray Supervisor"}
+READ_ROLES = EDIT_ROLES | {"SCP Spray Plan Creator", "SCP Spray Plan Approver", "SCP Spray Supervisor", "SCP CEO"}
 #: The farm's scouts are those who logged entries there in this many days before the week.
 SCOUT_WINDOW_DAYS = 28
 

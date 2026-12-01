@@ -278,8 +278,17 @@ doc_events = {
         "before_submit": "upande_scp.serverscripts.common.weather_window.stamp_snapshot",
         # Live Spray Plan Approvals: tell approvers a plan arrived / moved.
         "after_insert": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.after_insert",
-        "on_submit": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_submit",
-        "on_update": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_update",
+        "on_submit": [
+            "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_submit",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        ],
+        # Every open planning screen refreshes the batches' "free" figures (no queue).
+        "on_update": [
+            "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_update",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        ],
+        "on_update_after_submit": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        "on_cancel": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
     },
     "Employee": _SCP_CACHE_EVENTS,
     "Pest": _SCP_CACHE_EVENTS,
@@ -388,10 +397,15 @@ doc_events = {
             "upande_scp.serverscripts.spray_plan_creator.block_groups.split_stock_entry",
         ],
         "on_submit": [
+            # A batch another open plan transferred into its CSU (and has not mixed yet) is
+            # reserved for it: refuse any entry that eats into it, naming the plan.
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.guard_stock_entry",
             "upande_scp.serverscripts.spray_plan_creator.stock_entry_state.on_submit",
             # Capture chemical-store baselines when stock is received in.
             "upande_scp.serverscripts.spray_plan_creator.loaning.capture_baseline_on_receipt",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_stock_entry",
         ],
+        "on_cancel": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_stock_entry",
     },
     # Sprayer exposure ledger: a submitted logsheet writes one row per person
     # x product; a cancelled one removes them. Never blocks the submit.
@@ -683,7 +697,7 @@ fixtures = [
         "filters": [["name", "in", [
             "SCP General Manager", "SCP Spray Supervisor", "SCP Spray Plan Creator",
             "SCP Spray Plan Approver", "SCP Scout", "SCP Chemical Store Keeper",
-            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager"
+            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager", "SCP CEO"
         ]]]
     }
     # NOTE: We deliberately do NOT export permissions (Custom DocPerm) from

@@ -32,7 +32,7 @@ from upande_scp.serverscripts.scouting import scouting_metrics
 # shadowing the submodule, so it is imported by its full path.
 _quality = import_module("upande_scp.serverscripts.dashboard_aggregates._quality")
 
-SCOUT_ROLES = ("SCP General Manager", "System Manager", "SCP Scouting User")
+SCOUT_ROLES = ("SCP General Manager", "System Manager", "SCP Scouting User", "SCP CEO")
 #: The default window: this many whole ISO weeks, ending last Sunday.
 DEFAULT_WEEKS = 4
 

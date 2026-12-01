@@ -83,3 +83,7 @@ upande_scp.patches.v1_0.seed_predators_and_biologicals
 upande_scp.patches.v1_0.seed_predator_impacts
 # Report email schedule: seed each report's frequency/day/time from the old weekday settings and crons (EAT).
 upande_scp.patches.v1_0.seed_report_email_schedule
+# Batch claims: transfers into a CSU from now on reserve their batches for their plan until it mixes.
+upande_scp.patches.v1_0.start_batch_claims
+# SCP CEO: sees every farm and its scouting regardless of company.
+upande_scp.patches.v1_0.create_scp_ceo_role

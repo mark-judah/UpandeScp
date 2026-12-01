@@ -327,11 +327,11 @@ function renderView(crop: string, view: View): ReactNode {
         <AvocadoHeatMap initialCrop={cropName} />
       );
     case "chemical-dashboard":
-      return <ChemicalDashboard />;
+      return <ChemicalDashboard key={cropName} initialCrop={cropName} />;
     case "spray-plan-transfers":
-      return <SprayPlanTransfers />;
+      return <SprayPlanTransfers key={cropName} initialCrop={cropName} />;
     case "labels":
-      return <Labels />;
+      return <Labels key={cropName} initialCrop={cropName} />;
     case "creator-stock":
       return <CreatorStock />;
     case "chemical-progress":

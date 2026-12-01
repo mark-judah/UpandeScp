@@ -1,6 +1,7 @@
 import { SprayWhenPicker } from "@/components/spray-plan/SprayWhenPicker";
 import { clampNotPast } from "@/lib/schedule";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRealtime } from "@/hooks/use-realtime";
 import { SearchInput } from "@/components/SearchInput";
 import { AlertTriangle, Loader2, Plus, Trash2, Maximize2, FilePlus2, ShieldAlert } from "lucide-react";
 import {
@@ -1191,6 +1192,22 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
         .join(","),
     [chemRows],
   );
+
+  // Another planner (any farm) saved, stopped or transferred a plan touching one of this plan's
+  // stores and chemicals: refetch, so every batch's "free" figure is what is left right now.
+  // The server's locked check on save is still the final word; this only keeps screens honest.
+  const onClaimsChanged = useCallback(
+    (d: { warehouses?: string[]; items?: string[] }) => {
+      const pairs = sourceItemKey ? sourceItemKey.split(",") : [];
+      const hit = pairs.some((p) => {
+        const [source, item] = p.split("::");
+        return (d.warehouses || []).includes(source) && (d.items || []).includes(item);
+      });
+      if (hit) setReservedRefreshTick((t) => t + 1);
+    },
+    [sourceItemKey],
+  );
+  useRealtime("scp:stock_claims", onClaimsChanged);
 
   useEffect(() => {
     let cancelled = false;

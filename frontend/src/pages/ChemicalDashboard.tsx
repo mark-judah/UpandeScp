@@ -30,7 +30,7 @@ function fmt(n: number): string {
   return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
-export function ChemicalDashboard() {
+export function ChemicalDashboard({ initialCrop }: { initialCrop?: string } = {}) {
   const [data, setData] = useState<ChemicalOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +39,7 @@ export function ChemicalDashboard() {
   const load = () => {
     setLoading(true);
     setError(null);
-    fetchChemicalOverview()
+    fetchChemicalOverview(initialCrop)
       .then(setData)
       .catch((e) => setError(errorText(e, "Failed to load stock")))
       .finally(() => setLoading(false));
@@ -134,7 +134,7 @@ export function ChemicalDashboard() {
 
         <CsuLevels data={data} loading={skeleton} />
 
-        <ChemicalStoreComparison />
+        <ChemicalStoreComparison crop={initialCrop} />
 
         <BucketMatrixTable
           title="Chemicals by store"

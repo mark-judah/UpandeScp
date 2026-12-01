@@ -43,7 +43,7 @@ TTL_OLD = 86400
 TTL_UNIVERSE = 86400
 RECENT_DAYS = 7
 
-SCOUT_ROLES = ("SCP General Manager", "System Manager", "SCP Scouting User")
+SCOUT_ROLES = ("SCP General Manager", "System Manager", "SCP Scouting User", "SCP CEO")
 
 
 # ── the zone universe ───────────────────────────────────────────────────────

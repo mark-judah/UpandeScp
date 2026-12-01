@@ -95,6 +95,9 @@ export interface TransferRow {
   expired_batches: number;
   /** Shorthand for the above: this draft cannot be sent as it stands. */
   blocked: boolean;
+  /** The plan chose a batch for every batch-tracked chemical: its stock is already set aside
+   *  for it, nothing to pick (absent on an older server). */
+  allocated?: boolean;
 }
 
 export interface DraftTransfersResp {
@@ -123,9 +126,11 @@ function unwrap<T>(resp: any): T {
   return (resp && resp.message !== undefined ? resp.message : resp) as T;
 }
 
-export async function fetchChemicalOverview(): Promise<ChemicalOverview> {
+/** ``crop`` (the route's crop) limits the stores to that crop's farms; absent = every farm in scope. */
+export async function fetchChemicalOverview(crop?: string): Promise<ChemicalOverview> {
   const r = await call(
     "upande_scp.serverscripts.store.store_keeper_api.chemical_stock_overview",
+    crop ? { crop } : {},
   );
   return unwrap<ChemicalOverview>(r);
 }
@@ -152,9 +157,10 @@ export interface FarmStoreLevels {
   allowed_farms: string[] | null;
 }
 
-export async function fetchFarmStoreLevels(): Promise<FarmStoreLevels> {
+export async function fetchFarmStoreLevels(crop?: string): Promise<FarmStoreLevels> {
   const r = await call(
     "upande_scp.serverscripts.store.store_keeper_api.farm_store_levels",
+    crop ? { crop } : {},
   );
   return unwrap<FarmStoreLevels>(r);
 }
@@ -163,6 +169,7 @@ export async function fetchDraftTransfers(opts: {
   farm?: string;
   from_date?: string;
   to_date?: string;
+  crop?: string;
 } = {}): Promise<DraftTransfersResp> {
   const r = await call(
     "upande_scp.serverscripts.store.store_keeper_api.list_draft_transfers",
@@ -313,6 +320,7 @@ export async function fetchPlannedTransfers(opts: {
   farm?: string;
   from_date?: string;
   to_date?: string;
+  crop?: string;
 } = {}): Promise<PlannedTransfersResp> {
   const r = await call(
     "upande_scp.serverscripts.store.store_keeper_api.list_planned_transfers",

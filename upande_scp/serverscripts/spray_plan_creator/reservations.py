@@ -169,7 +169,7 @@ def _has_batch_col():
     return frappe.db.has_column("Work Order Item", "custom_batch_no")
 
 
-def _reservation_rows(items, warehouse=None, exclude=None):
+def _reservation_rows(items, warehouse=None, exclude=None, lock=False):
     """Raw rows from every AFP that is live and not issued, inside the window."""
     if not items:
         return []
@@ -190,6 +190,7 @@ def _reservation_rows(items, warehouse=None, exclude=None):
           AND woi.item_code IN %(items)s
           {"AND woi.source_warehouse = %(wh)s" if warehouse else ""}
           {"AND wo.name != %(exclude)s" if exclude else ""}
+        {"LOCK IN SHARE MODE" if lock else ""}
         """,
         {
             "afp": AFP,
@@ -204,10 +205,11 @@ def _reservation_rows(items, warehouse=None, exclude=None):
     return [r for r in rows if reserves(r, _cutoff())]
 
 
-def _ledger(items, warehouse):
+def _ledger(items, warehouse, lock=False):
     rows = frappe.db.sql(
         "SELECT item_code, COALESCE(SUM(actual_qty),0) q FROM `tabBin` "
-        "WHERE warehouse=%s AND item_code IN %s GROUP BY item_code",
+        "WHERE warehouse=%s AND item_code IN %s GROUP BY item_code"
+        + (" LOCK IN SHARE MODE" if lock else ""),
         (warehouse, tuple(items)),
         as_dict=True,
     )
@@ -346,11 +348,18 @@ def enforce_stock_gate(doc, method=None):
 
     ledger, reserved, reserved_b, batch_ledger = {}, {}, {}, {}
     who = {}
+    # Race-safe: two plans saved at the same moment for the same item and store run one after
+    # the other (the Bin row lock, held to commit), and every read below is a locking read, so
+    # the second sees the first's claim rather than the request's older snapshot.
+    from upande_scp.serverscripts.spray_plan_creator.batch_claims import lock_stock
+
+    for wh, item in sorted({(l["source_warehouse"], l["item_code"]) for l in lines}):
+        lock_stock(item, wh)
     for wh in {l["source_warehouse"] for l in lines}:
         items = sorted({l["item_code"] for l in lines if l["source_warehouse"] == wh})
-        for i, q in _ledger(items, wh).items():
+        for i, q in _ledger(items, wh, lock=True).items():
             ledger[(i, wh)] = q
-        for r in _reservation_rows(items, wh, exclude=doc.name if not doc.is_new() else None):
+        for r in _reservation_rows(items, wh, exclude=doc.name if not doc.is_new() else None, lock=True):
             k = (r["item_code"], wh)
             reserved[k] = reserved.get(k, 0.0) + float(r["required_qty"] or 0)
             who.setdefault(k, {})
@@ -359,7 +368,7 @@ def enforce_stock_gate(doc, method=None):
                 kb = (r["item_code"], wh, r["batch_no"])
                 reserved_b[kb] = reserved_b.get(kb, 0.0) + float(r["required_qty"] or 0)
     if any(l["batch_no"] for l in lines):
-        pools = available_in_store([(l["item_code"], l["source_warehouse"]) for l in lines if l["batch_no"]])
+        pools = available_in_store([(l["item_code"], l["source_warehouse"]) for l in lines if l["batch_no"]], lock=True)
         for (i, wh), pool in pools.items():
             for b in pool:
                 batch_ledger[(i, wh, b["batch_no"])] = b["qty"]
@@ -377,7 +386,8 @@ def enforce_stock_gate(doc, method=None):
             f"requested {s['requested']:g}. Reserved by other plans: {holders}."
         )
     frappe.throw(
-        "Not enough stock for this plan after other plans' reservations:<br>"
+        "Not enough stock for this plan after other plans' reservations. "
+        "Pick another batch:<br>"
         + "<br>".join(msgs),
         title="Insufficient chemical stock",
     )

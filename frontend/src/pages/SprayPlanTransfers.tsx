@@ -30,7 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CircleCheck } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -87,7 +87,7 @@ function fmt(n: number): string {
  *  and lost all of them. Five keeps every request well inside it. */
 const SUBMIT_CHUNK = 5;
 
-export function SprayPlanTransfers() {
+export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {}) {
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [farms, setFarms] = useState<string[]>([]);
   const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
@@ -167,6 +167,7 @@ export function SprayPlanTransfers() {
     fetchDraftTransfers({
       from_date: fromDate || undefined,
       to_date: toDate || undefined,
+      crop: initialCrop || undefined,
     })
       .then((r) => {
         setRows(r.rows);
@@ -890,7 +891,18 @@ export function SprayPlanTransfers() {
                             </Badge>
                           </td>
                           <td className="px-3 py-2 font-mono text-[0.7rem] text-muted-foreground">
-                            {r.work_order}
+                            <span className="inline-flex items-center gap-1">
+                              {r.allocated ? (
+                                <CircleCheck
+                                  className="h-3.5 w-3.5 text-[var(--sd-data-green)]"
+                                  aria-label="Stock allocated"
+                                  data-testid="stock-allocated"
+                                >
+                                  <title>Stock allocated: the plan set aside a batch for every chemical</title>
+                                </CircleCheck>
+                              ) : null}
+                              {r.work_order}
+                            </span>
                           </td>
                           <td className="px-3 py-2 text-[0.7rem] text-muted-foreground">
                             <div className="truncate max-w-56">
@@ -984,6 +996,7 @@ export function SprayPlanTransfers() {
         {/* What is coming, once the GM approves it. Read-only, and below the
             actionable list on purpose: the keeper's work comes first. */}
         <PlannedChemicalsPanel
+          crop={initialCrop}
           farm={encodeNames(places.farms) || undefined}
           fromDate={fromDate || undefined}
           toDate={toDate || undefined}

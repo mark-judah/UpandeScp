@@ -142,3 +142,24 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
     }
   });
 });
+
+describe("Settings sits at the very bottom", () => {
+  beforeEach(() => clearRoles());
+  afterEach(() => clearRoles());
+
+  it.each(["rose", "avocado", "coffee", "macadamia"])("on %s: the last links are the settings ones", (crop) => {
+    withRoles(["SCP General Manager", "System Manager"]);
+    const { container } = renderSidebar(crop);
+    const all = Array.from(container.querySelectorAll("a, button"))
+      .map((el) => el.textContent?.trim() ?? "")
+      .filter(Boolean);
+    // the nav links only: the footer (Notifications, Back to Desk) is not part of the rail's sections
+    const footer = all.findIndex((l) => l === "Notifications" || l === "Back to Desk");
+    const links = footer >= 0 ? all.slice(0, footer) : all;
+    const SETTINGS = ["Settings", "Farm access", "Farm structure"];
+    const settingsAt = links.findIndex((l) => SETTINGS.includes(l));
+    expect(settingsAt).toBeGreaterThan(0);
+    for (const label of links.slice(settingsAt)) expect(SETTINGS).toContain(label);
+    expect(links.indexOf("IT monitor")).toBeLessThan(settingsAt);
+  });
+});

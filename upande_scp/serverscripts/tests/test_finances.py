@@ -336,3 +336,24 @@ class TestRealData(unittest.TestCase):
 				finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
 		finally:
 			frappe.set_user("Administrator")
+
+
+class TestRequesterColumnIsOptional(unittest.TestCase):
+	"""A site whose Material Request has no requester field must still run the report."""
+
+	def test_no_requester_field_reads_null(self):
+		from unittest import mock
+
+		with mock.patch.object(finances.frappe.db, "has_column", lambda *a, **k: False):
+			self.assertEqual(finances._requested_by_sql(), "NULL")
+			sql = finances._SQL.format(requested_by=finances._requested_by_sql())
+			self.assertIn("NULL AS requested_by", sql)
+			self.assertNotIn("custom_employee_name", sql)
+
+	def test_the_report_runs_without_the_field(self):
+		from unittest import mock
+
+		frappe.set_user("Administrator")
+		with mock.patch.object(finances, "_requested_by_sql", lambda: "NULL"):
+			report = finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
+		self.assertIn("unattributed_by_mr", report)

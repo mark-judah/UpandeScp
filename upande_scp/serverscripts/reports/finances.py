@@ -59,7 +59,7 @@ _SQL = """
 	       wo.custom_greenhouse AS greenhouse, wo.custom_targets AS targets,
 	       gh.custom_farm AS gh_farm, sw.custom_farm AS src_farm,
 	       se.owner AS issued_by, iu.full_name AS issued_by_name,
-	       sed.material_request, mr.custom_employee_name AS requested_by
+	       sed.material_request, {requested_by} AS requested_by
 	FROM `tabStock Entry` se
 	JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
 	JOIN `tabItem` i ON i.name = sed.item_code
@@ -74,6 +74,15 @@ _SQL = """
 	  AND i.item_group IN %(groups)s
 	ORDER BY se.posting_date, se.name, sed.idx
 """
+
+
+def _requested_by_sql() -> str:
+	"""Who raised the Material Request, where the site records it (a custom field); else NULL.
+	Not every site has the field — naming a missing column fails the whole report."""
+	for field in ("custom_employee_name", "custom_requested_by"):
+		if frappe.db.has_column("Material Request", field):
+			return f"mr.{field}"
+	return "NULL"
 
 
 def _ensure_finance_role() -> None:
@@ -399,7 +408,7 @@ def chemical_cost_by_target(
 		# No configured groups: `IN ()` is a syntax error, and an unconfigured
 		# site genuinely has nothing to report.
 		lines = frappe.db.sql(
-			_SQL,
+			_SQL.format(requested_by=_requested_by_sql()),
 			{"f": from_date, "t": to_date, "groups": groups, "purposes": CONSUMPTION_PURPOSES},
 			as_dict=True,
 		)

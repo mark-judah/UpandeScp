@@ -58,6 +58,12 @@ def _bed_crop_slugs():
 	return [c.lower().replace(" ", "-") for c in crop_catalog.bed_crops()]
 
 
+def _trap_crop_slugs():
+	from upande_scp.serverscripts.common import crop_catalog
+
+	return [c.lower().replace(" ", "-") for c in crop_catalog.trap_crops()]
+
+
 def get_context(context):
 	if frappe.session.user == "Guest":
 		raise frappe.PermissionError(_("Login required"))
@@ -82,7 +88,7 @@ def get_context(context):
 
 	user_id = frappe.session.user
 	user_doc = frappe.db.get_value(
-		"User", user_id, ["full_name", "user_image"], as_dict=True
+		"User", user_id, ["full_name", "user_image", "desk_theme"], as_dict=True
 	) or {}
 	user_roles = list(frappe.get_roles(user_id) or [])
 	# Frappe doesn't include 'Administrator' in get_roles() output for the
@@ -96,13 +102,18 @@ def get_context(context):
 			"user": user_id,
 			"full_name": user_doc.get("full_name") or user_id,
 			"user_image": user_doc.get("user_image") or "",
+			# Light / Dark / Automatic: what "ERP mode" follows in Settings > Accessibility.
+			"desk_theme": user_doc.get("desk_theme") or "Light",
 			"site_name": frappe.local.site,
 			"roles": user_roles,
 			"csrf_token": csrf_token,
 			# Crops planned greenhouse -> bed; every other crop is planned by block.
 			"bed_crops": _safe_call(_bed_crop_slugs) or [],
+			# Crops whose farms have traps (the Traps page is listed only for these).
+			"trap_crops": _safe_call(_trap_crop_slugs),
 		}
 	)
+	context.desk_theme = user_doc.get("desk_theme") or "Light"
 	context.prefetch_json = json.dumps(_build_prefetch(), default=str)
 	context.csrf_token = csrf_token
 	return context

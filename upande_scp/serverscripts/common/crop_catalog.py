@@ -191,6 +191,18 @@ def bed_crops() -> list[str]:
     return sorted({farm_crop[f] for f in farms if f in farm_crop})
 
 
+def trap_crops() -> list[str]:
+    """Crops with at least one Trap on one of their farms: the Traps page is listed for
+    these only, so a crop shows it as soon as its first trap is registered."""
+    farm_crop = catalog().get("farm_crop", {})
+    if not farm_crop:
+        return []
+    farms = frappe.db.sql_list(
+        "select distinct farm from `tabTrap` where ifnull(farm, '') != ''"
+    )
+    return sorted({farm_crop[f] for f in farms if f in farm_crop})
+
+
 def crops_for_greenhouses(whs) -> dict:
     """``{warehouse: crop or None}`` by the `crop_for_greenhouse` rule (warehouse's
     farm -> that farm's crop), in one query however many warehouses (an approval

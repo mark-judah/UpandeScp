@@ -526,12 +526,14 @@ scheduler_events = {
 # docs/superpowers/specs/2026-08-28-crop-access-gate-design.md.
 _SCOPE = "upande_scp.serverscripts.common.crop_scope"
 
-permission_query_conditions = {
+# Added to the dict above (Chemical Transfer Request), not replacing it: a second plain
+# assignment here used to drop the chemical-loan farm filter silently.
+permission_query_conditions.update({
 	"Crop Scouted": f"{_SCOPE}.crop_query_condition",
 	"Scouting Entry": f"{_SCOPE}.scouting_entry_query_condition",
 	# Only Application Floor Plans are scoped — see `work_order_query_condition`.
 	"Work Order": f"{_SCOPE}.work_order_query_condition",
-}
+})
 
 has_permission = {
 	"Crop Scouted": f"{_SCOPE}.crop_has_permission",

@@ -21,7 +21,7 @@ export function deriveTrapMarkers(
 ): MarkerPoint[] {
   if (!data) return [];
   type Latest = NonNullable<MarkerPoint["latest"]>;
-  const agg = new Map<string, { latSum: number; lngSum: number; n: number; count: number; max: number; pests: Map<string, number>; latest?: Latest }>();
+  const agg = new Map<string, { latSum: number; lngSum: number; n: number; count: number; max: number; pests: Map<string, number>; house: string; latest?: Latest }>();
   for (const e of data.entries) {
     const lat = coord(e.latitude);
     const lng = coord(e.longitude);
@@ -31,9 +31,10 @@ export function deriveTrapMarkers(
       if (!t.trap) continue;
       let a = agg.get(t.trap);
       if (!a) {
-        a = { latSum: 0, lngSum: 0, n: 0, count: 0, max: 0, pests: new Map() };
+        a = { latSum: 0, lngSum: 0, n: 0, count: 0, max: 0, pests: new Map(), house: "" };
         agg.set(t.trap, a);
       }
+      if (!a.house) a.house = e.block || e.greenhouse || "";
       const stamp = captureStamp(e);
       if (!a.latest || stamp > `${a.latest.date} ${a.latest.time}`) {
         a.latest = {
@@ -73,6 +74,7 @@ export function deriveTrapMarkers(
       pest,
       maxCount: a.max,
       label: trap,
+      house: a.house,
       latest: a.latest,
     });
   }

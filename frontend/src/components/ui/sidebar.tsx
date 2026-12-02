@@ -146,7 +146,7 @@ export const Sidebar = React.forwardRef<
         <>
           {openMobile && (
             <div
-              className="fixed inset-0 z-40 bg-black/40"
+              className="fixed inset-0 z-[var(--z-sidebar)] bg-black/40"
               onClick={() => setOpenMobile(false)}
             />
           )}
@@ -155,7 +155,7 @@ export const Sidebar = React.forwardRef<
             data-mobile="true"
             data-state={openMobile ? "open" : "closed"}
             className={cn(
-              "fixed inset-y-0 z-50 flex h-svh w-[18rem] flex-col bg-sidebar text-sidebar-foreground transition-transform duration-200",
+              "fixed inset-y-0 z-[var(--z-sidebar)] flex h-svh w-[18rem] flex-col bg-sidebar text-sidebar-foreground transition-transform duration-200",
               side === "left" ? "left-0 border-r" : "right-0 border-l",
               !openMobile &&
                 (side === "left" ? "-translate-x-full" : "translate-x-full"),

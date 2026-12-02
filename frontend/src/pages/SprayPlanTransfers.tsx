@@ -479,14 +479,6 @@ export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {
               value={places}
               onChange={setPlaces}
             />
-            <DateRangePicker
-              label="Transfers date range"
-              value={{ from: fromDate, to: toDate }}
-              onChange={(r) => {
-                setFromDate(r.from);
-                setToDate(r.to);
-              }}
-            />
             <IssueListPdfButton />
             <HeaderIconButton
               onClick={load}
@@ -497,6 +489,14 @@ export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {
                 className={cn("h-4 w-4", loading && "animate-spin")}
               />
             </HeaderIconButton>
+            <DateRangePicker
+              label="Transfers date range"
+              value={{ from: fromDate, to: toDate }}
+              onChange={(r) => {
+                setFromDate(r.from);
+                setToDate(r.to);
+              }}
+            />
           </div>
       </PageHeader>
 

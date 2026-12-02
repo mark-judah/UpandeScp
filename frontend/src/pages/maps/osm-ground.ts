@@ -16,6 +16,7 @@
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
 import earcut from "earcut";
+import { mapIsDark } from "@/lib/map-theme";
 
 /* ---------- tokens: the clay palette ---------- */
 
@@ -36,6 +37,27 @@ export const OSM_STYLE = {
   label: "#4a463d",
   labelHalo: "#f4f3ef",
 } as const;
+
+/** The same ground for the dark map: charcoal clay, roads a notch above the land, water a cool grey. */
+export const OSM_STYLE_DARK: { [K in keyof typeof OSM_STYLE]: string } = {
+  ground: "#222220",
+  wood: "#1f221e",
+  grass: "#252722",
+  farmland: "#242421",
+  residential: "#2a2927",
+  water: "#232b30",
+  waterLine: "#2c373d",
+  roadCasing: "#33322e",
+  road: "#4b4a44",
+  track: "#3a3934",
+  path: "#3a3934",
+  building: "#3a3935",
+  blockLine: "#a29f94",
+  label: "#d4d1c5",
+  labelHalo: "#161614",
+};
+/** The palette for the current theme (read at bake time, so a re-bake re-themes the ground). */
+export const osmStyle = (): { [K in keyof typeof OSM_STYLE]: string } => (mapIsDark() ? OSM_STYLE_DARK : OSM_STYLE);
 
 /** Road widths (metres) by OpenMapTiles transportation class; casing adds CASING_M each side. */
 export const ROAD_WIDTH_M: Record<string, number> = {
@@ -178,11 +200,12 @@ export function bakeOsm(
   mpm: number,
   kind: "overview" | "detail",
 ): { bitmap: ImageBitmap; box: [number, number, number, number] } {
+  const S = osmStyle();
   const { w, h, s } = bakeFrame(box, metresPerPx, mpm);
   const cv = new OffscreenCanvas(w, h);
   const ctx = cv.getContext("2d")!;
   const px = (m: number) => m * mpm * s; // metres -> pixels
-  ctx.fillStyle = OSM_STYLE.ground;
+  ctx.fillStyle = S.ground;
   ctx.fillRect(0, 0, w, h);
   ctx.setTransform(s, 0, 0, s, -box[0] * s, -box[1] * s);
   ctx.lineJoin = "round";
@@ -196,10 +219,10 @@ export function bakeOsm(
     pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
   };
   const fillOf = (f: OsmFeature): string | null => {
-    if (f.layer === "water") return OSM_STYLE.water;
-    if (f.layer === "landcover") return f.cls === "wood" || f.cls === "forest" ? OSM_STYLE.wood : f.cls === "farmland" ? OSM_STYLE.farmland : OSM_STYLE.grass;
-    if (f.layer === "landuse") return f.cls === "residential" || f.cls === "suburb" || f.cls === "neighbourhood" ? OSM_STYLE.residential : null;
-    if (f.layer === "park") return OSM_STYLE.grass;
+    if (f.layer === "water") return S.water;
+    if (f.layer === "landcover") return f.cls === "wood" || f.cls === "forest" ? S.wood : f.cls === "farmland" ? S.farmland : S.grass;
+    if (f.layer === "landuse") return f.cls === "residential" || f.cls === "suburb" || f.cls === "neighbourhood" ? S.residential : null;
+    if (f.layer === "park") return S.grass;
     return null;
   };
   // 1. areas: land cover, land use, water
@@ -217,7 +240,7 @@ export function bakeOsm(
     if (f.layer === "waterway" && f.kind === "line")
       for (const l of f.parts) {
         line(l);
-        ctx.strokeStyle = OSM_STYLE.waterLine;
+        ctx.strokeStyle = S.waterLine;
         ctx.lineWidth = px(f.cls === "river" || f.cls === "canal" ? RIVER_M : STREAM_M) / s;
         ctx.stroke();
       }
@@ -232,7 +255,7 @@ export function bakeOsm(
       if (pass === "casing" && soft) continue;
       for (const l of f.parts) {
         line(l);
-        ctx.strokeStyle = pass === "casing" ? OSM_STYLE.roadCasing : c === "track" ? OSM_STYLE.track : c === "path" ? OSM_STYLE.path : OSM_STYLE.road;
+        ctx.strokeStyle = pass === "casing" ? S.roadCasing : c === "track" ? S.track : c === "path" ? S.path : S.road;
         ctx.lineWidth = Math.max(px(pass === "casing" ? wM + 2 * CASING_M : wM), MIN_LINE_PX.road + (pass === "casing" ? 1 : 0)) / s;
         ctx.stroke();
       }
@@ -241,11 +264,11 @@ export function bakeOsm(
   for (const f of features)
     if (f.layer === "building" && f.kind === "poly") {
       poly(f);
-      ctx.fillStyle = OSM_STYLE.building;
+      ctx.fillStyle = S.building;
       ctx.fill("evenodd");
     }
   // 5. block outlines
-  ctx.strokeStyle = OSM_STYLE.blockLine;
+  ctx.strokeStyle = S.blockLine;
   ctx.globalAlpha = 0.7;
   ctx.lineWidth = Math.max(px(BLOCK_LINE_M), MIN_LINE_PX.outline) / s;
   for (const b of blocks) {
@@ -269,10 +292,10 @@ export function bakeOsm(
     if (!c) continue;
     const x = (c[0] - box[0]) * s, y = (c[1] - box[1]) * s;
     if (x < -size * 4 || y < -size || x > w + size * 4 || y > h + size) continue;
-    ctx.strokeStyle = OSM_STYLE.labelHalo;
+    ctx.strokeStyle = S.labelHalo;
     ctx.lineWidth = size * 0.28;
     ctx.strokeText(b.label, x, y);
-    ctx.fillStyle = OSM_STYLE.label;
+    ctx.fillStyle = S.label;
     ctx.fillText(b.label, x, y);
   }
   return { bitmap: cv.transferToImageBitmap(), box: [box[0], box[1], box[0] + w / s, box[1] + h / s] };

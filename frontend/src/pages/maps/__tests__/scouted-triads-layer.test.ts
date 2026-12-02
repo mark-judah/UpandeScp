@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DemGrid } from "@/lib/farm-dem";
 import { mercXY } from "../pins-geometry";
 import {
+  CLUSTER_ZOOM,
   FLOATS_PER_INSTANCE,
   PRISM_VERTS,
+  TRIAD_EXTRUDE_M,
   ScoutedTriadsLayer,
   buildPrismTemplate,
   buildTriadInstances,
@@ -16,6 +18,7 @@ import {
   shownAt,
 } from "../ScoutedTriadsLayer";
 import { FOCUS_MIN_ZOOM, focusAt } from "../focus";
+import { FADE_DZ, HEXA_LINE_ZOOM } from "../field-layers";
 
 const tri = (key: string, lng: number, lat: number, raiseM: number, scout: string): TriadItem => ({
   key,
@@ -173,9 +176,14 @@ describe("ScoutedTriadsLayer", () => {
     layer.render({} as never, I16);
     expect(draws(calls)).toEqual([]);
   });
-  it("shown: ONE instanced draw of the flat triangle (no walls, no bevel) for every triad, depth-tested", () => {
+  it("shown: ONE instanced draw of every triad as a minimal, uniform block (top and walls), depth-tested; flat at extrusion 0", () => {
     const { layer, calls } = setup();
     layer.setVisible(true);
+    layer.render({} as never, I16);
+    expect(draws(calls)).toEqual([["drawArraysInstanced", "TRIANGLES", 0, PRISM_VERTS, 3]]);
+    expect(calls).toContainEqual(["uniform1f", expect.stringMatching(/:u_extrude$/), TRIAD_EXTRUDE_M]);
+    calls.length = 0;
+    layer.setExtrude(0);
     layer.render({} as never, I16);
     expect(draws(calls)).toEqual([["drawArraysInstanced", "TRIANGLES", 0, 3, 3]]);
     expect(calls).toContainEqual(["uniform1f", expect.stringMatching(/:u_bevel$/), 0]);
@@ -267,5 +275,25 @@ describe("focus: triads near the view centre, Hexas elsewhere", () => {
   });
   it("the shader makes the same choice", () => {
     expect(FOCUS_MIN_ZOOM).toBeGreaterThan(15);
+  });
+});
+
+describe("clusters: the level above the Hexa, zoomed out", () => {
+  const items: TriadItem[] = [
+    { ...tri("A - Hexa 1 - Triad 1", 34.8, 1.06, 0, "Ann"), block: "A" },
+    { ...tri("A - Hexa 1 - Triad 1", 34.8, 1.06, 0, "Ann"), block: "A", coarse: true },
+    { ...tri("A - Cluster 0,0 - 1", 34.8, 1.06, 0, "Ann"), block: "A", cluster: true },
+  ];
+  const inst = buildTriadInstances(items);
+  it("below CLUSTER_ZOOM only the clusters are drawn", () => {
+    const flags = focusFlags(inst.boxes, inst.blocks.length, focusAt(34.8, 1.06, CLUSTER_ZOOM - 1));
+    expect(items.map((_, i) => shownAt(inst.meta, i, flags, true))).toEqual([false, false, true]);
+  });
+  it("above it the clusters are hidden and triads / Hexas choose by focus as before", () => {
+    const flags = focusFlags(inst.boxes, inst.blocks.length, focusAt(34.8, 1.06, 19));
+    expect(items.map((_, i) => shownAt(inst.meta, i, flags, false))).toEqual([true, false, false]);
+  });
+  it("hands over to the Hexas at the zoom the Hexa outline starts fading in", () => {
+    expect(CLUSTER_ZOOM).toBe(HEXA_LINE_ZOOM - FADE_DZ);
   });
 });

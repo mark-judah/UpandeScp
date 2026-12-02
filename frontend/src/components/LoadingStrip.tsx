@@ -16,7 +16,7 @@ export function LoadingStrip({
     <div
       aria-hidden={!active}
       className={cn(
-        "pointer-events-none fixed inset-x-0 bottom-0 z-40 h-0.5 overflow-hidden transition-opacity duration-300",
+        "pointer-events-none fixed inset-x-0 bottom-0 z-[var(--z-overlay)] h-0.5 overflow-hidden transition-opacity duration-300",
         active ? "opacity-100" : "opacity-0",
         className,
       )}

@@ -3,21 +3,12 @@ import { parseNames } from "@/lib/places";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FilterSelect } from "@/components/FilterSelect";
 import maplibregl from "maplibre-gl";
-import { ChevronDown, Layers } from "lucide-react";
 import { useScouting } from "@/hooks/use-scouting";
 import { MapControlPanel } from "@/components/maps/MapControlPanel";
 import { MapPanelDock } from "@/components/maps/MapPanelDock";
 import { MapKpiPill } from "@/components/maps/MapKpiPill";
 import { Map3D } from "@/components/Map3D";
 import { LoadProgress, TextSkeleton, firstLoad } from "@/components/Loading";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { HEADER_PILL } from "@/components/header-controls";
 import { ALL, MapHeader, type MapFilterValue } from "../maps/MapHeader";
 import { TreesLayer } from "../maps/TreesLayer";
 import {
@@ -37,9 +28,14 @@ import {
   setChunkVisibility,
   setFieldTriBlocks,
   setFieldTriZoom,
+  setClusterOutlines,
   setFieldVisibility,
   visitedUnits,
+  paintOutlines,
+  inkPaint,
 } from "../maps/field-layers";
+import { mapIsDark, useMapDark } from "@/lib/map-theme";
+import { BASEMAP_EVENT } from "../maps/basemaps";
 import {
   FULL_LOAD_MAX_TRIADS,
   FarmLattice,
@@ -55,6 +51,7 @@ import {
   type FieldIndex,
 } from "@/lib/field-geo";
 import { warmBasemapTiles } from "../maps/warm-basemap";
+import { clusterOutlines } from "../maps/hexa-clusters";
 import { FieldLatticeLayer, LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
 import { SCOUT_PINS_LAYER_ID, ScoutPinsLayer } from "../maps/ScoutPinsLayer";
 import { SCOUTED_TRIADS_LAYER_ID, ScoutedTriadsLayer, triadColors, type TriadItem } from "../maps/ScoutedTriadsLayer";
@@ -66,8 +63,7 @@ import { pickPin } from "../maps/pins-geometry";
 import { boxInFocus, mapFocus } from "../maps/focus";
 import { DEFAULT_EXAGGERATION, buildHexa3d, coveredTriads, stationsOf } from "./hexa-3d";
 import { formatPct, scopeStats } from "./scope-stats";
-import { TogglePill } from "@/components/TogglePill";
-import { COVER_RADII, loadCoverRadius, loadDevSwitches, saveCoverRadius, saveDevSwitches, type DevSwitches } from "./dev-switches";
+import { DEV_DEFAULTS, loadCoverRadius, type DevSwitches } from "./dev-switches";
 import { DEM_ZOOM, TERRARIUM_URL, loadFarmDem, sampleDem, type DemGrid } from "@/lib/farm-dem";
 import { installCpuTerrainPick } from "../maps/terrain-cpu-pick";
 
@@ -102,6 +98,8 @@ function basemapTileTemplate(map: maplibregl.Map): string | null {
  *  (BlockSurfaceLayer), with MapLibre's 3D terrain OFF — it was what made the map heavy (a GPU
  *  read-back per mouse move, a draping pass per frame). false = the instanced lattice +
  *  ScoutedTriadsLayer on MapLibre terrain, as before. */
+/** Pins on by-finding triads: one dark ink, so colour only ever means a finding. */
+const PAINTED_PIN_COLOR = "#33332e";
 const USE_BLOCK_SURFACE = false; // the 3D ground lives on branch feat/hexa-3d-ground; here the map stays flat
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import {
@@ -114,7 +112,7 @@ import {
   type OrchardTreePoints,
 } from "@/lib/scouting-api";
 import { BLOCK_MAP_MONTHS, lastMonthsRange } from "@/lib/utils";
-import { bufferBounds, zoomToFit } from "@/lib/map-bounds";
+import { bufferBounds, limitToFarm } from "@/lib/map-bounds";
 import type { AvocadoView, MapUnitKind, MarkerPoint } from "./tree-map-types";
 import { deriveScoutColorMap } from "./derive-scouts";
 import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
@@ -213,6 +211,7 @@ export function openingBounds(selFarms: readonly string[], cropFarms: readonly s
 }
 
 export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; crop?: string }) {
+  const dark = useMapDark();
   const [filters, setFilters] = useState<MapFilterValue>(() => ({
     crop,
     farm: ALL,
@@ -238,16 +237,16 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const [treesPlacing, setTreesPlacing] = useState(false);
   // Layer visibility toggles (Boundary/blocks + Tanks), like the greenhouse
   // picker but as show/hide checkboxes. Both start hidden — the first view of
-  // the map is just the trees; boundaries/tanks are opt-in via the Layers menu.
+  // the map is just the trees; boundaries are on for blocks-only crops, tanks off (the Layers button now picks the basemap).
   // Block boundaries are on from the first frame: they are what orients you on a farm whose
   // trees are not mapped (Mutara), and they cost almost nothing. Hexagons and rows are layers
   // in their own right and only draw once you are zoomed in (see maps/field-layers).
   // Kaitet keeps avocado opening on the trees alone (boundaries opt-in).
-  const [showBlocks, setShowBlocks] = useState(crop !== "Avocado");
-  const [showTanks, setShowTanks] = useState(false);
+  const [showBlocks] = useState(crop !== "Avocado");
+  const [showTanks] = useState(false);
   // Stations (where a scout took a record): on by default on the scouting map.
   // "Top view" levels the map to pitch 0 so the markers read as a plan.
-  const [showStations, setShowStations] = useState(true);
+  const [showStations] = useState(true);
   const [topView, setTopView] = useState(false);
   const topViewRef = useRef(false);
   topViewRef.current = topView;
@@ -258,8 +257,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     if (view.showTracks) fetchScoutLookup().then(setScoutNames);
   }, [view.showTracks]);
   const nameOf = (k: string) => scoutNames[k] || k;
-  const [showHex, setShowHex] = useState(true);
-  const [showRows, setShowRows] = useState(true);
+  const [showHex] = useState(true);
+  const [showRows] = useState(true);
   // A single-farm crop is switched to its farm by MapHeader once the farm list is in: until
   // then the farm is not settled, and the per-farm geometry waits (no "All farms" fetch first).
   const cropFarms = useCropFarms(filters.crop);
@@ -583,6 +582,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           "line-opacity": 0.4,
         },
       });
+      paintOutlines(map); // white over satellite imagery
       map.addLayer({
         id: "blocks-labels",
         type: "symbol",
@@ -599,6 +599,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           "text-halo-width": 1.5,
         },
       });
+      inkPaint(map); // dark theme: light ink and halo on the charcoal
     } else {
       (map.getSource("blocks") as maplibregl.GeoJSONSource).setData(blocks);
     }
@@ -618,11 +619,24 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
             "circle-stroke-width": 1,
           },
         });
+        inkPaint(map);
       } else {
         (map.getSource("tanks") as maplibregl.GeoJSONSource).setData(tanks);
       }
     }
   }, [blocks, tanks, mapReady]);
+
+  // Outlines follow the ground: grey / ink on the map, white over satellite imagery.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const repaint = () => paintOutlines(map);
+    repaint();
+    map.on(BASEMAP_EVENT as never, repaint);
+    return () => {
+      map.off(BASEMAP_EVENT as never, repaint);
+    };
+  }, [mapReady]);
 
   // (Re)create the TreesLayer when trees data changes; updateColors when
   // only the colour map changes.
@@ -706,6 +720,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     setFieldTriZoom(map, triZoom);
     setFieldVisibility(map, visRef.current);
     removeFieldChunks(map);
+    if (map.getSource("fg-cluster")) setClusterOutlines(map, EMPTY_FC);
     if (map.getLayer(LATTICE_LAYER_ID)) map.removeLayer(LATTICE_LAYER_ID);
     if (map.getLayer(BLOCK_SURFACE_LAYER_ID)) map.removeLayer(BLOCK_SURFACE_LAYER_ID);
     const field = (farmFieldRef.current = new FarmLattice());
@@ -794,6 +809,8 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         if (!alive) return;
       }
       setFarmLoad(null);
+      // The cluster grid (the level above the Hexa) for the zoomed-out view, once the whole farm is in.
+      if (!surface) setClusterOutlines(map, clusterOutlines(field.blocks), visRef.current.hexa);
       // Then the basemap tiles under the farm, so moving around it never waits on them either.
       const box = [...blockBoxes.values()].reduce<BBox | null>(
         (u, x) => (u ? [Math.min(u[0], x[0]), Math.min(u[1], x[1]), Math.max(u[2], x[2]), Math.max(u[3], x[3])] : x),
@@ -881,20 +898,11 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   const hexa3d = !topView && hexaFarm;
   /** The view's 3D-ness (0 top view … 1 tilted), eased by the top-view switch. */
   const reliefRef = useRef(topView ? 0 : 1);
-  // Dev switches (hexa 3D): raised triads / pins (and the string between them) / pulse. Per viewer.
-  const [dev, setDev] = useState<DevSwitches>(loadDevSwitches);
+  // What the hexa view draws: the scouted area and pins with their strings; no moving marker and
+  // no MapLibre terrain (the map is flat). Fixed now that the Dev panel is gone.
+  const dev: DevSwitches = DEV_DEFAULTS;
   // metres credited around each station (0 = only the triad stood on); drawn area and "Area visited"
-  const [coverRadius, setCoverRadiusState] = useState<number>(loadCoverRadius);
-  const setCoverRadius = (v: number) => {
-    setCoverRadiusState(v);
-    saveCoverRadius(v);
-  };
-  const setDevSwitch = (k: keyof DevSwitches, v: boolean) =>
-    setDev((cur) => {
-      const next = { ...cur, [k]: v };
-      saveDevSwitches(next);
-      return next;
-    });
+  const [coverRadius] = useState<number>(loadCoverRadius);
   // ×1 is the fixed standard height: no exaggeration control.
   const ex = DEFAULT_EXAGGERATION;
   const [dem, setDem] = useState<{ farm: string; grid: DemGrid | null } | null>(null);
@@ -967,7 +975,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
 
   // The farm's OpenStreetMap, baked onto our ground: the overview once per farm (the basemap's own
   // vector tiles), the sharp tile around the view each time the map settles zoomed in.
-  const osmRef = useRef<{ key: string; features: OsmFeature[]; blocks: BakeBlock[]; detailAt: string } | null>(null);
+  const osmRef = useRef<{ key: string; features: OsmFeature[]; blocks: BakeBlock[]; detailAt: string; dark?: boolean } | null>(null);
   const [osmTick, setOsmTick] = useState(0);
   const osmWaitedRef = useRef(false);
   useEffect(() => {
@@ -1024,13 +1032,20 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       surfaceRef.current.setMapBake(1, bakeOsm(o.features, o.blocks, [cx - half, cy - half, cx + half, cy + half], DETAIL_M_PER_PX, mpm, "detail"));
     };
     (async () => {
+      const mPerPx = Math.max(OVERVIEW_M_PER_PX, (area[2] - area[0]) / mpm / 4096, (area[3] - area[1]) / mpm / 4096);
       if (osmRef.current?.key !== key) {
         const features = await loadOsmFeatures(template, area);
         if (!alive || surfaceRef.current !== surface) return;
-        osmRef.current = { key, features, blocks: bakeBlocks, detailAt: "" };
-        const mPerPx = Math.max(OVERVIEW_M_PER_PX, (area[2] - area[0]) / mpm / 4096, (area[3] - area[1]) / mpm / 4096);
+        osmRef.current = { key, features, blocks: bakeBlocks, detailAt: "", dark: mapIsDark() };
         surface.setMapBake(0, bakeOsm(features, bakeBlocks, area, mPerPx, mpm, "overview"));
         surface.setBuildings(features);
+      } else if (osmRef.current.dark !== mapIsDark()) {
+        // the theme flipped: the same features, painted again in the other palette (no refetch)
+        const o = osmRef.current;
+        o.dark = mapIsDark();
+        o.detailAt = "";
+        surface.setMapBake(0, bakeOsm(o.features, o.blocks, area, mPerPx, mpm, "overview"));
+        surface.setBuildings(o.features);
       }
       bakeDetail();
     })();
@@ -1040,9 +1055,12 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       map.off("moveend", bakeDetail);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, blocks, blockBoxes, surfaceEpoch, farmKey, osmTick]);
+  }, [mapReady, blocks, blockBoxes, surfaceEpoch, farmKey, osmTick, dark]);
 
   const findingFilter = view.findingFilter;
+  const triadPaint = view.triadPaint;
+  // by-finding colours per triad (Observations on a Hexa farm); null = the scout colours
+  const triadPaints = useMemo(() => (triadPaint && hexaFarm ? triadPaint.derive(data) : null), [triadPaint, hexaFarm, data]);
   const h3d = useMemo(() => {
     if (!hexaFarm || !data?.entries?.length) return null;
     return buildHexa3d({
@@ -1062,9 +1080,13 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       scout: stationScout || null,
       scoutColor: (sc) => scoutColors.get(sc) || "#2BA6E0",
       radiusM: coverRadius,
+      paint:
+        triadPaint && triadPaints
+          ? { of: (t) => triadPaints.get(t) ?? { color: triadPaint.neutral, rank: 0 }, spreadM: triadPaint.spreadM, pinColor: PAINTED_PIN_COLOR }
+          : undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hexaFarm, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks, coverRadius, dev.terrain]);
+  }, [hexaFarm, data, grid, ex, findingFilter, stationScout, scoutColors, fieldIndex, loadedBlocks, coverRadius, dev.terrain, triadPaint, triadPaints]);
   const pinsRef = useRef<ScoutPinsLayer | null>(null);
   // The scouted area on the surface: each scouted triad in its scout's clay tint; out of focus, the
   // whole hexa it is in. A few bytes per block's texture, no geometry.
@@ -1114,14 +1136,17 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     }
     if (triadsRef.current && !USE_BLOCK_SURFACE) {
       const items: TriadItem[] = [];
-      for (const f of h3d.triads.features as { properties: { key: string; top: number; scout: string; block: string }; geometry: { coordinates: [number, number][][] } }[]) {
+      // The scouted area is its triads at every zoom: no Hexas or clusters stand in when zoomed out
+      // (the cluster grid outline gives the zoomed-out view its shape). No block on the items: a
+      // block-less item is always drawn, whatever the focus.
+      for (const f of h3d.triads.features as { properties: { key: string; top: number; scout: string }; geometry: { coordinates: [number, number][][] } }[]) {
         const ring = f.geometry.coordinates[0];
         // a full triangle is 3 corners (+ closing point); a clipped edge piece is drawn by its first 3
-        items.push({ key: f.properties.key, ring: ring.slice(0, 3), raiseM: f.properties.top, scout: f.properties.scout, block: f.properties.block });
+        items.push({ key: f.properties.key, ring: ring.slice(0, 3), raiseM: f.properties.top, scout: f.properties.scout });
       }
-      // out of focus (away from the view's centre, or zoomed out) a block shows whole Hexas instead
-      for (const h of h3d.hexas) items.push({ key: h.key, ring: h.ring.slice(0, 3), raiseM: 0, scout: h.scout, block: h.block, coarse: true });
-      triadsRef.current.setScoutColors((sc) => scoutColors.get(sc) || "#2BA6E0");
+      // by-finding paint: the item's "scout" IS its colour, drawn as given
+      triadsRef.current.setExactColors(!!triadPaints);
+      triadsRef.current.setScoutColors(triadPaints ? (c) => c : (sc) => scoutColors.get(sc) || "#2BA6E0");
       triadsRef.current.setData(items);
       triadsRef.current.setHighlight(null);
       triadsRef.current.setVisible(dev.triads);
@@ -1133,13 +1158,13 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
       map.addLayer(pinsRef.current, belowStations(map));
     }
     // Pins off => no string either (setVisible hides both); pulse off => static strings, no frame loop.
-    pinsRef.current.setData(h3d.pins, h3d.strings);
+    pinsRef.current.setData(h3d.pins, view.showStrings === false ? [] : h3d.strings);
     // A picked scout always shows their own path and moving marker, whatever the dev switches say.
     const mine = !!stationScout;
     pinsRef.current.setVisible(dev.pins || mine);
     pinsRef.current.setMover(dev.mover || mine);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [h3d, mapReady, dev, stationScout]);
+  }, [h3d, mapReady, dev, stationScout, triadPaints, view.showStrings]);
   // Pick a scout: ease (800 ms) to the box of their stations; clear: ease back to the farm. The
   // map's max bounds (1 km around the farm) clamp the flight.
   const fittedScoutRef = useRef("");
@@ -1407,7 +1432,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     else map.doubleClickZoom.enable();
   }, [draw.active, mapReady]);
 
-  // Show/hide the boundary (blocks) + tanks layers per the Layers toggle.
+  // Show/hide the boundary (blocks) + tanks layers (fixed defaults above).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -1424,7 +1449,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
   }, [showBlocks, showTanks, mapReady, blocks, tanks]);
 
   // Fit. Whenever the farm filter changes, jump to the farm's bounds (never a flight from far away)
-  // and limit navigation to 1 km around it; the user can click a block to drill in further.
+  // and limit navigation to 2 km around it (limitToFarm); the user can click a block to drill in further.
   const fittedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
@@ -1434,15 +1459,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     const pitch = topViewRef.current ? 0 : 60;
     // Navigation stays within FARM_PAN_LIMIT_M of the picked farms' blocks: pan, and zoom out to
     // just that box. "All farms" is free.
-    const limit = (b: [[number, number], [number, number]] | null) => {
-      map.setMaxBounds(null);
-      map.setMinZoom(null);
-      if (!b) return;
-      const lim = bufferBounds(b);
-      const c = map.getCanvas() as HTMLCanvasElement | undefined;
-      map.setMinZoom(Math.max(0, zoomToFit(lim, c?.clientWidth || 800, c?.clientHeight || 600)));
-      map.setMaxBounds(lim);
-    };
+    const limit = (b: [[number, number], [number, number]] | null) => limitToFarm(map, b);
     if (!selFarms.length) {
       // Fit to all blocks present.
       let minX = Infinity,
@@ -1601,61 +1618,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
         rightSlot={
           <>
             {view.headerControls}
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="outline" size="sm" className={HEADER_PILL}>
-                  <Layers className="h-3.5 w-3.5" />
-                  Layers
-                  <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-48 p-2">
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                  <Checkbox
-                    checked={showBlocks}
-                    onCheckedChange={(v) => setShowBlocks(!!v)}
-                  />
-                  Boundary
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                  <Checkbox
-                    checked={showHex}
-                    onCheckedChange={(v) => setShowHex(!!v)}
-                  />
-                  Triangles
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                  <Checkbox
-                    checked={showRows}
-                    onCheckedChange={(v) => setShowRows(!!v)}
-                  />
-                  Hexas
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                  <Checkbox
-                    checked={showTanks}
-                    onCheckedChange={(v) => setShowTanks(!!v)}
-                  />
-                  Tanks
-                </label>
-                {view.showTracks ? (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                    <Checkbox
-                      checked={showStations}
-                      onCheckedChange={(v) => setShowStations(!!v)}
-                    />
-                    Stations
-                  </label>
-                ) : null}
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-muted">
-                  <Checkbox
-                    checked={topView}
-                    onCheckedChange={(v) => setTopView(!!v)}
-                  />
-                  Top view (2D)
-                </label>
-              </PopoverContent>
-            </Popover>
+            {view.headerControlsFor?.(data, loading)}
           </>
         }
       />
@@ -1713,31 +1676,15 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
             progress={loading ? progress : 100}
             label={loading ? "Loading scouting data" : "Loading map"}
           />
-          {hexa3d ? (
-            <div
-              data-testid="dev-switches"
-              role="group"
-              aria-label="Dev"
-              className="absolute left-3 top-3 z-10 flex flex-col gap-1.5 rounded-2xl border border-border bg-card/90 p-2 shadow-[var(--sd-shadow-1)]"
-            >
-              <span className="px-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Dev</span>
-              <TogglePill pressed={dev.triads} onPressedChange={(v) => setDevSwitch("triads", v)}>Scouted area</TogglePill>
-              <TogglePill pressed={dev.pins} onPressedChange={(v) => setDevSwitch("pins", v)}>Pins</TogglePill>
-              <TogglePill pressed={dev.mover} onPressedChange={(v) => setDevSwitch("mover", v)}>Moving marker</TogglePill>
-              <TogglePill pressed={dev.terrain} onPressedChange={(v) => setDevSwitch("terrain", v)}>Terrain</TogglePill>
-              {USE_BLOCK_SURFACE ? (
-                <TogglePill pressed={dev.ground} onPressedChange={(v) => setDevSwitch("ground", v)}>Ground</TogglePill>
-              ) : null}
-              <FilterSelect
-                label="Coverage"
-                value={String(coverRadius)}
-                onChange={(v) => setCoverRadius(Number(v) || 0)}
-                options={COVER_RADII.map(String)}
-                format={(o) => (o === "0" ? "Station only" : `${o} m around`)}
-              />
-            </div>
+          {farmSettled ? (
+            <Map3D
+              onReady={onMapReady}
+              initialBounds={openBounds}
+              maxBounds={openBounds ? bufferBounds(openBounds) : null}
+              view3d={!topView}
+              onView3dChange={(to3d) => setTopView(!to3d)}
+            />
           ) : null}
-          {farmSettled ? <Map3D onReady={onMapReady} initialBounds={openBounds} maxBounds={openBounds ? bufferBounds(openBounds) : null} /> : null}
 
           {hoverPin && hoverInfo ? (
             <div
@@ -1801,7 +1748,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
           {/* The view's roster / legend (and any pick-to-outline control)
               docks bottom-right; MapLibre's zoom buttons sit top-right. */}
           <MapPanelDock>
-          <MapControlPanel title={view.panelTitle}>
+          <MapControlPanel title={view.panelTitle} forceClosed={!!selectedMarker}>
             {view.renderPanel(data, first, { selectedScout: stationScout, onSelectScout: (k) => setStationScout((cur) => (cur === k ? "" : k)) })}
           </MapControlPanel>
 

@@ -21,8 +21,12 @@
  */
 import maplibregl from "maplibre-gl";
 import * as THREE from "three";
+import { mapIsDark } from "@/lib/map-theme";
+import { BASEMAP_EVENT } from "./basemaps";
 
 const UNSCOUTED_COLOR = "#7c8b6a";
+/** Unscouted trees on the dark map: a neutral grey a little above the ground. */
+const UNSCOUTED_COLOR_DARK = "#5f5f58";
 
 // LOD tuning. A tree's canopy apparent size (screen px) must reach DETAIL_PX
 // before it draws with full trunk+canopy detail; below that it's a single cube.
@@ -85,8 +89,12 @@ export class TreesLayer implements maplibregl.CustomLayerInterface {
     this.onReady = onReady;
   }
 
+  /** The theme flipped: unscouted trees re-grey. */
+  private onTheme = (): void => this.rebuild();
+
   onAdd(map: maplibregl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
+    map.on?.(BASEMAP_EVENT as never, this.onTheme);
     this.camera = new THREE.Camera();
     this.scene = new THREE.Scene();
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
@@ -239,7 +247,7 @@ export class TreesLayer implements maplibregl.CustomLayerInterface {
 
     const tmp = new THREE.Matrix4();
     const col = new THREE.Color();
-    const fallback = new THREE.Color(UNSCOUTED_COLOR);
+    const fallback = new THREE.Color(mapIsDark() ? UNSCOUTED_COLOR_DARK : UNSCOUTED_COLOR);
     const invMeter = 1 / this.meter;
     let ni = 0;
     let fi = 0;
@@ -330,6 +338,7 @@ export class TreesLayer implements maplibregl.CustomLayerInterface {
     if (this.map) {
       this.map.off("move", this.scheduleRebuild);
       this.map.off("moveend", this.scheduleRebuild);
+      this.map.off?.(BASEMAP_EVENT as never, this.onTheme);
     }
     this.scene?.traverse((o: any) => {
       if (o.geometry) o.geometry.dispose();

@@ -8,7 +8,7 @@ export function MapKpiPill({ children, className }: { children: ReactNode; class
     <div
       data-testid="map-kpi-pill"
       className={cn(
-        "pointer-events-none absolute left-1/2 top-3 z-[1000] max-w-[calc(100%-9rem)] -translate-x-1/2 truncate rounded-full border bg-card/95 px-3 py-1 text-[0.7rem] tabular-nums shadow-[var(--sd-shadow-1)] backdrop-blur",
+        "pointer-events-none absolute left-1/2 top-3 z-[var(--z-map-panel)] max-w-[calc(100%-9rem)] -translate-x-1/2 truncate rounded-full border bg-card/95 px-3 py-1 text-[0.7rem] tabular-nums shadow-[var(--sd-shadow-1)] backdrop-blur",
         className,
       )}
     >

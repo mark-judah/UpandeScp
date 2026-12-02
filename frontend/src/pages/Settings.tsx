@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  Accessibility,
   Beaker,
   Gauge,
   ListOrdered,
@@ -37,7 +38,8 @@ import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
 import { OrderingTab } from "@/components/settings/OrderingTab";
 import { CropOverridesCard } from "@/components/settings/CropOverridesCard";
 import { fetchCropSettings, type CropSettings } from "@/lib/settings-api";
-import { FrappeError } from "@/lib/frappe";
+import { FrappeError, bootstrap } from "@/lib/frappe";
+import { AccessibilityTab } from "@/components/settings/AccessibilityTab";
 import { errorText } from "@/lib/errors";
 import {
   fetchSettingsBundle,
@@ -45,13 +47,22 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals",
+  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals", "accessibility",
 ] as const;
 type TabId = (typeof TABS)[number];
+
+/** The roles that manage the site-wide and per-farm settings. Everyone else
+ *  sees only Accessibility, which is a per-viewer preference. */
+const ADMIN_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
+function isSettingsAdmin(): boolean {
+  const roles = bootstrap().roles || [];
+  return ADMIN_ROLES.some((r) => roles.includes(r));
+}
 
 function getInitialTab(): TabId {
   const m = (window.location.hash || "").match(/[?&]tab=([a-z-]+)/i);
   const want = (m?.[1] || "").toLowerCase() as TabId;
+  if (!isSettingsAdmin()) return "accessibility";
   return (TABS as readonly string[]).includes(want) ? want : "access";
 }
 
@@ -96,6 +107,7 @@ function FormCardsSkeleton({ titles, columns = 2 }: { titles: string[]; columns?
 
 export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
   const crop = (initialCrop || "").trim();
+  const admin = isSettingsAdmin();
   const [tab, setTab] = useState<TabId>(getInitialTab);
   const [cropSettings, setCropSettings] = useState<CropSettings | null>(null);
   const [bundle, setBundle] = useState<SettingsBundle | null>(null);
@@ -104,6 +116,11 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
 
   useEffect(() => {
     let cancelled = false;
+    // Not an admin: there is nothing to load, only the Accessibility tab.
+    if (!admin) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     if (crop) {
@@ -151,8 +168,8 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
   return (
     <div className="flex flex-col min-h-svh">
       <PageHeader
-        title="Spray Plan Settings"
-        eyebrow="Access · Plan rules · Accounts · Maps · Chemicals"
+        title={admin ? "Spray Plan Settings" : "Settings"}
+        eyebrow={admin ? "Access · Plan rules · Accounts · Maps · Chemicals · Accessibility" : "Accessibility"}
       />
 
       <section className="px-4 md:px-6 py-4">
@@ -183,7 +200,21 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
           </Card>
         )}
 
-        {!error && (loading || bundle) && (() => {
+        {(!admin || (!loading && error)) && (
+          <Tabs value="accessibility" className="mt-4 w-full">
+            <TabsList>
+              <TabsTrigger value="accessibility">
+                <Accessibility />
+                Accessibility
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="accessibility">
+              <AccessibilityTab />
+            </TabsContent>
+          </Tabs>
+        )}
+
+        {admin && !error && (loading || bundle) && (() => {
           // Access and Farms & Map are per-FARM already, and farms belong to
           // crops — so on a crop's page they show that crop's farms rather than
           // asking someone to find theirs among twelve. Falls back to all farms
@@ -232,6 +263,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
               <TabsTrigger value="chemicals">
                 <Beaker />
                 Chemicals
+              </TabsTrigger>
+              <TabsTrigger value="accessibility">
+                <Accessibility />
+                Accessibility
               </TabsTrigger>
             </TabsList>
 
@@ -302,6 +337,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
             <TabsContent value="chemicals">
               {crop ? <SiteWideNote /> : null}
               <ChemicalsTab />
+            </TabsContent>
+            <TabsContent value="accessibility">
+              <AccessibilityTab />
             </TabsContent>
           </Tabs>
           );

@@ -8,6 +8,7 @@
  */
 import type maplibregl from "maplibre-gl";
 import type { StationFC } from "@/lib/scouting-stations";
+import { inkPaint } from "./field-layers";
 
 export const STATIONS_SOURCE = "stations";
 const HIT = "stations-hit";
@@ -98,6 +99,7 @@ export function ensureStationLayers(map: maplibregl.Map): boolean {
       },
     });
   }
+  inkPaint(map); // ink and halo for the current theme
   return true;
 }
 

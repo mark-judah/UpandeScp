@@ -14,6 +14,7 @@
  *   the custom layers' relief with the same k.
  */
 import type maplibregl from "maplibre-gl";
+import { MAP_DARK, mapIsDark, parseColor } from "@/lib/map-theme";
 
 /** Haze colour: the paper, a breath cooler (also MapLibre's fog). */
 export const HAZE = "#ece9e1";
@@ -29,11 +30,24 @@ export const SOFT_SKY = {
   "atmosphere-blend": 0,
 };
 
-/** Set the soft sky (no-op on a MapLibre without ``setSky``). */
+/** The dark map's haze and sky: the page's charcoal, so the far ground melts into it. */
+export const DARK_SKY = { ...SOFT_SKY, "sky-color": MAP_DARK.sky, "horizon-color": MAP_DARK.horizon, "fog-color": MAP_DARK.haze };
+
+/** Point the shared haze colour (read by the custom layers every frame) at the current theme. */
+export function syncHaze(): void {
+  const c = parseColor(mapIsDark() ? MAP_DARK.haze : HAZE);
+  if (!c) return;
+  HAZE_RGB[0] = c[0] / 255;
+  HAZE_RGB[1] = c[1] / 255;
+  HAZE_RGB[2] = c[2] / 255;
+}
+
+/** Set the soft sky (no-op on a MapLibre without ``setSky``). Follows the theme. */
 export function applySoftSky(map: maplibregl.Map): void {
   const m = map as unknown as { setSky?: (s: unknown) => void };
+  syncHaze();
   try {
-    m.setSky?.(SOFT_SKY);
+    m.setSky?.(mapIsDark() ? DARK_SKY : SOFT_SKY);
   } catch {
     /* style not ready: the caller re-applies on style.load */
   }
@@ -77,6 +91,13 @@ export function worldSize(map: maplibregl.Map): number {
 }
 
 /** Faint warm hillshade: shadows a soft ink, highlights the paper, no accent. */
+export const DARK_HILLSHADE = {
+  "hillshade-exaggeration": 0.3,
+  "hillshade-shadow-color": MAP_DARK.hillShadow,
+  "hillshade-highlight-color": MAP_DARK.hillHigh,
+  "hillshade-accent-color": MAP_DARK.hillShadow,
+  "hillshade-illumination-direction": 315,
+};
 export const SOFT_HILLSHADE = {
   "hillshade-exaggeration": 0.22,
   "hillshade-shadow-color": "#5f5a4c",
@@ -104,8 +125,12 @@ export function setSoftHillshade(
     map.addSource(src, { type: "raster-dem", tiles: [opts.tiles], encoding: opts.encoding ?? "terrarium", tileSize: 256, maxzoom: opts.maxzoom });
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     const before = opts.beforeId && map.getLayer(opts.beforeId) ? opts.beforeId : undefined;
-    map.addLayer({ id: HILLSHADE_LAYER_ID, type: "hillshade", source: src, paint: SOFT_HILLSHADE as never }, before);
+    map.addLayer({ id: HILLSHADE_LAYER_ID, type: "hillshade", source: src, paint: (mapIsDark() ? DARK_HILLSHADE : SOFT_HILLSHADE) as never }, before);
   } else map.setLayoutProperty(HILLSHADE_LAYER_ID, "visibility", "visible");
+  if (map.getLayer(HILLSHADE_LAYER_ID)) {
+    const p = (mapIsDark() ? DARK_HILLSHADE : SOFT_HILLSHADE) as Record<string, unknown>;
+    for (const k of Object.keys(p)) map.setPaintProperty?.(HILLSHADE_LAYER_ID, k, p[k] as never);
+  }
 }
 
 /* ---------- the eased 2D <-> 3D switch ---------- */

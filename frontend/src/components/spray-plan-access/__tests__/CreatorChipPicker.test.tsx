@@ -19,7 +19,7 @@ describe("CreatorChipPicker", () => {
     expect(container.contains(item)).toBe(false);
     const menu = item.closest("div.fixed") as HTMLElement;
     expect(menu).not.toBeNull();
-    expect(menu.className).toContain("z-[1000]");
+    expect(menu.className).toContain("z-[var(--z-popover)]");
     expect(menu.parentElement).toBe(document.body);
   });
 });

@@ -12,6 +12,8 @@ export interface MarkerPoint {
   pest?: string;
   color: string; // the pest's colour (grey at zero)
   label?: string;
+  /** The block / greenhouse the trap hangs in (for the Traps picker's tree). */
+  house?: string;
   /** The newest reading in the window (traps), for the click card. */
   latest?: { date: string; time: string; scout: string; count: number; pest: string };
 }
@@ -42,6 +44,8 @@ export interface AvocadoView {
   ) => ReactNode;
   /** Optional controls for MapHeader's rightSlot (e.g. a pest/disease toggle). */
   headerControls?: ReactNode;
+  /** Same slot, for controls that are built from the loaded entries (an observation picker). */
+  headerControlsFor?: (data: ProcessedData | null, loading: boolean) => ReactNode;
   /** Card shown over the map after a marker click has flown to it (traps). */
   markerCard?: (
     marker: MarkerPoint,
@@ -53,6 +57,17 @@ export interface AvocadoView {
   /** Which findings raise a hexa's 3D pressure column (the view's pest / disease filter); every
    *  finding when absent. Strings always follow every entry. */
   findingFilter?: (o: { kind: "pest" | "disease"; name: string }) => boolean;
+  /** Hexa farms: colour each scouted triad by what was found there (not by scout) and spill that
+   *  colour ``spreadM`` metres onto the triads around it, lighter. Absent = the scout colours
+   *  (the Scouting map). */
+  triadPaint?: {
+    derive: (data: ProcessedData | null) => Map<string, { color: string; rank: number }>;
+    /** a station with nothing found (or no paint yet): a quiet neutral */
+    neutral: string;
+    spreadM: number;
+  };
+  /** Draw the scout walk strings on Hexa farms; ``false`` hides them (pins stay). Default true. */
+  showStrings?: boolean;
   /** Draw the per-scout movement trails layer (scouting only). */
   showTracks?: boolean;
   /** The observation whose patches the map outlines on a picked block

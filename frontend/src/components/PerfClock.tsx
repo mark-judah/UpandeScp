@@ -67,7 +67,7 @@ export function PerfClock() {
   const perMethod = expanded ? getByMethod() : [];
 
   return (
-    <div className="fixed bottom-3 left-3 z-[70] select-none font-mono text-[11px] leading-tight">
+    <div className="fixed bottom-3 left-3 z-[var(--z-toast)] select-none font-mono text-[11px] leading-tight">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}

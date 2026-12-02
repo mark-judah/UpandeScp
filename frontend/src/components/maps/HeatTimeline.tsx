@@ -3,11 +3,11 @@
  *  `useHeatPlayback` draws the week frames into a canvas source laid over the
  *  field's grid and eases each week into the next (cubic in-out), so the patches
  *  appear to drift rather than jump. `HeatTimeline` is its control bar. */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type maplibregl from "maplibre-gl";
-import { Pause, Play, X } from "lucide-react";
+import { Play } from "lucide-react";
+import { HeatTimeline as SharedTimeline } from "@/components/heat/HeatTimeline";
 import { blendFrames, easeInOutCubic } from "@/lib/heat-weeks";
-import { cn } from "@/lib/utils";
 
 export interface PlaybackGrid {
   cols: number;
@@ -202,54 +202,19 @@ export function HeatTimeline({
   onClose: () => void;
   note?: string;
 }) {
-  const n = labels.length;
+  const steps = useMemo(() => labels.map((label, i) => ({ key: `${i}`, label })), [labels]);
   return (
-    <div
-      data-testid="heat-timeline"
-      className="absolute bottom-3 left-1/2 z-[1000] flex w-[min(560px,calc(100%-1.5rem))] -translate-x-1/2 items-center gap-3 rounded-full border bg-card/95 py-1.5 pl-1.5 pr-2 shadow-[var(--sd-shadow-2)] backdrop-blur"
-    >
-      <button
-        type="button"
-        onClick={playing ? onPause : onPlay}
-        disabled={n < 2}
-        aria-label={playing ? "Pause" : "Play week by week"}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--sd-accent)] text-white transition-opacity disabled:opacity-40"
-      >
-        {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="ml-0.5 h-3.5 w-3.5" />}
-      </button>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex items-baseline justify-between gap-2 text-[0.7rem]">
-          <span className="truncate font-medium tabular-nums" aria-live="polite">
-            {labels[idx] ?? ""}
-          </span>
-          <span className="shrink-0 tabular-nums text-muted-foreground">
-            {note ? `${note} · ` : ""}
-            {n ? `${idx + 1} / ${n}` : ""}
-          </span>
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={Math.max(0, n - 1)}
-          step={1}
-          value={idx}
-          onChange={(e) => {
-            onPause();
-            onSeek(Number(e.target.value));
-          }}
-          aria-label="Week"
-          className={cn("h-1.5 w-full cursor-pointer accent-[var(--sd-accent)]")}
-        />
-      </div>
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close the weekly playback"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
+    <SharedTimeline
+      steps={steps}
+      index={labels.length ? idx : null}
+      onIndex={(i) => i != null && onSeek(i)}
+      playing={playing}
+      onPlaying={(p) => (p ? onPlay() : onPause())}
+      drive={false}
+      onClose={onClose}
+      note={note}
+      className="absolute bottom-3 left-1/2 z-[var(--z-map-panel)] w-[min(560px,calc(100%-1.5rem))] -translate-x-1/2"
+    />
   );
 }
 
@@ -261,7 +226,7 @@ export function HeatTimelineOpener({ onOpen, disabled }: { onOpen: () => void; d
       onClick={onOpen}
       disabled={disabled}
       data-testid="heat-timeline-open"
-      className="absolute bottom-3 left-1/2 z-[1000] flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card/95 px-3 py-1.5 text-[0.7rem] font-medium shadow-[var(--sd-shadow-1)] backdrop-blur transition-opacity hover:bg-card disabled:opacity-40"
+      className="absolute bottom-3 left-1/2 z-[var(--z-map-panel)] flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card/95 px-3 py-1.5 text-[0.7rem] font-medium shadow-[var(--sd-shadow-1)] backdrop-blur transition-opacity hover:bg-card disabled:opacity-40"
     >
       <Play className="h-3 w-3" />
       Play week by week

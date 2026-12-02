@@ -168,14 +168,6 @@ export function Historical() {
           </>
         }
       >
-          <DateRangePicker
-            label="Historical date range"
-            value={{ from: from, to: to }}
-            onChange={(r) => {
-              setFrom(r.from);
-              setTo(r.to);
-            }}
-          />
           {/* One place pill (place picker spec G1). The server returns the
               farms this user may see; a single-farm user sees that farm. */}
           <PlaceMultiPicker
@@ -198,6 +190,14 @@ export function Historical() {
               <SelectItem value="cancelled">Cancelled</SelectItem>
             </SelectContent>
           </Select>
+          <DateRangePicker
+            label="Historical date range"
+            value={{ from: from, to: to }}
+            onChange={(r) => {
+              setFrom(r.from);
+              setTo(r.to);
+            }}
+          />
       </PageHeader>
 
       <div className="flex-1 px-4 md:px-6 py-4">

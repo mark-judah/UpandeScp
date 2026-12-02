@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FarmLattice, type LatticeBlock } from "@/lib/field-geo";
-import { DEFAULT_EXAGGERATION, PIN_BASE_M, buildHexa3d, entryFindings, scoutShade } from "../hexa-3d";
+import { DEFAULT_EXAGGERATION, PIN_BASE_M, SPREAD_RADIUS_M, buildHexa3d, entryFindings, scoutShade, spreadPaint, stationsOf } from "../hexa-3d";
 
 const R = 6378137;
 const X0 = ((34.81 * Math.PI) / 180) * R;
@@ -99,4 +99,66 @@ describe("pins and the path walked", () => {
 
 describe("defaults", () => {
   it("defaults to ×1", () => expect(DEFAULT_EXAGGERATION).toBe(1));
+});
+
+
+describe("paint by finding, spilled onto the triads around a station", () => {
+  const RED = "#dc2626";
+  const AMBER = "#e9a23b";
+  const pick = (lng: number, lat: number) => field().pick(lng, lat);
+  const st = (name: string) => stationsOf([e(name, "08:00", "S1")], field())[0];
+
+  it("a station's ring of neighbours (edge and corner) takes a lighter shade of its colour", () => {
+    const out = spreadPaint([st(T(1, 1))], () => ({ color: RED, rank: 2 }), pick, SPREAD_RADIUS_M);
+    expect(out.get(T(1, 1))).toEqual({ color: RED, rank: 2, own: true });
+    const nb = [...out].filter(([k]) => k !== T(1, 1));
+    // 3 edge neighbours + the triads around its corners: at least the edge ring and then some
+    expect(nb.length).toBeGreaterThanOrEqual(6);
+    for (const [, p] of nb) {
+      expect(p.own).toBe(false);
+      expect(p.color).toBe(scoutShade(RED, 0.5));
+    }
+  });
+  it("the more severe station wins where two spills overlap, whatever the order; a station keeps its own", () => {
+    const a = st(T(1, 1));
+    const b = st(T(1, 2)); // next to a
+    const paint = (n: string) => (n === a[0] ? { color: AMBER, rank: 1 } : { color: RED, rank: 3 });
+    for (const order of [[a, b], [b, a]]) {
+      const out = spreadPaint(order, paint, pick, SPREAD_RADIUS_M);
+      expect(out.get(a[0])).toEqual({ color: AMBER, rank: 1, own: true });
+      expect(out.get(b[0])).toEqual({ color: RED, rank: 3, own: true });
+      const shared = [...out].filter(([k, p]) => !p.own && k !== a[0] && k !== b[0]);
+      const lightRed = scoutShade(RED, 0.5);
+      // everything within reach of the severe station is its colour, never the milder one's
+      const nearB = spreadPaint([b], paint, pick, SPREAD_RADIUS_M);
+      for (const [k] of nearB) if (k !== a[0] && k !== b[0]) expect(out.get(k)?.color).toBe(lightRed);
+      expect(shared.length).toBeGreaterThan(0);
+    }
+  });
+  it("spreadM 0 paints only the stations", () => {
+    const out = spreadPaint([st(T(1, 1))], () => ({ color: RED, rank: 1 }), pick, 0);
+    expect([...out.keys()]).toEqual([T(1, 1)]);
+  });
+  it("buildHexa3d with paint: items carry colours, ink pins, and the scout never decides the colour", () => {
+    const r = buildHexa3d({
+      ...base,
+      entries: [e(T(1, 1), "08:00", "S1", [["Antestia", 4]]), e(T(1, 4), "08:10", "S2")],
+      paint: { of: (t) => (t === T(1, 1) ? { color: RED, rank: 2 } : { color: "#7c8b6a", rank: 0 }), spreadM: 5, pinColor: "#222" },
+    });
+    const ps = props(r) as Array<{ key: string; scout: string }>;
+    expect(ps.find((p) => p.key === T(1, 1))?.scout).toBe(RED);
+    expect(ps.find((p) => p.key === T(1, 4))?.scout).toBe("#7c8b6a");
+    expect(ps.length).toBeGreaterThan(2);
+    expect(r.pins.every((p) => p.color === "#222")).toBe(true);
+  });
+  it("spreading thousands of stations stays quick enough for a farm", () => {
+    const f = field();
+    const sts: [string, [number, number], string][] = [];
+    for (let h = 1; h <= 2; h++) for (let t = 1; t <= 6; t++) sts.push(...stationsOf([e(T(h, t), "08:00", "S1")], f));
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) spreadPaint(sts, () => ({ color: RED, rank: 1 }), (lng, lat) => f.pick(lng, lat));
+    const per = (performance.now() - t0) / 100 / sts.length;
+    console.log("spread ms per station", per.toFixed(3));
+    expect(per).toBeLessThan(5);
+  });
 });

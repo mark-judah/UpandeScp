@@ -51,7 +51,7 @@ export function LoadingOverlay({
       role="status"
       aria-live="polite"
       className={cn(
-        "fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-sm",
+        "fixed inset-0 z-[var(--z-overlay)] flex items-center justify-center bg-background/40 backdrop-blur-sm",
         "transition-opacity duration-200",
         className,
       )}

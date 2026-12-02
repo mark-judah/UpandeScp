@@ -71,6 +71,11 @@ const AvocadoHeatMap = lazy(() =>
     default: m.AvocadoHeatMap,
   })),
 );
+const BlockHeatMap = lazy(() =>
+  import("@/pages/heat/BlockHeatMap").then((m) => ({
+    default: m.BlockHeatMap,
+  })),
+);
 const Varieties = lazy(() =>
   import("@/pages/Varieties").then((m) => ({ default: m.Varieties })),
 );
@@ -185,6 +190,7 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/avocado/AvocadoObservations"),
   () => import("@/pages/avocado/AvocadoTraps"),
   () => import("@/pages/avocado/AvocadoHeatMap"),
+  () => import("@/pages/heat/BlockHeatMap"),
   () => import("@/pages/Spraying"),
   () => import("@/pages/Varieties"),
   () => import("@/pages/Reports"),
@@ -269,19 +275,20 @@ function renderView(crop: string, view: View): ReactNode {
       return crop === "rose" ? (
         <Observations initialCrop={cropName} />
       ) : (
-        <AvocadoObservations />
+        <AvocadoObservations key={cropName} crop={cropName} />
       );
     case "traps":
       return crop === "rose" ? (
         <TrapsMap initialCrop={cropName} />
       ) : (
-        <AvocadoTraps />
+        <AvocadoTraps key={cropName} crop={cropName} />
       );
     case "heatmaps":
+      // Block-grown crops: the farm's blocks by pressure, then one block as a terrain.
       return crop === "rose" ? (
         <Heatmaps initialCrop={cropName} />
       ) : (
-        <AvocadoHeatMap initialCrop={cropName} />
+        <BlockHeatMap key={cropName} initialCrop={cropName} />
       );
     case "gallery":
       return <Gallery initialCrop={cropName} />;

@@ -494,6 +494,14 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
         }
         tab={tab}
         filters={[
+          { key: "place", node: (
+        <PlaceMultiPicker
+          farms={placeFarms}
+          value={places}
+          onChange={setPlaces}
+          disabled={!farmsData.farms.length}
+        />
+          ) },
           { key: "date-basis", tabs: ["pending"], node: (
         <Select
           value={dateBasis}
@@ -526,14 +534,6 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
         >
           Group by farm
         </TogglePill>
-          ) },
-          { key: "place", node: (
-        <PlaceMultiPicker
-          farms={placeFarms}
-          value={places}
-          onChange={setPlaces}
-          disabled={!farmsData.farms.length}
-        />
           ) },
           { key: "approved-step", tabs: ["approved"], node: (
             <ApprovedStepFilter step={approvedStep} onChange={setApprovedStep} />

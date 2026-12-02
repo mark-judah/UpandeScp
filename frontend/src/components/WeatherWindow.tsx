@@ -190,7 +190,7 @@ export function CondensationAlerts({ farms, className }: { farms?: string[]; cla
       className={cn("rounded-[14px] border bg-card px-3 py-2.5 text-xs text-foreground shadow-[var(--sd-shadow-1)]", className)}
     >
       <div className="flex items-center gap-2 font-semibold">
-        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-700 text-white" aria-hidden>
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0369a1] text-white" aria-hidden>
           <Droplets className="h-3 w-3" />
         </span>
         Condensation risk: scout for downy mildew

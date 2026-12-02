@@ -57,7 +57,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarUser } from "@/components/SidebarUser";
 import { routeHash, type View } from "@/lib/router";
-import { bootstrap } from "@/lib/frappe";
+import { bootstrap, hasTraps } from "@/lib/frappe";
 import { useUnreadNotifications } from "@/hooks/use-notifications";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -216,6 +216,46 @@ const BLOCK_PLAN_ITEM: NavItem = {
 
 const STRUCTURE_ITEM: NavItem = { kind: "view", view: "structure", label: "Farm structure", icon: Network };
 
+// The pages every crop has, whatever its mapping pattern (trees: block > tree, triads:
+// block > Hexa > triad, zones: greenhouse > bed/zone). Each crop's nav spreads
+// standardScoutingSections() and layers its own extras on, so a new crop gets all of them
+// without touching this file. Pages with no data for a crop still open onto an empty state.
+export const STANDARD_OVERVIEW_ITEMS: NavItem[] = [
+  { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
+  { kind: "view", view: "trends", label: "Trends", icon: LineChart },
+];
+export const STANDARD_SCOUTING_ITEMS: NavItem[] = [
+  { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
+  { kind: "view", view: "observations", label: "Observations", icon: Search },
+  { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
+  { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
+  { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
+];
+/** The views every crop's rail carries (for tests and for anything that must agree with the rail). */
+export const STANDARD_SCOUTING_VIEWS: View[] = [...STANDARD_OVERVIEW_ITEMS, ...STANDARD_SCOUTING_ITEMS].flatMap(
+  (i) => (i.kind === "view" ? [i.view] : []),
+);
+
+function standardScoutingSections(
+  opts: {
+    hideForRoles?: string[];
+    relabel?: Partial<Record<View, string>>;
+    extras?: { after: View; item: NavItem }[];
+  } = {},
+): NavSection[] {
+  const { hideForRoles, relabel = {}, extras = [] } = opts;
+  const build = (std: NavItem[]): NavItem[] =>
+    std.flatMap((it) => {
+      if (it.kind !== "view") return [it];
+      const base = relabel[it.view] ? { ...it, label: relabel[it.view]! } : it;
+      return [base, ...extras.filter((e) => e.after === it.view).map((e) => e.item)];
+    });
+  return [
+    { label: "Overview", ...(hideForRoles ? { hideForRoles } : {}), items: build(STANDARD_OVERVIEW_ITEMS) },
+    { label: "Scouting", ...(hideForRoles ? { hideForRoles } : {}), items: build(STANDARD_SCOUTING_ITEMS) },
+  ];
+}
+
 const ROSE_NAV: NavSection[] = [
   // Store-Keeper exclusive section — only role that sees it, and the
   // ONLY section visible when the user holds the Store Keeper role
@@ -260,27 +300,15 @@ const ROSE_NAV: NavSection[] = [
       },
     ],
   },
-  {
-    label: "Overview",
+  ...standardScoutingSections({
     hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
+    // Roses are scouted per greenhouse, and have the spray-coverage and dew-point views too.
+    relabel: { "scouting-map": "Scouting" },
+    extras: [
+      { after: "scouting-map", item: { kind: "view", view: "spraying", label: "Spraying", icon: Droplets } },
+      { after: "traps", item: { kind: "view", view: "dew-point", label: "Dew point", icon: Thermometer } },
     ],
-  },
-  {
-    label: "Scouting",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting", icon: MapPin },
-      { kind: "view", view: "spraying", label: "Spraying", icon: Droplets },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "dew-point", label: "Dew point", icon: Thermometer },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  }),
   {
     label: "Crop Protection",
     hideForRoles: [STORE_KEEPER_ROLE],
@@ -357,7 +385,8 @@ const ROSE_NAV: NavSection[] = [
         view: "settings",
         label: "Settings",
         icon: Settings,
-        requireRoles: ["SCP General Manager", "System Manager", "Administrator"],
+        // Open to everyone: the Accessibility tab is a per-viewer preference.
+        // The page itself shows the admin tabs only to these roles.
       },
       { ...STRUCTURE_ITEM, requireRoles: ["SCP General Manager", "System Manager", "Administrator"] },
       {
@@ -396,22 +425,7 @@ const ROSE_NAV: NavSection[] = [
 // It reuses the rose page components forced to the crop in the route, so the
 // crop gets its own dashboards/trends/scouting scoped to its farms.
 const AVOCADO_NAV: NavSection[] = [
-  {
-    label: "Overview",
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
-    ],
-  },
-  {
-    label: "Scouting",
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections(),
   {
     label: "Crop Protection",
     items: [
@@ -449,22 +463,9 @@ const AVOCADO_NAV: NavSection[] = [
   },
 ];
 
-// Coffee — minimal nav for the triad tessellation test: Dashboard + the
-// (triad) Scouting map only.
+// Coffee (block > Hexa > triad): the standard pages plus the block plan.
 const COFFEE_NAV: NavSection[] = [
-  {
-    label: "Overview",
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-    ],
-  },
-  {
-    label: "Scouting",
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections(),
   {
     label: "Crop Protection",
     items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM],
@@ -499,23 +500,7 @@ const COFFEE_NAV: NavSection[] = [
 // Generic scouting nav for any crop that isn't rose and has no bespoke nav
 // yet — so a newly-scouted crop appears with a working sidebar automatically.
 const DEFAULT_CROP_NAV: NavSection[] = [
-  {
-    label: "Overview",
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
-    ],
-  },
-  {
-    label: "Scouting",
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections(),
   {
     label: "Crop Protection",
     items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM],
@@ -536,7 +521,10 @@ const DEFAULT_CROP_NAV: NavSection[] = [
   PERSONNEL_SECTION,
   {
     label: "Settings",
-    items: [STRUCTURE_ITEM],
+    items: [
+      { kind: "view", view: "settings", label: "Settings", icon: Settings },
+      STRUCTURE_ITEM,
+    ],
   },
 ];
 
@@ -578,13 +566,22 @@ function withFarmAccess(sections: NavSection[]): NavSection[] {
   });
 }
 
-function navForCrop(crop: string): NavSection[] {
+export function navForCrop(crop: string): NavSection[] {
   const base =
     crop === "rose" ? ROSE_NAV
     : crop === "avocado" ? AVOCADO_NAV
     : crop === "coffee" ? COFFEE_NAV
     : DEFAULT_CROP_NAV;
-  return settingsLast([...withFarmAccess(base), IT_SECTION]);
+  return settingsLast(withoutEmptyPages([...withFarmAccess(base), IT_SECTION], crop));
+}
+
+/** Pages that need data the crop doesn't have yet are left out: Traps until one of the crop's
+ *  farms has a trap (bootstrap `trap_crops`). A section left empty is dropped. */
+function withoutEmptyPages(sections: NavSection[], crop: string): NavSection[] {
+  if (hasTraps(crop)) return sections;
+  return sections
+    .map((sec) => ({ ...sec, items: sec.items.filter((it) => !(it.kind === "view" && it.view === "traps")) }))
+    .filter((sec) => sec.items.length > 0);
 }
 
 /** The views that make up a rail's Settings section. */
@@ -889,7 +886,7 @@ export function AppSidebar({
         className={cn(
           "transition-shadow duration-200",
           moreBelow &&
-            "border-t border-sidebar-border shadow-[0_-6px_14px_-10px_rgba(10,10,10,0.16)]",
+            "border-t border-sidebar-border shadow-[0_-6px_14px_-10px_var(--sd-edge)]",
         )}
       >
         {/* Notifications — a normal sidebar item, pinned to the footer rather

@@ -57,6 +57,51 @@ export function coveredTriads(
   return out;
 }
 
+/** Reach that catches the ring of triads around a station: a triad's centres sit ~2.9 m from its
+ *  edge neighbours and ~5 m from the ones across a corner (5 m sides). */
+export const SPREAD_RADIUS_M = 5;
+/** Sampling step for the spread (finer than COVER_STEP_M: a triad's in-circle diameter is ~2.9 m). */
+export const SPREAD_STEP_M = 1;
+/** How far a neighbour's colour is lifted toward the paper, so the triad stood on still reads. */
+export const NEIGHBOUR_TOWARD = 0.5;
+
+/** What a triad is painted with: a colour and how severe it is (overlaps keep the more severe). */
+export interface TriadPaint {
+  color: string;
+  rank: number;
+}
+export interface PaintedTriad extends TriadPaint {
+  /** a station's own triad (full colour), not a neighbour's lighter spill */
+  own: boolean;
+}
+
+/**
+ * Colour the stations' triads and, ``spreadM`` around each, their neighbours in a lighter shade of
+ * the station's colour. A station's own triad always keeps its own paint; between neighbours the
+ * higher rank wins (an earlier station on a tie), never "last write".
+ */
+export function spreadPaint(
+  stations: Iterable<[string, [number, number], string]>,
+  paintOf: (station: string) => TriadPaint,
+  pick: (lng: number, lat: number) => string | null,
+  spreadM = SPREAD_RADIUS_M,
+  lighten: (hex: string) => string = (h) => scoutShade(h, NEIGHBOUR_TOWARD),
+): Map<string, PaintedTriad> {
+  const list = [...stations];
+  const out = new Map<string, PaintedTriad>();
+  if (spreadM > 0)
+    for (const st of list) {
+      const p = paintOf(st[0]);
+      const soft = lighten(p.color);
+      for (const t of coveredTriads([st], pick, spreadM, SPREAD_STEP_M).keys()) {
+        const cur = out.get(t);
+        if (!cur || p.rank > cur.rank) out.set(t, { color: soft, rank: p.rank, own: false });
+      }
+    }
+  for (const [name] of list) out.set(name, { ...paintOf(name), own: true });
+  return out;
+}
+
 /** Station triads (with their centres and last scout) of some entries, for ``coveredTriads``. */
 export function stationsOf(entries: Entry[], field: FarmLattice): [string, [number, number], string][] {
   const out: [string, [number, number], string][] = [];
@@ -154,6 +199,9 @@ export function buildHexa3d(args: {
   scoutColor: (scout: string) => string;
   /** the inspected radius around a station (COVER_RADIUS_M) */
   radiusM?: number;
+  /** Colour by what was found, not by scout (Observations): each station triad's paint, spilled
+   *  ``spreadM`` onto its neighbours. A triad's ``scout`` is then its colour. */
+  paint?: { of: (triad: string) => TriadPaint; spreadM: number; pinColor: string };
 }): Hexa3d {
   const { field, groundAt, filter, scout, scoutColor } = args;
   const entries = scout ? args.entries.filter((e) => e.scouts_name === scout) : args.entries;
@@ -181,17 +229,22 @@ export function buildHexa3d(args: {
     const count = [...byObs.values()].reduce((n, f) => n + f.count, 0);
     const c = centreOf(ring);
     stations.push([name, c, v[v.length - 1]?.scout ?? ""]);
-    pins.push({ key: name, lngLat: c, topM: (groundAt ? groundAt(c[0], c[1]) : 0) + PIN_BASE_M, color: scoutColor(v[v.length - 1]?.scout ?? "") });
+    pins.push({ key: name, lngLat: c, topM: (groundAt ? groundAt(c[0], c[1]) : 0) + PIN_BASE_M, color: args.paint ? args.paint.pinColor : scoutColor(v[v.length - 1]?.scout ?? "") });
     info.set(name, { block: k.block, hexa: k.hexa, t: Number(name.slice(name.lastIndexOf(" ") + 1)), visits: v, count, byObs });
   }
   const hexaScout = new Map<string, [string, number, string]>(); // block|no -> [block, no, scout]
-  for (const [name, sc] of coveredTriads(stations, (lng, lat) => field.pick(lng, lat), args.radiusM)) {
+  const pick = (lng: number, lat: number) => field.pick(lng, lat);
+  const painted = args.paint ? spreadPaint(stations, args.paint.of, pick, args.paint.spreadM) : null;
+  const covered: Iterable<[string, string]> = painted
+    ? [...painted].map(([k, p]) => [k, p.color] as [string, string])
+    : coveredTriads(stations, pick, args.radiusM);
+  for (const [name, sc] of covered) {
     const ring = triadRing(field, name);
     const hk = hexaKeyOf(name);
     if (!ring || ring.length < 3 || !hk) continue;
     features.push({
       type: "Feature",
-      properties: { key: name, base: 0, top: 0, color, scout: sc, block: hk.block, count: info.get(name)?.count ?? 0 },
+      properties: { key: name, base: 0, top: 0, color, scout: sc, own: painted ? painted.get(name)?.own : undefined, block: hk.block, count: info.get(name)?.count ?? 0 },
       geometry: { type: "Polygon", coordinates: [[...ring, ring[0]]] },
     });
     if (!hexaScout.has(hk.key)) hexaScout.set(hk.key, [hk.block, hk.hexa, sc]);

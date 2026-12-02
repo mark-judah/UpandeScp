@@ -152,6 +152,7 @@ const tri3 = vi.hoisted(() => ({
   data: [] as Array<Array<{ key: string; ring: [number, number][]; raiseM: number; scout: string }>>,
   visible: [] as boolean[],
   color: [] as string[],
+  exact: [] as boolean[],
   terrain: [] as Array<[unknown, number]>,
 }));
 vi.mock("../../maps/ScoutedTriadsLayer", async (orig) => ({
@@ -172,6 +173,9 @@ vi.mock("../../maps/ScoutedTriadsLayer", async (orig) => ({
       tri3.color.push(fn("E1"));
     }
     setHighlight() {}
+    setExactColors(on: boolean) {
+      tri3.exact.push(on);
+    }
     setRelief(k: number) {
       relief.tri.push(k);
     }
@@ -199,9 +203,15 @@ vi.mock("../../maps/warm-basemap", () => ({ warmBasemapTiles: () => {} }));
 vi.mock("../../maps/use-house-overlays", () => ({ useHouseOverlays: () => ({ clusters: null, pins: [], reloadPins() {} }) }));
 vi.mock("maplibre-gl", () => ({ default: { Marker: class {}, Popup: class {} } }));
 vi.mock("@/components/Map3D", () => ({
-  Map3D: ({ onReady }: { onReady: (m: any) => void }) => {
+  Map3D: ({ onReady, view3d, onView3dChange }: { onReady: (m: any) => void; view3d?: boolean; onView3dChange?: (v: boolean) => void }) => {
     useEffect(() => onReady(MAP), [onReady]);
-    return <div data-testid="map3d" />;
+    return (
+      <div data-testid="map3d">
+        <button type="button" onClick={() => onView3dChange?.(!view3d)}>
+          {view3d ? "Switch to top view (2D)" : "Switch to tilted view (3D)"}
+        </button>
+      </div>
+    );
   },
 }));
 vi.mock("../../maps/MapHeader", async (orig) => ({
@@ -294,6 +304,7 @@ beforeEach(() => {
   tri3.data.length = 0;
   tri3.visible.length = 0;
   tri3.color.length = 0;
+  tri3.exact.length = 0;
   tri3.terrain.length = 0;
   relief.tri.length = 0;
   relief.pins.length = 0;
@@ -330,6 +341,43 @@ describe("hexa 3D on the block scouting map", () => {
     expect(tri3.visible.at(-1)).toBe(true);
   });
 
+  it("the Scouting map keeps scout colours and strings (no paint view option)", async () => {
+    await renderMap();
+    await waitFor(() => expect(tri3.data.length).toBeGreaterThan(0));
+    expect(tri3.exact.every((x) => x === false)).toBe(true);
+    const [, s] = pins.data.at(-1)! as [unknown, unknown[]];
+    expect(s.length).toBe(1);
+  });
+
+  it("a triadPaint view colours each scouted triad by its finding, spills lighter onto neighbours, and hides strings", async () => {
+    const RED = "#dc2626";
+    const view = {
+      ...VIEW,
+      showTracks: false,
+      showStrings: false,
+      triadPaint: {
+        derive: () => new Map([["B - Hexa 7 - Triad 1", { color: RED, rank: 1 }]]),
+        neutral: "#7c8b6a",
+        spreadM: 5,
+      },
+    };
+    render(<AvocadoTreeMap view={view as never} crop="Coffee" />);
+    await waitFor(() => expect(tri3.data.length).toBeGreaterThan(0));
+    expect(tri3.exact.at(-1)).toBe(true);
+    const area = tri3.data.at(-1)!;
+    const by = new Map(area.map((t) => [t.key, t.scout]));
+    expect(by.get("B - Hexa 7 - Triad 1")).toBe(RED); // the triad stood on: the finding's own colour
+    expect(by.get("B - Hexa 9 - Triad 5")).toBe("#7c8b6a"); // a clean station: quiet neutral
+    // the triads around the red one are a lighter red
+    const neighbours = area.filter((t) => t.key !== "B - Hexa 7 - Triad 1" && t.scout !== "#7c8b6a");
+    expect(neighbours.length).toBeGreaterThan(0);
+    for (const t of neighbours) expect(t.scout).not.toBe(RED);
+    // strings hidden, pins stay
+    const [p, s] = pins.data.at(-1)! as [unknown[], unknown[]];
+    expect(p.length).toBe(2);
+    expect(s).toEqual([]);
+  });
+
   it("has none of the old widgets: no scout/day/ground dropdowns, no explanatory text, no Unscouted, no station dots", async () => {
     await renderMap();
     for (const name of ["Ground exaggeration", "Station scout", "Station day"]) expect(screen.queryByRole("combobox", { name })).toBeNull();
@@ -346,46 +394,19 @@ describe("hexa 3D on the block scouting map", () => {
     expect(screen.queryByText(/triad|triangle|hexa/i)).toBeNull();
   });
 
-  it("dev switches: scouted area on, pins on, moving marker off by default; each flips its layer and is remembered", async () => {
-    const user = userEvent.setup();
+  it("no Dev panel: the scouted area and pins (with their strings) show, the moving marker is off", async () => {
     await renderMap();
-    const dev = screen.getByTestId("dev-switches");
-    expect(dev).toHaveAccessibleName("Dev");
-    const triads = screen.getByRole("button", { name: "Scouted area" });
-    const pinsBtn = screen.getByRole("button", { name: "Pins" });
-    const pulse = screen.getByRole("button", { name: "Moving marker" });
-    expect([triads, pinsBtn, pulse].map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "true", "false"]);
+    await waitFor(() => expect(pins.data.length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("dev-switches")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Moving marker" })).toBeNull();
     expect(pins.visible.at(-1)).toBe(true);
     expect(pins.pulse.at(-1)).toBe(false);
+    expect(tri3.visible.at(-1)).toBe(true);
     const [p, s] = pins.data.at(-1)! as [Array<{ key: string; topM: number }>, Array<{ keys: string[] }>];
     // flat map: pins stand on it, 0.75 m tall
     expect(p.map((x) => [x.key, x.topM])).toEqual([["B - Hexa 7 - Triad 1", 0.75], ["B - Hexa 9 - Triad 5", 0.75]]);
-    // pins off => pins and string hidden; back on
-    await user.click(pinsBtn);
-    await waitFor(() => expect(pins.visible.at(-1)).toBe(false));
-    await user.click(pinsBtn);
-    await waitFor(() => expect(pins.visible.at(-1)).toBe(true));
     expect(s).toEqual([expect.objectContaining({ keys: ["B - Hexa 7 - Triad 1", "B - Hexa 9 - Triad 5"] })]);
-    await user.click(pulse);
-    await waitFor(() => expect(pins.pulse.at(-1)).toBe(true));
-    await user.click(triads);
-    await waitFor(() => expect(tri3.visible.at(-1)).toBe(false));
-    expect(JSON.parse(window.localStorage.getItem("scp.hexa3d.dev.v2")!)).toEqual({ triads: false, pins: true, mover: true, terrain: false, ground: true });
-  });
-
-  it("dev Terrain turns MapLibre's own terrain on and back off; the grid and pins follow it", async () => {
-    const user = userEvent.setup();
-    await renderMap();
-    await waitFor(() => expect(tri3.data.length).toBeGreaterThan(0));
     expect(MAP.terrain).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Terrain" }));
-    await waitFor(() => expect(MAP.terrain).toEqual({ source: "terrain-dem", exaggeration: 1 }));
-    // on MapLibre's terrain the grid drapes on the DEM and the pins stand on its absolute heights
-    await waitFor(() => expect(lattice.relief.at(-1)?.[0]).toBe(DEM));
-    await waitFor(() => expect((pins.data.at(-1)![0] as Array<{ topM: number }>)[0].topM).toBe(1900.75));
-    await user.click(screen.getByRole("button", { name: "Terrain" }));
-    await waitFor(() => expect(MAP.terrain).toBeNull());
-    await waitFor(() => expect(lattice.relief.at(-1)?.[0]).toBeNull());
   });
 
   it("clicking a scout in the Scouts legend narrows the raised triads to theirs; clicking again clears", async () => {
@@ -403,19 +424,19 @@ describe("hexa 3D on the block scouting map", () => {
     expect(fit[1].duration).toBe(800);
     await user.click(screen.getByRole("button", { name: /scout E1/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /\(picked\)/ })).toBeNull());
-    expect(pins.pulse.at(-1)).toBe(false); // the moving marker follows the dev switch again (off)
+    expect(pins.pulse.at(-1)).toBe(false); // the moving marker is off again
     await waitFor(() => expect(MAP.fitBounds.mock.calls.at(-1)![1].duration).toBe(800)); // back to the farm
   });
 
-  it("navigation stays within 1 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
+  it("navigation stays within 2 km of the farm's blocks; the farm is fitted with a jump, not a flight", async () => {
     await renderMap();
     await waitFor(() => expect(MAP.maxBounds).not.toBeNull());
     const [[w, s], [e, n]] = MAP.maxBounds as [[number, number], [number, number]];
     const kmLng = (d: number) => d * 111.32 * Math.cos((0.0405 * Math.PI) / 180);
-    expect(kmLng(36.67 - w)).toBeCloseTo(1, 1);
-    expect(kmLng(e - 36.671)).toBeCloseTo(1, 1);
-    expect((0.04 - s) * 111.32).toBeCloseTo(1, 1);
-    expect((n - 0.041) * 111.32).toBeCloseTo(1, 1);
+    expect(kmLng(36.67 - w)).toBeCloseTo(2, 1);
+    expect(kmLng(e - 36.671)).toBeCloseTo(2, 1);
+    expect((0.04 - s) * 111.32).toBeCloseTo(2, 1);
+    expect((n - 0.041) * 111.32).toBeCloseTo(2, 1);
     expect(MAP.minZoom).toBeGreaterThan(10);
     expect(MAP.fitBounds).toHaveBeenCalled();
     for (const c of MAP.fitBounds.mock.calls) expect(c[1].duration).toBe(0);
@@ -435,13 +456,14 @@ describe("hexa 3D on the block scouting map", () => {
     await renderMap();
     await waitFor(() => expect(MAP.layers.has("scout-pins")).toBe(true));
     const triLayer = MAP.layers.get("scouted-triads-3d");
-    await user.click(screen.getByRole("button", { name: /Layers/ }));
-    await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
+    await user.click(screen.getByRole("button", { name: /top view \(2D\)/ }));
     await waitFor(() => expect(relief.pins.at(-1)).toBe(0), { timeout: 3000 });
     expect(MAP.terrain).toBeNull();
     expect(MAP.jumpTo).toHaveBeenLastCalledWith(expect.objectContaining({ pitch: 0 }));
-    expect(screen.queryByTestId("dev-switches")).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: /Top view/ }));
+    // the pins and their strings stay (laid flat on the map), on the same stations
+    expect(MAP.layers.has("scout-pins")).toBe(true);
+    expect((pins.data.at(-1)![1] as Array<{ keys: string[] }>)[0].keys).toEqual(["B - Hexa 7 - Triad 1", "B - Hexa 9 - Triad 5"]);
+    await user.click(screen.getByRole("button", { name: /tilted view \(3D\)/ }));
     await waitFor(() => expect(relief.pins.at(-1)).toBe(1), { timeout: 3000 });
     expect(MAP.terrain).toBeNull();
     expect(MAP.layers.get("scouted-triads-3d")).toBe(triLayer); // the same layer throughout

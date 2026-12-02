@@ -1,0 +1,57 @@
+/* Map controls (MapControls.tsx). Pressed many times a session: no press scale, an instant darker
+   background; hover only for a real pointer. */
+.scp-map-ctl {
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease;
+}
+.scp-map-ctl:focus-visible {
+  outline: 2px solid var(--ring, #c8a24a);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .scp-map-ctl:hover { background-color: var(--muted); }
+}
+.scp-map-ctl:active {
+  background-color: color-mix(in oklab, var(--muted) 70%, var(--foreground) 12%);
+  transition-duration: 0ms;
+}
+
+/* Square / cube: both icons in one grid cell, cross-fading (icon swap: 0.3 → 1, blur 2px → 0). */
+.scp-swap { display: inline-grid; }
+.scp-swap > span {
+  grid-area: 1 / 1;
+  transition-property: opacity, scale, filter;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+.scp-swap > .to-2d { opacity: 0; scale: 0.3; filter: blur(2px); }
+.scp-swap.is-3d > .to-2d { opacity: 1; scale: 1; filter: none; }
+.scp-swap.is-3d > .to-3d { opacity: 0; scale: 0.3; filter: blur(2px); }
+
+/* The view button goes (inert) while a page has its own view switcher: a 150 ms fade, its place kept. */
+.scp-view-btn { transition-property: opacity, scale, background-color, color; transition-duration: 150ms; transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1); }
+.scp-view-btn[data-hidden="true"] { opacity: 0; scale: 0.8; pointer-events: none !important; visibility: hidden; transition-property: opacity, scale, visibility; transition-delay: 0s, 0s, 150ms; }
+
+/* The basemap menu grows out of its button: 160 ms in, 120 ms out, from 0.95 with a 4 px drift. */
+.scp-map-layers {
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: none !important;
+  transition-property: opacity, transform;
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+.scp-map-layers[data-state="open"] { animation: scp-map-layers-in 160ms cubic-bezier(0.32, 0.72, 0, 1) both !important; }
+.scp-map-layers[data-state="closed"] { animation: scp-map-layers-out 120ms cubic-bezier(0.32, 0.72, 0, 1) both !important; }
+@keyframes scp-map-layers-in { from { opacity: 0; transform: translateX(4px) scale(0.95); } }
+@keyframes scp-map-layers-out { to { opacity: 0; transform: translateX(4px) scale(0.95); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .scp-swap > span { transition-property: opacity; }
+  .scp-view-btn { transition-property: opacity; }
+  .scp-view-btn[data-hidden="true"] { scale: 1; }
+  .scp-map-layers[data-state="open"] { animation-name: scp-fade-in !important; }
+  .scp-map-layers[data-state="closed"] { animation-name: scp-fade-out !important; }
+  @keyframes scp-fade-in { from { opacity: 0; } }
+  @keyframes scp-fade-out { to { opacity: 0; } }
+}

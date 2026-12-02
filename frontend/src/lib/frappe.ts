@@ -11,6 +11,11 @@ export interface ScpBootstrap {
    *  warehouses); every other crop is planned by block. `null` when the page
    *  shell predates the field. */
   bed_crops: string[] | null;
+  /** Slugs of the crops with traps on their farms (Traps page listed only for these);
+   *  `null` when the page shell predates the field. */
+  trap_crops: string[] | null;
+  /** The user's ERP desk theme: Light, Dark or Automatic. */
+  desk_theme: "Light" | "Dark" | "Automatic";
 }
 
 declare global {
@@ -74,6 +79,8 @@ export function bootstrap(): ScpBootstrap {
     site_name: typeof raw.site_name === "string" ? raw.site_name : "",
     roles: Array.isArray(raw.roles) ? (raw.roles as string[]) : [],
     bed_crops: Array.isArray(raw.bed_crops) ? (raw.bed_crops as string[]) : null,
+    trap_crops: Array.isArray(raw.trap_crops) ? (raw.trap_crops as string[]) : null,
+    desk_theme: raw.desk_theme === "Dark" || raw.desk_theme === "Automatic" ? raw.desk_theme : "Light",
   };
 }
 
@@ -83,6 +90,13 @@ export function bootstrap(): ScpBootstrap {
 export function usesBedLayout(cropSlug: string): boolean {
   const beds = bootstrap().bed_crops;
   return beds ? beds.includes(cropSlug) : cropSlug === "rose";
+}
+
+/** Does this crop have traps on any of its farms? (Its Traps page is listed only then.)
+ *  A page shell without the list (older server) keeps every crop's Traps page. */
+export function hasTraps(cropSlug: string): boolean {
+  const traps = bootstrap().trap_crops;
+  return traps ? traps.includes(cropSlug) : true;
 }
 
 /**

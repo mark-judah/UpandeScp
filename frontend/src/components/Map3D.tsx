@@ -4,6 +4,9 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { cn } from "@/lib/utils";
 import { applySoftSky } from "@/pages/maps/soft-view";
+import { subscribeTheme } from "@/lib/theme";
+import { applyBasemap, basemapById, loadBasemap, saveBasemap, type BasemapId } from "@/pages/maps/basemaps";
+import { MapControls } from "@/components/maps/MapControls";
 
 /**
  * MapLibre-GL wrapper used by the 3D map pages (avocado, future rose-3D).
@@ -29,6 +32,14 @@ export interface Map3DProps {
   initialPitch?: number;
   styleUrl?: string;
   onReady: (map: maplibregl.Map) => void;
+  /** The 2D / 3D button, driven by the page (it eases its own layers with the tilt). Omitted: the
+   *  map tilts itself (60° ↔ top view). */
+  view3d?: boolean;
+  onView3dChange?: (to3d: boolean) => void;
+  /** Hide the round 2D / 3D button (fades out, inert): the page has its own view control. */
+  hide3dToggle?: boolean;
+  /** The zoom pill goes to the page instead of the map (a page with its own camera, e.g. an open block). */
+  onZoom?: (dir: 1 | -1) => void;
 }
 
 /** A plain paper background with no network dependencies: what the map falls back to when the
@@ -114,10 +125,20 @@ export function Map3D({
   initialPitch = 60,
   styleUrl = "https://tiles.openfreemap.org/styles/liberty",
   onReady,
+  view3d,
+  onView3dChange,
+  hide3dToggle,
+  onZoom,
 }: Map3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(false);
+  const [basemap, setBasemapState] = useState<BasemapId>(loadBasemap);
+  const basemapRef = useRef(basemap);
+  basemapRef.current = basemap;
+  const creditRef = useRef<HTMLSpanElement | null>(null);
+  const [own3d, setOwn3d] = useState(initialPitch > 0);
+  const is3d = view3d ?? own3d;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -139,11 +160,18 @@ export function Map3D({
       // only multiply the fill cost.
       canvasContextAttributes: { antialias: wantsMsaa() },
     });
-    map.on("style.load", () => applySoftSky(map));
-    map.addControl(
-      new maplibregl.NavigationControl({ visualizePitch: true }),
-      "top-right",
-    );
+    map.on("style.load", () => {
+      applySoftSky(map);
+      applyBasemap(map, basemapRef.current);
+    });
+    // The theme toggled (or the OS scheme moved): re-theme the ground in place, no reload. The same
+    // call fires BASEMAP_EVENT, which every layer's outline repaint already listens to.
+    const unTheme = subscribeTheme(() => {
+      if (!map.isStyleLoaded()) return;
+      applySoftSky(map);
+      applyBasemap(map, basemapRef.current);
+      map.triggerRepaint();
+    });
     map.addControl(scaleControl(), "bottom-left");
     // The basemap credit, folded into a small ⓘ (see MapBase's MapCredit).
     map.addControl(
@@ -151,9 +179,9 @@ export function Map3D({
         onAdd() {
           const el = document.createElement("div");
           el.className = "maplibregl-ctrl scp-map-credit";
-          el.innerHTML =
-            '<button type="button" aria-label="Map data credits" title="Map data © OpenStreetMap contributors">i</button>' +
-            '<span>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors</span>';
+          el.innerHTML = '<button type="button" aria-label="Map data credits" title="Map data credits">i</button><span></span>';
+          creditRef.current = el.querySelector("span");
+          if (creditRef.current) creditRef.current.innerHTML = basemapById(basemapRef.current).credit;
           el.querySelector("button")!.addEventListener("click", () => el.classList.toggle("open"));
           return el;
         },
@@ -191,6 +219,7 @@ export function Map3D({
     onReady(map);
     return () => {
       window.clearTimeout(styleTimer);
+      unTheme();
       map.remove();
       mapRef.current = null;
       setReady(false);
@@ -211,13 +240,35 @@ export function Map3D({
     return () => ro.disconnect();
   }, [ready]);
 
+  const reduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const pickBasemap = (id: BasemapId) => {
+    setBasemapState(id);
+    saveBasemap(id);
+    if (creditRef.current) creditRef.current.innerHTML = basemapById(id).credit;
+    const map = mapRef.current;
+    if (map?.isStyleLoaded()) applyBasemap(map, id);
+  };
+  const toggle3d = () => {
+    const next = !is3d;
+    if (onView3dChange) return onView3dChange(next);
+    setOwn3d(next);
+    mapRef.current?.easeTo({ pitch: next ? 60 : 0, bearing: 0, duration: reduced() ? 0 : 600 });
+  };
+
   return (
-    <div
-      ref={containerRef}
-      className={cn(
-        "relative w-full h-full min-h-[420px] bg-[var(--sd-bg-soft)]",
-        className,
-      )}
-    />
+    <div className={cn("relative w-full h-full min-h-[420px] bg-[var(--sd-bg-soft)]", className)}>
+      <div ref={containerRef} className="h-full w-full" />
+      {ready ? (
+        <MapControls
+          onZoomIn={() => (onZoom ? onZoom(1) : mapRef.current?.zoomIn({ duration: reduced() ? 0 : 250 }))}
+          onZoomOut={() => (onZoom ? onZoom(-1) : mapRef.current?.zoomOut({ duration: reduced() ? 0 : 250 }))}
+          is3d={is3d}
+          onToggle3d={toggle3d}
+          hide3d={hide3dToggle}
+          basemap={basemap}
+          onBasemap={pickBasemap}
+        />
+      ) : null}
+    </div>
   );
 }

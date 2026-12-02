@@ -18,6 +18,7 @@
  * Application Floor Plans: same draft path, same approval, same transfer, with the block in
  * `custom_greenhouse`.
  */
+import { MAP_DARK, mapIsDark, useMapDark } from "@/lib/map-theme";
 import { parseNames } from "@/lib/places";
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
@@ -50,6 +51,7 @@ import {
 } from "@/lib/scouting-api";
 import { lastMonthsRange } from "@/lib/utils";
 import { useObservationColors } from "@/lib/observation-colors";
+import { limitToFarm } from "@/lib/map-bounds";
 import { fetchTrapLocations, type TrapLocations } from "@/lib/scouting-api";
 import { classOf } from "@/lib/idw";
 import { computeField, FIELD_RADIUS_M, observationOptions, type ObsOption } from "@/lib/pest-heat";
@@ -438,7 +440,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
           source: "tree-dots",
           paint: {
             "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 0.8, 17, 2, 20, 3.5],
-            "circle-color": "rgba(58,58,52,0.35)",
+            "circle-color": mapIsDark() ? "rgba(214,211,200,0.34)" : "rgba(58,58,52,0.35)",
           },
         },
       );
@@ -466,7 +468,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
         id: "blocks-line",
         type: "line",
         source: "blocks",
-        paint: { "line-color": "#2a2a26", "line-width": 1.25, "line-opacity": 0.4 },
+        paint: mapIsDark() ? { "line-color": MAP_DARK.block, "line-width": 1.25, "line-opacity": 0.5 } : { "line-color": "#2a2a26", "line-width": 1.25, "line-opacity": 0.4 },
       });
     } else {
       (map.getSource("blocks") as maplibregl.GeoJSONSource).setData(
@@ -488,7 +490,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
         id: "block-sel-halo",
         type: "line",
         source: "block-sel",
-        paint: { "line-color": "#ffffff", "line-width": 6, "line-opacity": 0.9 },
+        paint: { "line-color": mapIsDark() ? "#11110f" : "#ffffff", "line-width": 6, "line-opacity": 0.9 },
       });
       map.addLayer({
         id: "block-sel",
@@ -504,6 +506,18 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
       map.on("mouseleave", "blocks-fill", () => (map.getCanvas().style.cursor = ""));
     }
   }, [blocks, mapReady]);
+
+  // The theme flipped (the basemap re-themes itself in Map3D): our ink follows.
+  const dark = useMapDark();
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const set = (id: string, prop: string, v: unknown) => map.getLayer(id) && map.setPaintProperty(id, prop, v as never);
+    set("tree-dots", "circle-color", dark ? "rgba(214,211,200,0.34)" : "rgba(58,58,52,0.35)");
+    set("blocks-line", "line-color", dark ? MAP_DARK.block : "#2a2a26");
+    set("blocks-line", "line-opacity", dark ? 0.5 : 0.4);
+    set("block-sel-halo", "line-color", dark ? "#11110f" : "#ffffff");
+  }, [dark, mapReady]);
 
   // Layer visibility toggles.
   useEffect(() => {
@@ -521,7 +535,12 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !blocks) return;
-    const b = allBlocksBounds(blocks);
+    // A picked farm frames (and limits navigation to) its own blocks; "all farms" is free.
+    const want = new Set(parseNames(filters.farm));
+    const own = want.size ? blocks.features.filter((f) => want.has(String(f.properties?.farm || ""))) : [];
+    const farmBox = own.length ? allBlocksBounds({ ...blocks, features: own }) : null;
+    limitToFarm(map, farmBox);
+    const b = farmBox ?? allBlocksBounds(blocks);
     if (b) map.fitBounds(b, { padding: 60, duration: 800 });
   }, [blocks, mapReady, filters.farm]);
 

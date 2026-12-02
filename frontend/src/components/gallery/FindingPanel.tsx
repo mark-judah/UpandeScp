@@ -117,7 +117,7 @@ export function FindingPanel({
         aria-label={`Finding: ${p.subject || "photo"}`}
         data-testid="finding-panel"
         className={cn(
-          "fixed bottom-4 right-4 top-4 z-50 flex w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-card/95 shadow-[var(--sd-shadow-2,0_8px_24px_rgba(0,0,0,0.18))] backdrop-blur",
+          "fixed bottom-4 right-4 top-4 z-[var(--z-dialog)] flex w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-card/95 shadow-[var(--sd-shadow-2,0_8px_24px_rgba(0,0,0,0.18))] backdrop-blur",
           "scp-panel-in",
         )}
       >

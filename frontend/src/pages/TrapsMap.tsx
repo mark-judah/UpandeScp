@@ -37,6 +37,9 @@ import type { ScoutingEntry } from "@/lib/scouting-types";
 import { prefersReducedMotion, trapMarkerColors, trapFocusZoom, trapMarkerHtml, trapPulse, withAlpha } from "@/lib/trap-pulse";
 import { shortHouse } from "@/lib/places";
 import { TrapReadingCard } from "@/components/traps/TrapReadingCard";
+import { TrapPicker } from "@/components/traps/TrapPicker";
+import { TrapsEmptyNote } from "@/components/traps/TrapsEmpty";
+import { trapShown, type TrapPick, type TrapRef } from "@/components/traps/trap-tree";
 
 
 
@@ -276,8 +279,8 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
   }));
   const [locFilter, setLocFilter] = useState<LocationFilter>("all");
   const [pestSel, setPestSel] = useState<Set<string> | null>(null);
-  const [ghSel, setGhSel] = useState<Set<string> | null>(null);
-  const [farmSel, setFarmSel] = useState<Set<string> | null>(null);
+  // The Traps picker's choice (farm → greenhouse → trap); null = every trap.
+  const [trapPick, setTrapPick] = useState<TrapPick>(null);
   const [ghToFarm, setGhToFarm] = useState<Record<string, string>>({});
   const { pest: resolvePestColor } = useObservationColors();
   const mapSettings = useMapSettings();
@@ -332,24 +335,23 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
     [data, trapLocations],
   );
 
-  // Available farm / greenhouse / pest options derived from the aggregated
-  // traps. We only show options that actually have data in the current
-  // window so the pickers don't list dead farms.
-  const farmOptions = useMemo(() => {
-    const s = new Set<string>();
-    traps.forEach((t) => {
-      const farm = ghToFarm[t.greenhouseShort] || ghToFarm[t.greenhouse];
-      if (farm) s.add(farm);
-    });
-    return Array.from(s).sort();
-  }, [traps, ghToFarm]);
+  // The farm(s) the header picked ("" = all) and which farm each trap hangs on.
+  const headerFarms = useMemo(() => parseNames(filters.farm), [filters.farm]);
+  const farmOfTrap = useCallback(
+    (t: TrapAgg) => ghToFarm[t.greenhouseShort] || ghToFarm[t.greenhouse] || "",
+    [ghToFarm],
+  );
+  // The traps the picker's tree lists: the header farm's, every one with data in the window.
+  const farmTraps = useMemo(
+    () => traps.filter((t) => !headerFarms.length || headerFarms.includes(farmOfTrap(t))),
+    [traps, headerFarms, farmOfTrap],
+  );
+  const trapRefs = useMemo<TrapRef[]>(
+    () => farmTraps.map((t) => ({ trap: t.trap, farm: farmOfTrap(t), house: t.greenhouseShort, count: t.totalCount })),
+    [farmTraps, farmOfTrap],
+  );
 
-  const ghOptions = useMemo(() => {
-    const s = new Set<string>();
-    traps.forEach((t) => t.greenhouseShort && s.add(t.greenhouseShort));
-    return Array.from(s).sort();
-  }, [traps]);
-
+  // Pest options: only the pests that have data in the current window.
   const pestOptions = useMemo(() => {
     const s = new Set<string>();
     traps.forEach((t) => t.pest && s.add(t.pest));
@@ -369,15 +371,6 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
   // previous picks. Don't run while options are still empty — that's the
   // "data not loaded yet" state, not "user deselected everything".
   useEffect(() => {
-    if (!ghOptions.length) return;
-    setGhSel((prev) =>
-      prev == null
-        ? new Set(ghOptions)
-        : new Set(ghOptions.filter((g) => prev.has(g))),
-    );
-  }, [ghOptions]);
-
-  useEffect(() => {
     if (!pestOptions.length) return;
     setPestSel((prev) =>
       prev == null
@@ -386,52 +379,14 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
     );
   }, [pestOptions]);
 
-  useEffect(() => {
-    if (!farmOptions.length) return;
-    setFarmSel((prev) =>
-      prev == null
-        ? new Set(farmOptions)
-        : new Set(farmOptions.filter((f) => prev.has(f))),
-    );
-  }, [farmOptions]);
-
-  // Keep the multi-select Farms picker in sync with the header's single
-  // Farm dropdown — picking a farm at the top narrows the multi-select to
-  // just that farm; switching back to "All farms" restores everything.
-  useEffect(() => {
-    const picked = parseNames(filters.farm);
-    if (!picked.length) {
-      if (farmOptions.length) setFarmSel(new Set(farmOptions));
-    } else {
-      setFarmSel(new Set(picked));
-    }
-  }, [filters.farm, farmOptions]);
-
   const visibleTraps = useMemo(() => {
-    const ghSet = ghSel ?? new Set(ghOptions);
     const pestSet = pestSel ?? new Set(pestOptions);
-    const farmSet = farmSel ?? new Set(farmOptions);
-    return traps.filter((t) => {
+    return farmTraps.filter((t) => {
       if (locFilter !== "all" && t.location !== locFilter) return false;
-      if (ghOptions.length && !ghSet.has(t.greenhouseShort)) return false;
       if (pestOptions.length && !pestSet.has(t.pest)) return false;
-      if (farmOptions.length) {
-        const farm = ghToFarm[t.greenhouseShort] || ghToFarm[t.greenhouse];
-        if (!farm || !farmSet.has(farm)) return false;
-      }
-      return true;
+      return trapShown(trapPick, t.trap);
     });
-  }, [
-    traps,
-    ghSel,
-    pestSel,
-    farmSel,
-    ghOptions,
-    pestOptions,
-    farmOptions,
-    locFilter,
-    ghToFarm,
-  ]);
+  }, [farmTraps, pestSel, pestOptions, locFilter, trapPick]);
 
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
@@ -633,7 +588,6 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
         subtitle="Per-trap catches · size and pulse = total count · click a trap for its latest reading"
         value={filters}
         onChange={setFilters}
-        showFarm={false}
         showGreenhouse={false}
         switcher={
           <Tabs
@@ -660,20 +614,7 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
         }
         rightSlot={
           <>
-            <MultiPicker
-              label="Farms"
-              items={farmOptions}
-              selected={farmSel ?? new Set(farmOptions)}
-              onChange={setFarmSel}
-              disabled={first}
-            />
-            <MultiPicker
-              label="Greenhouses"
-              items={ghOptions}
-              selected={ghSel ?? new Set(ghOptions)}
-              onChange={setGhSel}
-              disabled={first}
-            />
+            <TrapPicker traps={trapRefs} pick={trapPick} onPick={setTrapPick} disabled={first} />
             <MultiPicker
               label="Pests"
               items={pestOptions}
@@ -725,7 +666,11 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
 
           {/* Pest legend, bottom-right; the trap card takes that corner while open. */}
           <MapPanelDock>
-          {!selectedTrap ? (
+          {!first && traps.length === 0 ? (
+            <MapControlPanel title="Traps" testId="traps-empty-panel">
+              <TrapsEmptyNote farms={headerFarms.length ? headerFarms : [...new Set(Object.values(ghToFarm))]} />
+            </MapControlPanel>
+          ) : !selectedTrap ? (
           <MapControlPanel
             title="Pests in view"
             count={first ? undefined : pestOptions.length}

@@ -10,6 +10,7 @@ const call = vi.fn(async (method: string, args?: Record<string, unknown>) => {
   void args;
   return null;
 });
+vi.mock("@/hooks/use-crop-farm-names", () => ({ useCropFarmNames: () => null })); // these tests stub every API call
 vi.mock("@/lib/frappe", async (orig) => ({ ...(await orig<typeof import("@/lib/frappe")>()), call: (m: string, a?: Record<string, unknown>) => call(m, a) }));
 
 const { BlockWeeklyReport } = await import("@/pages/BlockWeeklyReport");

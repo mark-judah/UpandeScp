@@ -30,6 +30,7 @@ import {
   buildObsTree,
   buildStationTree,
   parseObs,
+  placeWording,
   parseSelection,
 } from "./trends/aggregate";
 import type { TrendsPayload } from "./trends/trends-types";
@@ -134,6 +135,7 @@ export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
     [data],
   );
 
+  const words = placeWording(data?.unitLabel);
   const stagesByObsId: Record<string, string[]> = data?.options.stagesByObs || {};
   // The pickers' options come with the payload: on the first load they stand,
   // disabled, rather than opening onto "No farms in date range".
@@ -143,16 +145,14 @@ export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
     <div className="flex flex-col min-h-svh">
       <PageHeader
         title="Scouting Trends"
-        eyebrow={<>Across farms, stations, pests &amp; stages</>}
+        eyebrow={<>Across farms, {words.stations}, pests &amp; stages</>}
       >
-        <DateRangePicker label="Trends date range" value={{ from, to }} onChange={setRange} />
-
         <TreePicker label="Farms" icon={<MapPin className="h-3.5 w-3.5" />} count={selections.length} disabled={first}
               nodes={stationTree}
               checked={stationChecks}
               onChange={setStationChecks}
               emptyHint="No farms in date range"
-              searchPlaceholder="Search farms or greenhouses…"
+              searchPlaceholder={`Search farms or ${words.stations}…`}
             />
 
         <TreePicker label="Observations" icon={<Sparkles className="h-3.5 w-3.5" />} count={observations.length} disabled={first}
@@ -178,6 +178,8 @@ export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
         <HeaderIconButton onClick={() => reload({ force: true })} title="Reload">
           <RefreshCw className="h-4 w-4" />
         </HeaderIconButton>
+
+        <DateRangePicker label="Trends date range" value={{ from, to }} onChange={setRange} />
       </PageHeader>
 
       {/* Inline under the header, not a full-screen overlay (skeleton spec K4). */}
@@ -206,8 +208,8 @@ export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
             </div>
             <h2 className="text-base font-semibold">Pick stations to start</h2>
             <p className="text-sm text-muted-foreground max-w-md">
-              Click a farm for an aggregate line, or click individual
-              greenhouses to compare them. Add Observations to filter the
+              Click a farm for an aggregate line, or click individual{" "}
+              {words.stations} to compare them. Add Observations to filter the
               series.
             </p>
           </Card>

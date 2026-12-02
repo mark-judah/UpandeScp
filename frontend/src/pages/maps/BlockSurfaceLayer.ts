@@ -25,8 +25,10 @@
 import type maplibregl from "maplibre-gl";
 import { type HeldLattice } from "@/lib/field-geo";
 import { demGradient, demRange, demScale, sampleDem, type DemGrid } from "@/lib/farm-dem";
-import { CLAY_GROUND, HEXA_LINE_OPACITY, LINE_GREY, TRI_LINE_OPACITY } from "./field-layers";
-import { OSM_STYLE, extrudeBuildings, type OsmFeature } from "./osm-ground";
+import { HEXA_LINE_OPACITY, TRI_LINE_OPACITY, groundColor } from "./field-layers";
+import { MAP_DARK, mapIsDark } from "@/lib/map-theme";
+import { LINE_GREY } from "./field-layers";
+import { extrudeBuildings, osmStyle, type OsmFeature } from "./osm-ground";
 import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange } from "./soft-view";
 import { boxInFocus, mapFocus } from "./focus";
 
@@ -820,9 +822,10 @@ export class BlockSurfaceLayer implements maplibregl.CustomLayerInterface {
     g.uniform1f(this.loc("u_mpm"), this.mpm);
     g.uniform3f(this.loc("u_haze"), haze.near, haze.far, haze.near < 1e29 ? HAZE_MAX : 0);
     g.uniform3fv(this.loc("u_hazeCol"), HAZE_RGB);
-    g.uniform3fv(this.loc("u_ground"), hex3(CLAY_GROUND));
-    g.uniform3fv(this.loc("u_line"), hex3(LINE_GREY));
-    g.uniform2f(this.loc("u_lineA"), TRI_LINE_OPACITY * 2.2, HEXA_LINE_OPACITY * 2.2);
+    g.uniform3fv(this.loc("u_ground"), hex3(groundColor()));
+    g.uniform3fv(this.loc("u_line"), hex3(mapIsDark() ? MAP_DARK.line : LINE_GREY));
+    const lineBoost = mapIsDark() ? 3.6 : 2.2;
+    g.uniform2f(this.loc("u_lineA"), TRI_LINE_OPACITY * lineBoost, HEXA_LINE_OPACITY * lineBoost);
     g.uniform1f(this.loc("u_tri"), this.visible.tri ? 1 : 0);
     g.uniform1f(this.loc("u_hex"), this.visible.hexa ? 1 : 0);
     g.uniform1f(this.loc("u_ex"), relief ? this.ex : 0);
@@ -867,7 +870,7 @@ export class BlockSurfaceLayer implements maplibregl.CustomLayerInterface {
       g.uniform1f(this.bloc("u_base"), this.base);
       g.uniform3f(this.bloc("u_haze"), haze.near, haze.far, haze.near < 1e29 ? HAZE_MAX : 0);
       g.uniform3fv(this.bloc("u_hazeCol"), HAZE_RGB);
-      g.uniform3fv(this.bloc("u_bcol"), hex3(OSM_STYLE.building));
+      g.uniform3fv(this.bloc("u_bcol"), hex3(osmStyle().building));
       g.uniform4f(this.bloc("u_fbox"), f[0] - rx, f[1] - ry, f[2] - rx, f[3] - ry);
       g.uniform1f(this.bloc("u_fmargin"), APRON_MARGIN_M * this.mpm);
       g.activeTexture(g.TEXTURE0);

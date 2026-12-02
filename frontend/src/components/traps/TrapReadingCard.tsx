@@ -97,9 +97,9 @@ export function TrapReadingCard({
       ) : (
         <div className="flex items-center gap-3">
           {scoutId || scoutName ? (
-            <PersonAvatar id={scoutId} name={scoutName} image={server?.image} size={56} />
+            <PersonAvatar id={scoutId} name={scoutName} image={server?.image} size={40} />
           ) : (
-            <span className="h-14 w-14 shrink-0 animate-pulse rounded-full bg-muted" />
+            <span className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-muted" />
           )}
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium" data-testid="trap-card-scout">
@@ -111,7 +111,7 @@ export function TrapReadingCard({
             </div>
           </div>
           <div className="text-right">
-            <div className="text-2xl font-semibold leading-none tabular-nums" data-testid="trap-card-count">
+            <div className="text-xl font-semibold leading-none tabular-nums" data-testid="trap-card-count">
               {count ?? "—"}
             </div>
             <div className="mt-1 max-w-[7rem] truncate text-[0.7rem] text-muted-foreground">{pest || "—"}</div>
@@ -122,7 +122,7 @@ export function TrapReadingCard({
       {/* Smooth height: the row grows from 0fr to 1fr when photos arrive. */}
       <div
         className={`grid transition-[grid-template-rows,margin] duration-300 ease-out motion-reduce:transition-none ${
-          photos.length ? "mt-3 grid-rows-[1fr]" : "mt-0 grid-rows-[0fr]"
+          photos.length ? "mt-2 grid-rows-[1fr]" : "mt-0 grid-rows-[0fr]"
         }`}
         data-testid="trap-photos"
       >
@@ -138,7 +138,7 @@ export function TrapReadingCard({
       </div>
 
       {details?.length ? (
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t pt-3 text-[0.72rem]">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 border-t pt-2 text-[0.72rem]">
           {details.map((d) => (
             <div key={d.label} className="contents">
               <dt className="text-muted-foreground">{d.label}</dt>
@@ -160,8 +160,8 @@ function TrapPhotoSlide({ photo }: { photo: TrapPhoto }) {
         sizes="(min-width:640px) 340px, 90vw"
         alt={`${photo.pest || "Trap"} catch photo`}
         draggable={false}
-        placeholderClass="aspect-[16/10]"
-        className="aspect-[16/10] rounded-xl object-cover"
+        placeholderClass="aspect-[2/1]"
+        className="aspect-[2/1] rounded-xl object-cover"
       />
       <figcaption className="mt-2 flex items-center gap-2">
         <PersonAvatar id={photo.scout} name={photo.scout_name} image={photo.scout_image} size={28} />

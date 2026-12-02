@@ -2,13 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { RowsSkeleton } from "@/components/Loading";
 import { fetchTrapLocations, type TrapLocations } from "@/lib/scouting-api";
 import { AvocadoTreeMap } from "./AvocadoTreeMap";
-import type { AvocadoView } from "./tree-map-types";
+import type { AvocadoView, MapUnitKind } from "./tree-map-types";
 import { deriveTrapMarkers, pestTotals } from "./derive-traps";
 import { MapControlPanel } from "@/components/maps/MapControlPanel";
 import { useObservationColors } from "@/lib/observation-colors";
 import { TrapReadingCard } from "@/components/traps/TrapReadingCard";
+import { TrapPicker } from "@/components/traps/TrapPicker";
+import { TrapsEmptyNote } from "@/components/traps/TrapsEmpty";
+import { trapShown, type TrapPick, type TrapRef } from "@/components/traps/trap-tree";
+import { useCropFarms } from "@/hooks/use-crop-farms";
+import { farmOf, shortHouse } from "@/lib/places";
 
-export function AvocadoTraps() {
+/** Traps on a block-grown crop's farms (avocado, coffee). `crop` is the route's: the map, the farm
+ *  picker and the traps all belong to that crop, never another's. */
+export function AvocadoTraps({ crop = "Avocado" }: { crop?: string } = {}) {
   // Fixed trap locations (Trap.geojson); traps without one fall back to the
   // average of their entries' coordinates.
   const [fixed, setFixed] = useState<TrapLocations>({});
@@ -22,13 +29,34 @@ export function AvocadoTraps() {
     };
   }, []);
   const { pest: pestColor } = useObservationColors();
-  const view = useMemo<AvocadoView>(
-    () => ({
+  const cropFarms = useCropFarms(crop);
+  const farmNames = useMemo(() => Object.keys(cropFarms.farms), [cropFarms.farms]);
+  // The Traps picker's choice: null = every trap.
+  const [pick, setPick] = useState<TrapPick>(null);
+
+  const view = useMemo<AvocadoView>(() => {
+    const all = (data: Parameters<typeof deriveTrapMarkers>[0]) => deriveTrapMarkers(data, fixed, pestColor);
+    const shown = (data: Parameters<typeof deriveTrapMarkers>[0]) => all(data).filter((m) => trapShown(pick, m.label ?? ""));
+    return {
       title: "Traps",
       subtitle: "Orchard trees · colour = pest · size, pulse and sides = catches",
+      subtitleFor: (unit: MapUnitKind | null) =>
+        `${unit === "trees" ? "Orchard trees" : "Blocks"} · colour = pest · size, pulse and sides = catches`,
       // Trees stay plain (unscouted colour); trap catches are the signal.
       deriveColors: () => new Map<string, string>(),
-      deriveMarkers: (data) => deriveTrapMarkers(data, fixed, pestColor),
+      deriveMarkers: shown,
+      headerControlsFor: (data, loading) => (
+        <TrapPicker
+          disabled={loading}
+          pick={pick}
+          onPick={setPick}
+          traps={all(data).flatMap<TrapRef>((m) =>
+            m.label
+              ? [{ trap: m.label, farm: farmOf(m.house, cropFarms.farms), house: shortHouse(m.house ?? ""), count: m.count }]
+              : [],
+          )}
+        />
+      ),
       markerCard: (m, range, onClose) =>
         m.label ? (
           <TrapReadingCard
@@ -52,7 +80,8 @@ export function AvocadoTraps() {
           />
         ) : null,
       renderLegend: (data, loading) => {
-        const totals = pestTotals(deriveTrapMarkers(data, fixed, pestColor));
+        const totals = pestTotals(shown(data));
+        if (!loading && all(data).length === 0) return null;
         return (
           <MapControlPanel
             title="Pests in view"
@@ -79,32 +108,32 @@ export function AvocadoTraps() {
           </MapControlPanel>
         );
       },
-      panelTitle: "Traps",
+      panelTitle: "Selected traps",
       renderPanel: (data, loading) => {
-        const traps = deriveTrapMarkers(data, fixed, pestColor);
+        const traps = shown(data);
+        if (!loading && all(data).length === 0) {
+          return <TrapsEmptyNote farms={farmNames} />;
+        }
         return (
-          <>
-            <div className="space-y-0.5">
-              {loading ? (
-                <RowsSkeleton rows={6} />
-              ) : traps.length ? (
-                traps.map((t) => (
-                  <div key={t.label} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ background: t.count > 0 ? t.color : undefined }} aria-hidden />
-                    <span className="flex-1 truncate" title={t.label}>{t.label}</span>
-                    <span className="tabular-nums text-muted-foreground">{t.count}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">No trap catches this week</div>
-              )}
-            </div>
-          </>
+          <div className="space-y-0.5">
+            {loading ? (
+              <RowsSkeleton rows={6} />
+            ) : traps.length ? (
+              traps.map((t) => (
+                <div key={t.label} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ background: t.count > 0 ? t.color : undefined }} aria-hidden />
+                  <span className="flex-1 truncate" title={t.label}>{t.label}</span>
+                  <span className="tabular-nums text-muted-foreground">{t.count}</span>
+                </div>
+              ))
+            ) : (
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">No traps selected</div>
+            )}
+          </div>
         );
       },
-    }),
-    [fixed, pestColor],
-  );
+    };
+  }, [fixed, pestColor, pick, cropFarms.farms, farmNames]);
 
-  return <AvocadoTreeMap view={view} />;
+  return <AvocadoTreeMap key={crop} view={view} crop={crop} />;
 }

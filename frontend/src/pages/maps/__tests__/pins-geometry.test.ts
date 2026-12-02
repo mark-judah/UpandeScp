@@ -186,16 +186,31 @@ describe("ScoutPinsLayer", () => {
     vi.advanceTimersByTime(100);
     expect(b.map.triggerRepaint).not.toHaveBeenCalled();
   });
-  it("relief 0 (the top view) draws and picks nothing; heights scale with it in between", () => {
+  it("relief 0 (the top view) lays pins and strings flat but still draws and picks them", async () => {
+    const { flatK, FLAT_RELIEF } = await import("../ScoutPinsLayer");
+    expect(flatK(0)).toBe(FLAT_RELIEF);
+    expect(flatK(0.5)).toBe(0.5);
     const { map, layer } = setup();
     layer.setRelief(0);
     layer.render({} as never, I16);
     vi.advanceTimersByTime(100);
-    expect(layer.projectedPins()).toEqual([]);
+    expect(layer.projectedPins()).toHaveLength(3);
     expect(layer.isMoving).toBe(false);
     layer.setRelief(1);
     map.triggerRepaint.mockClear();
     layer.render({} as never, I16);
     expect(layer.projectedPins()).toHaveLength(3);
+  });
+});
+
+describe("stringShade (walk strings are a calmer shade of the scout's colour)", () => {
+  it("keeps the hue but is less saturated and lighter than the full colour", async () => {
+    const { stringShade } = await import("../ScoutPinsLayer");
+    const red: [number, number, number] = [0.9, 0.15, 0.15];
+    const s = stringShade(red);
+    const sat = (c: number[]) => Math.max(...c) - Math.min(...c);
+    expect(sat(s)).toBeLessThan(sat(red));
+    expect(s[0]).toBeGreaterThan(s[1]); // still red
+    expect(s[1]).toBeGreaterThan(red[1]); // lifted toward the paper
   });
 });

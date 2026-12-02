@@ -4,6 +4,11 @@ import "./index.css";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toast";
 import { markPainted } from "./lib/splash";
+import { initTheme } from "./lib/theme";
+
+// Before the first render: the inline script in the page shell has already
+// painted the right theme; this takes over (and follows the OS in Automatic).
+initTheme();
 
 const el = document.getElementById("scp-root");
 if (el) {

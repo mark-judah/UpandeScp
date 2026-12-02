@@ -19,7 +19,16 @@
  */
 import * as THREE from "three";
 import type maplibregl from "maplibre-gl";
+import { mapIsDark } from "@/lib/map-theme";
+import { BASEMAP_EVENT } from "./basemaps";
 import { POLE_M, headMerc, mercPerMetre, mercXY, projectMerc, replayAt, type PinDatum, type StringDatum } from "./pins-geometry";
+
+/** Heights × relief, never quite 0: in the top view the scene is squashed onto the ground (heads
+ *  become discs at their triad centres, strings run between them) instead of disappearing. */
+export const FLAT_RELIEF = 0.01;
+export function flatK(relief: number): number {
+  return Math.max(FLAT_RELIEF, Math.min(1, relief));
+}
 
 export const SCOUT_PINS_LAYER_ID = "scout-pins";
 /** Pin ink: the brand ink softened toward the paper, so a forest of poles reads grey, not black. */
@@ -32,6 +41,24 @@ export const ORB_R_M = 0.5;
 const MOVER_FRAME_MS = 33;
 /** String opacity: the scout's colour, a touch see-through so crossings stay calm. */
 const STRING_OPACITY = 0.82;
+/** Walk strings are a shade of the scout's colour, not the full colour: this far toward the paper
+ *  and toward their own grey (the full colour stays on the pin heads and the marker). */
+export const STRING_SHADE = { toPaper: 0.38, toGrey: 0.3 };
+/** On the dark map the poles are light grey and the strings fade towards the charcoal, not the paper. */
+const PIN_INK_DARK = "#b9b6ab";
+const PAPER_LIGHT_RGB: [number, number, number] = [0xf4 / 255, 0xf3 / 255, 0xef / 255];
+const PAPER_DARK_RGB: [number, number, number] = [0x1c / 255, 0x1c / 255, 0x19 / 255];
+const paperRgb = () => (mapIsDark() ? PAPER_DARK_RGB : PAPER_LIGHT_RGB);
+
+/** A calmer shade of a colour for the walk strings (0..1 RGB). Pure. */
+export function stringShade(rgb: [number, number, number]): [number, number, number] {
+  const l = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const P = paperRgb();
+  return rgb.map((v, i) => {
+    const d = v + (l - v) * STRING_SHADE.toGrey;
+    return d + (P[i] - d) * STRING_SHADE.toPaper;
+  }) as [number, number, number];
+}
 
 /** The raised triads' sun in this layer's local frame [east, up, south] (theirs is [east, south, up]). */
 const SUN = new THREE.Vector3(-0.45, 0.7, -0.55).normalize();
@@ -124,7 +151,14 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.map = map;
     this.initRenderer(map, gl);
     this.build();
+    map.on?.(BASEMAP_EVENT as never, this.onTheme);
   }
+
+  /** The theme flipped: pole ink and string shades are re-derived. */
+  private onTheme = (): void => {
+    this.build();
+    this.map?.triggerRepaint();
+  };
 
   /** The three.js renderer on MapLibre's canvas and context (a seam for tests). */
   protected initRenderer(map: maplibregl.Map, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -133,6 +167,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
   }
 
   onRemove(): void {
+    this.map?.off?.(BASEMAP_EVENT as never, this.onTheme);
     this.stopTimer();
     this.clear();
     this.renderer = null;
@@ -179,7 +214,8 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     this.setMover(on);
   }
 
-  /** Height scale with the terrain (0 = flat top view: nothing drawn, 1 = full 3D). */
+  /** Height scale with the terrain (0 = top view: pins and strings laid flat on the map, each
+   *  string ending at its station's triad centre; 1 = full 3D). */
   setRelief(k: number): void {
     const v = Math.min(1, Math.max(0, k));
     if (v === this.relief) return;
@@ -205,10 +241,10 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
   projectedPins(): { key: string; xy: [number, number] }[] {
     const m = this.matrix;
     const canvas = this.map?.getCanvas();
-    if (!m || !canvas || !this.visible || this.relief <= 0) return [];
+    if (!m || !canvas || !this.visible) return [];
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    const k = this.relief;
+    const k = flatK(this.relief);
     const out: { key: string; xy: [number, number] }[] = [];
     for (const p of this.pins) {
       const [x, y, z] = headMerc(p);
@@ -227,7 +263,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     const raw: ArrayLike<number> | undefined = Array.isArray(args)
       ? args
       : (args as { defaultProjectionData?: { mainMatrix?: ArrayLike<number> } } | undefined)?.defaultProjectionData?.mainMatrix;
-    if (!raw || raw.length !== 16 || !this.visible || this.relief <= 0) return;
+    if (!raw || raw.length !== 16 || !this.visible) return;
     this.matrix = Array.from(raw);
     if (this.orbs) {
       this.orbs.visible = this.mover;
@@ -239,7 +275,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
         .makeTranslation(this.anchor[0], this.anchor[1], 0)
         .scale(new THREE.Vector3(this.meter, -this.meter, this.meter))
         .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2))
-        .multiply(new THREE.Matrix4().makeScale(1, this.relief, 1));
+        .multiply(new THREE.Matrix4().makeScale(1, flatK(this.relief), 1));
       this.camera.projectionMatrix = new THREE.Matrix4().fromArray(this.matrix).multiply(world);
       this.renderer.resetState();
       this.renderer.render(this.scene, this.camera);
@@ -300,7 +336,7 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
     const [lng0, lat0] = this.pins[0].lngLat;
     this.anchor = mercXY(lng0, lat0);
     this.meter = mercPerMetre(lat0);
-    const ink = rgb(PIN_INK);
+    const ink = rgb(mapIsDark() ? PIN_INK_DARK : PIN_INK);
     const n = this.pins.length;
     const poleGeo = new THREE.CylinderGeometry(POLE_R_M, POLE_R_M, POLE_M, 6);
     poleGeo.translate(0, POLE_M / 2, 0);
@@ -349,7 +385,9 @@ export class ScoutPinsLayer implements maplibregl.CustomLayerInterface {
         cum[i] = len;
       });
       if (!(len > 0)) continue;
-      const c = new THREE.Color(s.color);
+      const c0 = new THREE.Color(s.color);
+      const [cr, cg, cb] = stringShade([c0.r, c0.g, c0.b]);
+      const c = { r: cr, g: cg, b: cb };
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1];
         const b = pts[i];

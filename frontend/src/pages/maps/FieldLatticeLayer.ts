@@ -31,7 +31,9 @@
 import maplibregl from "maplibre-gl";
 import type { HeldLattice } from "@/lib/field-geo";
 import { demGradient, demScale, type DemGrid } from "@/lib/farm-dem";
-import { CLAY_GROUND, CLAY_GROUND_OPACITY, FADE_DZ, HEXA_LINE_OPACITY, HEXA_LINE_ZOOM, LINE_GREY, TRI_LINE_OPACITY, TRI_LINE_ZOOM } from "./field-layers";
+import { CLAY_GROUND_OPACITY, FADE_DZ, HEXA_LINE_OPACITY, HEXA_LINE_ZOOM, LINE_GREY, TRI_LINE_OPACITY, TRI_LINE_ZOOM, groundColor } from "./field-layers";
+import { BASEMAP_EVENT } from "./basemaps";
+import { MAP_DARK, mapIsDark } from "@/lib/map-theme";
 import { HAZE_MAX, HAZE_RGB, centreMerc, hazeRange, worldSize } from "./soft-view";
 import { boxInFocus, mapFocus } from "./focus";
 
@@ -55,7 +57,7 @@ function hexRgb(hex: string): [number, number, number] {
   const v = parseInt(h.length === 3 ? h.replace(/(.)/g, "$1$1") : h.slice(0, 6), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
-const UNSCOUTED_RGB = hexRgb(CLAY_GROUND);
+let UNSCOUTED_RGB = hexRgb(groundColor());
 
 /** 0 at z - FADE_DZ, 1 at z. */
 export function fade(zoom: number, z: number): number {
@@ -290,9 +292,38 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (this.dem) this.uploadDem();
     this.blocks.push(...this.pending);
     this.pending = [];
+    map.on?.(BASEMAP_EVENT as never, this.onTheme);
   }
 
+  /** The theme flipped: outlines go light grey (a hair stronger), unscouted triangles go from clay to
+   *  charcoal grey. Colours are baked into the instance buffers, so swap the ones that carry the old
+   *  unscouted colour (a scout's colour never equals it). */
+  private onTheme = (): void => {
+    const from = UNSCOUTED_RGB;
+    const lineHex = mapIsDark() ? MAP_DARK.line : LINE_GREY;
+    LINE_RGB[0] = parseInt(lineHex.slice(1, 3), 16) / 255;
+    LINE_RGB[1] = parseInt(lineHex.slice(3, 5), 16) / 255;
+    LINE_RGB[2] = parseInt(lineHex.slice(5, 7), 16) / 255;
+    const to = hexRgb(groundColor());
+    UNSCOUTED_RGB = to;
+    if (from[0] !== to[0] || from[1] !== to[1] || from[2] !== to[2]) {
+      for (const b of [...this.blocks, ...this.pending]) {
+        for (let k = 0; k < b.nTri; k++) {
+          const o = k * 4;
+          if (b.colors[o] === from[0] && b.colors[o + 1] === from[1] && b.colors[o + 2] === from[2]) {
+            b.colors[o] = to[0];
+            b.colors[o + 1] = to[1];
+            b.colors[o + 2] = to[2];
+          }
+        }
+        b.dirty = true;
+      }
+    }
+    this.map?.triggerRepaint();
+  };
+
   onRemove(): void {
+    this.map?.off?.(BASEMAP_EVENT as never, this.onTheme);
     const gl = this.gl;
     if (gl) {
       for (const b of this.blocks) {
@@ -552,7 +583,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     if (relief) g.depthMask(false);
     if (fLine > 0) {
       g.useProgram(progTriLine);
-      const al = TRI_LINE_ALPHA * fLine;
+      const al = Math.min(1, TRI_LINE_ALPHA * fLine * (mapIsDark() ? 1.7 : 1));
       g.uniform4f(g.getUniformLocation(progTriLine, "u_col"), LINE_RGB[0], LINE_RGB[1], LINE_RGB[2], al);
       for (const b of focused) {
         uniforms(progTriLine, b);
@@ -562,7 +593,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     }
     if (fHex > 0) {
       g.useProgram(progHex);
-      const al = HEXA_ALPHA * fHex;
+      const al = Math.min(1, HEXA_ALPHA * fHex * (mapIsDark() ? 1.7 : 1));
       g.uniform4f(g.getUniformLocation(progHex, "u_col"), LINE_RGB[0], LINE_RGB[1], LINE_RGB[2], al);
       for (const b of shown) {
         uniforms(progHex, b);

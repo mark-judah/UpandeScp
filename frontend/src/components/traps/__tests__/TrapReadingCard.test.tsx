@@ -27,7 +27,7 @@ describe("TrapReadingCard", () => {
       <TrapReadingCard trap="KR - T1" from="2026-10-05" to="2026-10-11" onClose={() => {}} />,
     );
     await waitFor(() => expect(screen.getByTestId("trap-card-scout")).toHaveTextContent("IMELDA WANZA MUTUA"));
-    expect(container.querySelector('img[src="/private/files/100961.jpg"]')).not.toBeNull();
+    expect(container.querySelector('img[src*="100961.jpg"]')).not.toBeNull();
     expect(screen.getByTestId("trap-card-time")).toHaveTextContent("9 Oct 2026 · 14:35");
     expect(screen.getByTestId("trap-card-count")).toHaveTextContent("7");
     expect(screen.getByText("Thrips")).toBeInTheDocument();

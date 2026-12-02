@@ -20,6 +20,7 @@ const skeletonRows = (root: ParentNode = document) =>
 
 // ── Approvals ───────────────────────────────────────────────────────────
 const pendingWos = deferred<{ work_orders: unknown[] }>();
+vi.mock("@/hooks/use-crop-farm-names", () => ({ useCropFarmNames: () => null })); // these tests stub every API call
 vi.mock("@/lib/spray-plan-api", async (orig) => ({
   ...(await orig<typeof import("@/lib/spray-plan-api")>()),
   fetchFarmsAndGreenhouses: () => Promise.resolve({ farms: ["Chepsito"], greenhouses_by_farm: {} }),

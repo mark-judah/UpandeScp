@@ -1,4 +1,4 @@
-import { levelOf, paperFor, softFill } from "@/lib/heat-style";
+import { isDarkTheme, levelOf, paperFor, softFill } from "@/lib/heat-style";
 /**
  * Greenhouse upright-view SVG renderer — direct port of the
  * `buildGreenhouseSVG` block in upande_scp/www/observations_map/index.html
@@ -390,7 +390,7 @@ export function buildGreenhouseUprightSvg(
   for (const z of projected) {
     const obs = zoneObs[z.name];
     const count = obs?.count || 0;
-    let color = "rgba(10,10,10,0.12)";
+    let color = isDarkTheme() ? "rgba(250,250,246,0.16)" : "rgba(10,10,10,0.12)";
     if (obs && count > 0 && obs.color) color = obs.color;
     const hasObs = count > 0;
     const opacity = 1;

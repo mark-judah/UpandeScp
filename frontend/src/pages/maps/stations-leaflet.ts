@@ -64,7 +64,7 @@ export function createStationLayer(
         icon: L.divIcon({
           className: "",
           iconSize: [0, 0],
-          html: `<div style="transform:translate(6px,-14px);font:700 11px var(--sd-font),Poppins,Arial,sans-serif;color:#0a0a0a;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;white-space:nowrap">${s.order}</div>`,
+          html: `<div style="transform:translate(6px,-14px);font:700 11px var(--sd-font),Poppins,Arial,sans-serif;color:var(--map-label,#0a0a0a);text-shadow:0 0 2px var(--map-label-halo,#fff),0 0 2px var(--map-label-halo,#fff),0 0 3px var(--map-label-halo,#fff);white-space:nowrap">${s.order}</div>`,
         }),
       }).addTo(numbers);
     }

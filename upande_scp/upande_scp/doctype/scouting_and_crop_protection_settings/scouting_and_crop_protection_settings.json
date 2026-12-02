@@ -118,6 +118,9 @@
   "max_count_per_observation",
   "scout_greetings_enabled",
   "triad_side_m",
+  "zone_source_section",
+  "zone_from",
+  "zone_mismatch_distance_m",
   "trap_photos_section",
   "trap_photo_rules",
   "asset_checks_section",
@@ -852,6 +855,29 @@
    "fieldname": "triad_side_m",
    "fieldtype": "Float",
    "label": "Triangle side (m)"
+  },
+  {
+   "description": "Which side decides the zone of a scouting entry, and what the GPS point is then used for.",
+   "fieldname": "zone_source_section",
+   "fieldtype": "Section Break",
+   "label": "Zone of an entry"
+  },
+  {
+   "default": "GPS only",
+   "description": "GPS only: the zone is matched from the GPS point against surveyed geometry, and an entry whose zone cannot be resolved is refused. Scout's pick, checked by GPS: the zone the scout chose is kept even when GPS cannot resolve one (a bed never surveyed, a fix lost under cover), and the GPS point is only compared against it.",
+   "fieldname": "zone_from",
+   "fieldtype": "Select",
+   "label": "Zone from",
+   "options": "GPS only\nScout's pick, checked by GPS"
+  },
+  {
+   "default": "15",
+   "depends_on": "eval:doc.zone_from==\"Scout's pick, checked by GPS\"",
+   "description": "Extra metres, added to the fix's own accuracy, before a chosen zone is flagged as Far from the GPS point. 0 uses the accuracy alone.",
+   "fieldname": "zone_mismatch_distance_m",
+   "fieldtype": "Float",
+   "label": "Flag a mismatch beyond (m)",
+   "non_negative": 1
   },
   {
    "description": "Per trap pest: must a scout photograph a catch of it? Separate from the general photo switch above. The scout app reads this with its observations.",

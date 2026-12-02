@@ -2,7 +2,9 @@ import frappe
 
 from upande_scp.serverscripts.mobile import greenhouse_alias
 from datetime import datetime, timedelta
+from upande_scp.serverscripts.scouting import zone_source
 from .geo_utils import (
+    get_distance_to_zone,
     get_zone_from_coordinates,
     get_tree_from_coordinates,
     triad_in_block,
@@ -292,13 +294,23 @@ def createScoutingEntry():
                     })
                     continue
 
+                # Zone-from setting. "GPS only" (default) changes nothing below.
+                # "Scout's pick": the zone the scout chose in the greenhouse
+                # flow is authoritative and GPS only checks it, so a missing fix
+                # no longer costs the scout their work.
+                scout_picks = zone_source.scout_picks_zone() and not is_block_flow
+                selected_zone = (entry_data.get('zone') or "").strip() if scout_picks else ""
+
                 if not latitude or not longitude:
-                    has_errors = True
-                    results.append({
-                        "status": "error",
-                        "message": "Latitude and longitude are required."
-                    })
-                    continue
+                    if not selected_zone:
+                        has_errors = True
+                        results.append({
+                            "status": "error",
+                            "message": "Latitude and longitude are required."
+                                       if not scout_picks else
+                                       "Latitude and longitude are required when no zone is selected."
+                        })
+                        continue
 
                 # --- Zone / Tree determination ---
                 determined_zone = None
@@ -328,12 +340,39 @@ def createScoutingEntry():
                 if not isinstance(zone_message, dict):
                     zone_message = {"distance": "0.0", "buffer": "0.0", "fallback": False}
 
+                # --- Whose zone wins (Scout's pick mode only) ---------------
+                zone_source_value = "GPS"
+                final_zone = determined_zone
+                selected_distance = None
+                zone_verification = None
+                if selected_zone:
+                    # A name we cannot resolve, or one that is not in this bed,
+                    # would file the entry against nothing or the wrong column:
+                    # fall back to GPS and say so.
+                    zone_bed = frappe.db.get_value("Zone", selected_zone, "bed")
+                    if not zone_bed or (bed_for_zone and zone_bed != bed_for_zone):
+                        zone_message["selected_zone_unknown"] = selected_zone
+                        selected_zone = ""
+                if selected_zone:
+                    zone_source_value = "Manual"
+                    final_zone = selected_zone
+                    # None when unmeasurable (no fix, no geometry), never 0.0.
+                    selected_distance = get_distance_to_zone(
+                        latitude, longitude, selected_zone
+                    )
+                    zone_verification = zone_source.verdict(
+                        selected_distance,
+                        bool(latitude and longitude),
+                        accuracy,
+                    )
+
                 # Zone is required when a bed is provided (Greenhouse flow).
-                if bed_for_zone and not determined_zone:
+                if bed_for_zone and not final_zone:
                     has_errors = True
                     results.append({
                         "status": "error",
-                        "message": f"Could not determine zone for bed: {bed_for_zone}. No zone geometry found.",
+                        "message": f"Could not determine zone for bed: {bed_for_zone}. No zone geometry found."
+                                   + (" No zone was selected." if scout_picks else ""),
                         "coordinates": f"({latitude}, {longitude})",
                         "accuracy": accuracy,
                         "bed": bed_for_zone
@@ -375,7 +414,7 @@ def createScoutingEntry():
                     entry_data.get('time_of_capture'),
                     greenhouse=greenhouse,
                     bed=bed,
-                    zone=determined_zone,
+                    zone=final_zone,
                     block=block,
                     row=row,
                     tree=tree,
@@ -398,7 +437,8 @@ def createScoutingEntry():
                 else:
                     scout_doc.greenhouse = greenhouse
                     scout_doc.bed        = bed
-                    scout_doc.zone       = determined_zone
+                    scout_doc.zone       = final_zone
+                    scout_doc.zone_source = zone_source_value
                 # A capture stamped in the future (a phone clock running fast) is
                 # clamped to now and flagged for review, never refused: the
                 # observation is real, only its stamp is wrong.
@@ -433,6 +473,12 @@ def createScoutingEntry():
                 scout_metadata_doc.stationary       = is_stationary
                 scout_metadata_doc.zone_buffer      = zone_message["buffer"]
                 scout_metadata_doc.distance         = zone_message["distance"]
+                if selected_zone:
+                    # calculated_zone above stays what GPS worked out, so the two
+                    # can be compared later even though the scout overrode it.
+                    scout_metadata_doc.selected_zone          = selected_zone
+                    scout_metadata_doc.zone_verification      = zone_verification
+                    scout_metadata_doc.selected_zone_distance = selected_distance
 
                 _add_child_items(scout_doc, "predators_scouting_entry",       entry_data.get("predators_scouting_entry"))
                 _add_child_items(scout_doc, "diseases_scouting_entry",        entry_data.get("diseases_scouting_entry"))
@@ -481,7 +527,10 @@ def createScoutingEntry():
                     "message": "Scouting Entry created successfully.",
                     "name": scout_doc.name,
                     "metadata_name": scout_metadata_doc.name,
-                    "determined_zone": determined_zone,
+                    "determined_zone": final_zone,
+                    "zone_source": zone_source_value,
+                    "zone_verification": zone_verification,
+                    "selected_zone_distance": selected_distance,
                     "determined_tree": determined_tree,
                     "zone_confidence": round(confidence * 100, 1) if (determined_zone or determined_tree) else 0.0,
                     "zone_fallback": zone_message.get("fallback", False),

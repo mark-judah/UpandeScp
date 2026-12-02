@@ -1,3 +1,4 @@
+import contextlib
 """Who decides the zone of a scouting entry: GPS, or the scout.
 
 Setting: Scouting and Crop Protection Settings -> "Zone from".
@@ -62,7 +63,14 @@ class TestDistanceToNamedZone(unittest.TestCase):
 class TestZoneSourceSetting(unittest.TestCase):
     def _with(self, mode, tol=None):
         values = {"zone_from": mode, "zone_mismatch_distance_m": tol}
-        return mock.patch.object(zone_source, "_single", side_effect=values.get)
+        patches = [
+            mock.patch.object(zone_source, "_single", side_effect=values.get),
+            mock.patch.object(zone_source, "_stored", side_effect=values.get),
+        ]
+        stack = contextlib.ExitStack()
+        for p in patches:
+            stack.enter_context(p)
+        return stack
 
     def test_unset_means_gps_only(self):
         """A site that never saved the setting must behave as before."""

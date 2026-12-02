@@ -26,6 +26,18 @@ def _single(fieldname):
         return None
 
 
+def _stored(fieldname):
+    """The value as saved in tabSingles, or None when the field was never saved."""
+    try:
+        rows = frappe.db.sql(
+            "select value from `tabSingles` where doctype=%s and field=%s",
+            (SETTINGS, fieldname),
+        )
+    except Exception:
+        return None
+    return rows[0][0] if rows else None
+
+
 def zone_from():
     """The configured mode; GPS_ONLY unless the setting says otherwise."""
     value = _single("zone_from")
@@ -38,13 +50,16 @@ def scout_picks_zone():
 
 def tolerance_m():
     """Slack in metres for the mismatch flag; the default when unset/blank."""
-    raw = _single("zone_mismatch_distance_m")
+    # A Single reads an unset Float as 0, which would silently mean "no slack".
+    # Read the stored row itself: no row (never saved) or a blank value means
+    # the default; a stored 0 is a deliberate "no slack" and is kept.
+    raw = _stored("zone_mismatch_distance_m")
+    if raw in (None, ""):
+        return DEFAULT_TOLERANCE_M
     try:
         value = float(raw)
     except (TypeError, ValueError):
         return DEFAULT_TOLERANCE_M
-    # A Float field reads an unset value as 0; 0 is also a legitimate "no
-    # slack" setting, so only a negative value is rejected.
     return value if value >= 0 else DEFAULT_TOLERANCE_M
 
 

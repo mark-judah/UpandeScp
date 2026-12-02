@@ -141,6 +141,11 @@ def resolve_crop(crop, user: str | None = None) -> str:
     if not canon:
         frappe.throw(f"Unknown crop: {name}.", frappe.PermissionError)
     crop_scope.assert_crop(canon, user)
+    # Site-wide: a crop this site does not run is refused for everyone, on top of the
+    # per-user company gate above.
+    from upande_scp.serverscripts.common import site_capabilities
+
+    site_capabilities.assert_crop_enabled(canon)
     return canon
 
 

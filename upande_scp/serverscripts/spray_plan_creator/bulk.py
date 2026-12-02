@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.spray_plan_ops.spray_plan_approval import (
     create_transfer_stock_entry,
@@ -19,6 +20,7 @@ def _user_has_role(user: str, role: str) -> bool:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def submit_drafts_for_approval(wo_names) -> dict:
     user = frappe.session.user
     if isinstance(wo_names, str):
@@ -98,6 +100,7 @@ def _compliance_block(name):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def approve_drafts_bulk(wo_names) -> dict:
     """Race-free GM bulk approval: Awaiting Approval -> Approved.
 

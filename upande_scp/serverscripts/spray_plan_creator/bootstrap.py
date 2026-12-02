@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope
 from upande_scp.serverscripts.common.tank_mix import tank_mix_item_group
@@ -18,6 +19,7 @@ from .validation import match_cost_center
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def fetch_creator_bootstrap(crop: str | None = None) -> dict:
     """Everything the creator page needs, for one crop when `crop` is given.
 

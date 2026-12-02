@@ -11,6 +11,7 @@ is mostly a safety net — edits flush immediately.
 """
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.common.tank_mix import tank_mix_item_group
 
@@ -780,6 +781,7 @@ def get_bom_details(name, greenhouse=None):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def get_application_plan_bootstrap():
     """One-shot bootstrap for the React Application Plan page.
 
@@ -903,6 +905,7 @@ def get_scout_images():
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def get_traps_by_greenhouse(trap_type=None):
     """{greenhouse: {"indoor": [...], "outdoor": [...]}}.
 

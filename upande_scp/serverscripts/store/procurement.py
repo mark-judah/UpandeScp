@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import flt, getdate, now_datetime, nowdate
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope
@@ -297,6 +298,7 @@ def general_store_for(company: str) -> str | None:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def companies_for_cycle(crop: str | None = None) -> list[dict]:
 	"""Companies a cycle can run in: the ones that have a general store.
 
@@ -316,6 +318,7 @@ def companies_for_cycle(crop: str | None = None) -> list[dict]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def create_cycle(cycle_name: str, company: str, period_start: str, period_end: str) -> str:
 	_assert_gm("open a procurement cycle")
 	assert_company_scope(company)
@@ -334,6 +337,7 @@ def create_cycle(cycle_name: str, company: str, period_start: str, period_end: s
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def list_cycles(status: str | None = None, limit: int = 20, crop: str | None = None) -> list[dict]:
 	"""Cycles of the companies this user may see for this crop — no others."""
 	filters = {}
@@ -385,6 +389,7 @@ def _requirement_dict(doc) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def my_requirement(cycle: str, farm: str, crop: str | None = None) -> dict:
 	"""The farm's requirement for this cycle, created as a Draft if absent."""
 	_ensure_creator()
@@ -409,6 +414,7 @@ def my_requirement(cycle: str, farm: str, crop: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def save_requirement(name: str, items, notes: str | None = None) -> dict:
 	"""Replace the requirement's lines. Only while it is still editable."""
 	doc = frappe.get_doc(REQUIREMENT, name)
@@ -439,6 +445,7 @@ def save_requirement(name: str, items, notes: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def submit_requirement(name: str) -> dict:
 	doc = frappe.get_doc(REQUIREMENT, name)
 	_assert_can_edit(doc)
@@ -451,6 +458,7 @@ def submit_requirement(name: str) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def review_requirement(name: str, decision: str, reason: str | None = None) -> dict:
 	"""Review 1. `decision` is "approve" or "reject".
 
@@ -491,6 +499,7 @@ def review_requirement(name: str, decision: str, reason: str | None = None) -> d
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def request_amendment(requirement: str, items, reason: str) -> str:
 	"""Ask for named lines to change, with the current and proposed quantities.
 
@@ -549,6 +558,7 @@ def request_amendment(requirement: str, items, reason: str) -> str:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def decide_amendment(name: str, decision: str, note: str | None = None) -> dict:
 	"""Grant or decline an amendment. Granting applies it and logs every line.
 
@@ -607,6 +617,7 @@ def decide_amendment(name: str, decision: str, note: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def list_amendments(
 	cycle: str | None = None, status: str | None = None, crop: str | None = None
 ) -> list[dict]:
@@ -642,6 +653,7 @@ def list_amendments(
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def consolidate(cycle: str) -> dict:
 	"""Sum the planner-approved requirements into the cycle's lines.
 
@@ -744,6 +756,7 @@ def _resolve_reduction(total: float, mode: str | None, value: float | None) -> f
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def set_reduction(cycle: str, item_code: str, mode: str, value=None, reason: str | None = None) -> dict:
 	"""Review 2: the GM's financial call on one chemical."""
 	_assert_gm("reduce a chemical's total")
@@ -773,6 +786,7 @@ def set_reduction(cycle: str, item_code: str, mode: str, value=None, reason: str
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def finalise_line(cycle: str, item_code: str) -> dict:
 	"""Lock a line: "the one approved as final is not changed"."""
 	_assert_gm("approve a figure as final")
@@ -807,6 +821,7 @@ def _farms_requesting(cycle: str, item_code: str) -> list[str]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def get_cycle(cycle: str, crop: str | None = None) -> dict:
 	assert_cycle_access(cycle, crop)
 	doc = frappe.get_doc(CYCLE, cycle)
@@ -859,6 +874,7 @@ def get_cycle(cycle: str, crop: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def requirements_for(cycle: str, crop: str | None = None) -> list[dict]:
 	"""Every farm's requirement on a cycle, scoped to what the user may see."""
 	company = assert_cycle_access(cycle, crop)
@@ -969,6 +985,7 @@ def _one_row_per_item(rows: list[dict]) -> list[dict]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def preview_material_request(cycle: str) -> dict:
 	"""The rows `create_material_request` would write, without writing anything."""
 	_assert_gm("preview the Material Request")
@@ -986,6 +1003,7 @@ def preview_material_request(cycle: str) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def create_material_request(cycle: str, schedule_date: str | None = None) -> str:
 	"""One Material Request for the whole cycle, delivering into the general store.
 
@@ -1122,6 +1140,8 @@ def _warn_over_budget(cycle: str, mr=None) -> list[str]:
 	"""
 	from upande_scp.serverscripts.finance import budgets
 
+	if not site_capabilities.has("finances"):
+		return []
 	try:
 		money = budgets.cycle_money(cycle)
 	except Exception:
@@ -1144,6 +1164,8 @@ def _draft_budgets_on_approval(doc) -> None:
 	"""B3: approving the cycle drafts its Budgets. Never blocks the approval."""
 	from upande_scp.serverscripts.finance import budgets
 
+	if not site_capabilities.has("finances"):
+		return
 	try:
 		out = budgets.draft_budgets(doc.name)
 	except Exception:
@@ -1193,6 +1215,7 @@ def _requested_by_farm(cycle: str, item_code: str) -> dict[str, float]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def preview_allocation(cycle: str, received: str | None = None, crop: str | None = None) -> dict:
 	"""`_preview_allocation`, for the caller: their company's cycle, their farms' rows.
 
@@ -1266,6 +1289,7 @@ def _preview_allocation(cycle: str, received: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def publish_allocation(cycle: str, received: str | None = None) -> dict:
 	"""Commit the split: write the allocation rows and, in balanced mode, the credits.
 
@@ -1368,6 +1392,7 @@ def _write_credits(item_code: str, carried: dict, cycle: str, uom: str | None) -
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def transfer_allocation(cycle: str) -> dict:
 	"""Move each farm's allocation out of the general store into its own.
 
@@ -1439,6 +1464,7 @@ def transfer_allocation(cycle: str) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def pool_status(company: str | None = None, crop: str | None = None) -> dict:
 	"""What is sitting in the general store, and who is owed it.
 
@@ -1529,6 +1555,7 @@ def _consumed(warehouses: list[str], item_codes: list[str], start, end) -> dict[
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def consumption_vs_allocation(cycle: str, crop: str | None = None) -> list[dict]:
 	"""Allocation against what each farm actually consumed — the budget question.
 
@@ -1631,6 +1658,7 @@ def _keeper_of(store: str, user: str | None = None) -> bool:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def pool_availability(company: str | None = None, item_codes=None, crop: str | None = None) -> dict:
 	"""Pool stock for named items, net of what is already promised."""
 	store = general_store_for(_pool_company(company, crop))
@@ -1650,6 +1678,7 @@ def pool_availability(company: str | None = None, item_codes=None, crop: str | N
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def request_from_pool(requesting_farm: str, items, reason: str | None = None) -> dict:
 	"""A planner asks the general store keeper for stock from the shared pool."""
 	_ensure_creator()
@@ -1726,6 +1755,7 @@ def _keepers_of(store: str) -> list[str]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def list_pool_requests(box: str = "incoming", crop: str | None = None) -> list[dict]:
 	"""`incoming` = waiting on the keeper; `outgoing` = raised by my farms.
 
@@ -1765,6 +1795,7 @@ def list_pool_requests(box: str = "incoming", crop: str | None = None) -> list[d
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def decide_pool_request(request: str, decisions, reason: str | None = None) -> dict:
 	"""The general store keeper's per-line decision, then one Stock Entry.
 
@@ -1883,6 +1914,7 @@ BREAKDOWN_STATES = ("Submitted", "Amendment Requested") + COUNTED_STATES
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def item_breakdown(cycle: str, crop: str | None = None) -> dict:
 	"""Each requested chemical with a column per requesting farm: what the farm asked
 	for and, once the cycle is consolidated, the farm's share of the approved figure
@@ -1975,6 +2007,7 @@ def item_breakdown(cycle: str, crop: str | None = None) -> dict:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def my_farms(crop: str | None = None, cycle: str | None = None) -> dict:
 	"""Farms the picker may offer: the caller's visible farms for this crop, and — when a
 	cycle is given — only that cycle's company's, since a cycle is one company's."""
@@ -1992,6 +2025,7 @@ INSIGHT_WEEKS = 8
 
 
 @frappe.whitelist()
+@site_capabilities.requires("procurement")
 def insights(farm: str, item_codes, cycle: str | None = None, weeks: int = INSIGHT_WEEKS) -> dict:
 	"""What a planner wants to know when they add a chemical: on hand, recent use, what
 	the farm was approved last cycle, what it is owed, and the going rate.

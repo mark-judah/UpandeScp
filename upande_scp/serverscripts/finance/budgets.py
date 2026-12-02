@@ -17,6 +17,7 @@ left alone.
 from __future__ import annotations
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import cint, flt, getdate
 
 from upande_scp.serverscripts.finance import accounts as acc
@@ -248,6 +249,7 @@ def _fy_cycles(company: str, fy: str, include: str) -> list[str]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("finances")
 def cycle_money(cycle: str) -> dict:
 	"""B5: the cycle in money, per farm, next to its Budget.
 
@@ -417,6 +419,7 @@ def _save_budget(doc, spent: float) -> None:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("finances")
 def draft_budgets(cycle: str, dry_run=False) -> dict:
 	"""B3: write (or show) the draft Budgets this cycle's fiscal year calls for.
 

@@ -11,6 +11,7 @@ entries in the user's houses are read.
 """
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.common import crop_scope
 from upande_scp.serverscripts.dashboard_aggregates._common import coerce_date
@@ -59,6 +60,7 @@ ORDER BY se.date_of_capture DESC, se.time_of_capture DESC, ph.idx
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def trap_photos(trap=None, from_date=None, to_date=None):
     """Photos on the entries that read ``trap`` in the window, newest first:
     ``[{image, scout, scout_name, scout_image, count, pest, date, time, entry}]``.
@@ -98,6 +100,7 @@ def trap_photos(trap=None, from_date=None, to_date=None):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def get_latest_trap_reading(trap=None, from_date=None, to_date=None):
     """``{trap, entry, scout, scoutName, image, date, time, count, pest, house}``
     for the newest reading at ``trap`` between the dates (both optional), or

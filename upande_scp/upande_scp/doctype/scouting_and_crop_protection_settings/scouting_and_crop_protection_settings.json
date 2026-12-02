@@ -125,7 +125,19 @@
   "asset_check_farms",
   "it_monitor_section",
   "it_latest_app_version",
-  "it_event_retention_days"
+  "it_event_retention_days",
+  "site_tab",
+  "crops_section",
+  "enabled_crops",
+  "capabilities_section",
+  "cap_traps",
+  "cap_field_structure",
+  "cap_spraying",
+  "cap_procurement",
+  "cap_finances",
+  "cap_schedule",
+  "cap_personnel",
+  "cap_biologicals"
  ],
  "fields": [
   {
@@ -917,6 +929,84 @@
    "read_only": 1,
    "label": "Report email last sent",
    "description": "JSON: when each report email last went out. Written by the dispatcher."
+  },
+  {
+   "fieldname": "site_tab",
+   "fieldtype": "Tab Break",
+   "label": "Site"
+  },
+  {
+   "fieldname": "crops_section",
+   "fieldtype": "Section Break",
+   "label": "Crops on this site"
+  },
+  {
+   "description": "The crops this site runs. A crop not listed is hidden from the app and refused by the server. Leave empty to run every crop in the Crop Scouted list. A crop added later is not enabled until it is listed here.",
+   "fieldname": "enabled_crops",
+   "fieldtype": "Table",
+   "label": "Enabled crops",
+   "options": "SCP Enabled Crop"
+  },
+  {
+   "fieldname": "capabilities_section",
+   "fieldtype": "Section Break",
+   "label": "Capabilities"
+  },
+  {
+   "default": "1",
+   "description": "The Traps page, trap readings and the trap weekly report. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_traps",
+   "fieldtype": "Check",
+   "label": "Traps"
+  },
+  {
+   "default": "1",
+   "description": "The Farm structure page and the mapping of blocks into trees, triads, zones and beds. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_field_structure",
+   "fieldtype": "Check",
+   "label": "Field structure (trees, triads, zones, beds)"
+  },
+  {
+   "default": "1",
+   "description": "Application plans, approvals, spraying, re-entry, postponements, tank mixes, chemical stores and stock. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_spraying",
+   "fieldtype": "Check",
+   "label": "Spraying and application plans"
+  },
+  {
+   "default": "1",
+   "description": "Procurement cycles, the general store pool and chemical loaning. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_procurement",
+   "fieldtype": "Check",
+   "label": "Procurement"
+  },
+  {
+   "default": "1",
+   "description": "Crop-protection finances: spend, budgets and budget versus actual. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_finances",
+   "fieldtype": "Check",
+   "label": "Finances"
+  },
+  {
+   "default": "1",
+   "description": "The plan, crew and leave calendar and the weekly scout plan. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_schedule",
+   "fieldtype": "Check",
+   "label": "Schedule"
+  },
+  {
+   "default": "1",
+   "description": "Scouts, sprayers, supervisors and teams. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_personnel",
+   "fieldtype": "Check",
+   "label": "Personnel"
+  },
+  {
+   "default": "1",
+   "description": "Predator releases and expected mortality. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_biologicals",
+   "fieldtype": "Check",
+   "label": "Biologicals"
   }
  ],
  "index_web_pages_for_search": 0,

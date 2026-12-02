@@ -1,5 +1,6 @@
 import frappe
 
+from upande_scp.serverscripts.common import site_capabilities
 from upande_scp.serverscripts.scouting import capture_settings
 
 # Maps a category key -> (filter doctype, link field, field linking to the crop).
@@ -381,6 +382,9 @@ def getObservationsDetails(crop=None):
         # (pieces 5–6). Rides here because the app decides what to draw while
         # it builds the round; a second request is one more thing to fail.
         "capture": capture_settings.as_payload(),
+        # What this site runs (crops + capability switches), the same object the web
+        # bootstrap carries. Additive: the app can start reading it when ready.
+        "capabilities": site_capabilities.as_dict(),
     }
 
     return frappe.response["message"]

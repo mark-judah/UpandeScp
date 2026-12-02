@@ -21,6 +21,7 @@ from collections import defaultdict, deque
 from datetime import datetime
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from upande_scp.serverscripts.common.crop_protection import product_groups
@@ -283,6 +284,7 @@ def _summarise_cohorts(
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def creator_stock_overview() -> dict:
     """Per-warehouse chemical stock for the logged-in Spray Plan Creator.
 

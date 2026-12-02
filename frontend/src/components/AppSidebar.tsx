@@ -57,7 +57,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarUser } from "@/components/SidebarUser";
 import { routeHash, type View } from "@/lib/router";
-import { bootstrap, hasTraps } from "@/lib/frappe";
+import { bootstrap, cropEnabled, hasCapability, hasTraps } from "@/lib/frappe";
+import { VIEW_CAPABILITY } from "@/lib/capabilities";
 import { useUnreadNotifications } from "@/hooks/use-notifications";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -575,12 +576,25 @@ export function navForCrop(crop: string): NavSection[] {
   return settingsLast(withoutEmptyPages([...withFarmAccess(base), IT_SECTION], crop));
 }
 
-/** Pages that need data the crop doesn't have yet are left out: Traps until one of the crop's
- *  farms has a trap (bootstrap `trap_crops`). A section left empty is dropped. */
+/** Whether a view is switched on for this site and crop: its capability is on and, for
+ *  Traps, the crop has a trap. Hidden, not greyed: the item is not in the rail at all. */
+function viewAvailable(view: View, crop: string): boolean {
+  const cap = VIEW_CAPABILITY[view];
+  if (cap && !hasCapability(cap)) return false;
+  if (view === "traps" && !hasTraps(crop)) return false;
+  return true;
+}
+
+/** Pages the site has switched off (Settings > Site) or that need data the crop doesn't
+ *  have yet (Traps until one of the crop's farms has a trap: bootstrap `trap_crops`) are
+ *  left out. A section left empty is dropped. A crop the site does not run has no rail. */
 function withoutEmptyPages(sections: NavSection[], crop: string): NavSection[] {
-  if (hasTraps(crop)) return sections;
+  if (!cropEnabled(crop)) return [];
   return sections
-    .map((sec) => ({ ...sec, items: sec.items.filter((it) => !(it.kind === "view" && it.view === "traps")) }))
+    .map((sec) => ({
+      ...sec,
+      items: sec.items.filter((it) => it.kind !== "view" || viewAvailable(it.view, crop)),
+    }))
     .filter((sec) => sec.items.length > 0);
 }
 
@@ -649,6 +663,12 @@ function isHiddenForUser(
  *  "denied" would break navigation the moment someone adds a page.
  */
 export function canOpenView(view: View, crop: string, userRoles: string[]): boolean {
+  // 0. What the site runs, before any role: a crop or area the site has switched off is
+  //    closed to everyone, by URL as much as by link. (The server refuses the data too.)
+  if (!cropEnabled(crop)) return false;
+  const cap = VIEW_CAPABILITY[view];
+  if (cap && !hasCapability(cap)) return false;
+
   // 1. The crop the user is actually in. A section hidden from them hides every
   //    view inside it, whatever the item says.
   for (const section of navForCrop(crop)) {

@@ -12,6 +12,7 @@
   "greenhouse",
   "bed",
   "zone",
+  "zone_source",
   "block",
   "row",
   "tree",
@@ -96,6 +97,15 @@
    "options": "Zone"
   },
   {
+   "depends_on": "eval:doc.zone",
+   "description": "Where the zone came from: GPS (matched from the point) or Manual (chosen by the scout). Manual only occurs when the Scouting settings say Zone from is the scout's pick.",
+   "fieldname": "zone_source",
+   "fieldtype": "Select",
+   "label": "Zone Source",
+   "options": "\nGPS\nManual",
+   "read_only": 1
+  },
+  {
    "depends_on": "eval:!doc.greenhouse",
    "fieldname": "block",
    "fieldtype": "Link",
@@ -148,13 +158,13 @@
    "fieldname": "latitude",
    "fieldtype": "Data",
    "label": "Latitude",
-   "reqd": 1
+   "mandatory_depends_on": "eval:!doc.zone"
   },
   {
    "fieldname": "longitude",
    "fieldtype": "Data",
    "label": "Longitude",
-   "reqd": 1
+   "mandatory_depends_on": "eval:!doc.zone"
   },
   {
    "fieldname": "section_break_hwtj",

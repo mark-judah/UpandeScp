@@ -20,6 +20,7 @@ any one of them.
 import json
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import now_datetime
 
 from upande_scp.serverscripts.common.place_filter import parse_names
@@ -174,6 +175,7 @@ def run_estimate(farm=None, trap=None, dry_run=True):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def estimate_trap_locations(farm=None, trap=None, dry_run=1):
     """Desk/API entry point. dry_run defaults to on; pass dry_run=0 to write."""
     frappe.only_for(RUN_ROLES)
@@ -191,6 +193,7 @@ def daily_refresh():
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def get_trap_locations(farm=None):
     """{trap: {lat, lng, source, fixes, spread_m, flag}} for every trap that has
     a fixed location. Maps draw a trap here instead of at its entries' average."""

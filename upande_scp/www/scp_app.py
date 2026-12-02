@@ -55,13 +55,26 @@ def _build_prefetch():
 def _bed_crop_slugs():
 	from upande_scp.serverscripts.common import crop_catalog
 
-	return [c.lower().replace(" ", "-") for c in crop_catalog.bed_crops()]
+	from upande_scp.serverscripts.common import site_capabilities
+
+	enabled = set(site_capabilities.enabled_crops())
+	return [c.lower().replace(" ", "-") for c in crop_catalog.bed_crops() if c in enabled]
 
 
 def _trap_crop_slugs():
-	from upande_scp.serverscripts.common import crop_catalog
+	from upande_scp.serverscripts.common import crop_catalog, site_capabilities
 
-	return [c.lower().replace(" ", "-") for c in crop_catalog.trap_crops()]
+	# Intersection: the site must run traps and the crop, and the crop must have a trap.
+	if not site_capabilities.has("traps"):
+		return []
+	enabled = set(site_capabilities.enabled_crops())
+	return [c.lower().replace(" ", "-") for c in crop_catalog.trap_crops() if c in enabled]
+
+
+def _capabilities():
+	from upande_scp.serverscripts.common import site_capabilities
+
+	return site_capabilities.as_dict()
 
 
 def get_context(context):
@@ -111,6 +124,10 @@ def get_context(context):
 			"bed_crops": _safe_call(_bed_crop_slugs) or [],
 			# Crops whose farms have traps (the Traps page is listed only for these).
 			"trap_crops": _safe_call(_trap_crop_slugs),
+			# What this site runs: {crops, crop_slugs, features}. Explicit settings
+			# (Scouting and Crop Protection Settings > Site), not guessed from data.
+			# null when the lookup failed: the app then behaves as before.
+			"capabilities": _safe_call(_capabilities),
 		}
 	)
 	context.desk_theme = user_doc.get("desk_theme") or "Light"

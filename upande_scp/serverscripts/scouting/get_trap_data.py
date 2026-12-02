@@ -5,10 +5,12 @@ import io
 from datetime import date, datetime, timedelta
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe import _
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def getTrapData(week):
     """
     Fetch trap monitoring data for a specific week
@@ -94,6 +96,7 @@ def getTrapData(week):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def exportFcmCsv(week_from=None, week_to=None, greenhouse=None):
     try:
         if not week_from and not week_to:

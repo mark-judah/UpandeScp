@@ -38,6 +38,7 @@ from __future__ import annotations
 import re
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import flt, now_datetime
 
 from upande_scp.serverscripts.common import crop_catalog, crop_protection, crop_scope
@@ -390,6 +391,7 @@ def _target_lookup():
 
 
 @frappe.whitelist()
+@site_capabilities.requires("finances")
 def chemical_cost_by_target(
 	from_date: str, to_date: str, farm: str | None = None, crop: str | None = None
 ) -> dict:

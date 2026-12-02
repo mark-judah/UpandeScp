@@ -1,5 +1,7 @@
 import frappe
 
+from upande_scp.serverscripts.common import site_capabilities
+
 
 @frappe.whitelist()
 def getCropsScouted(farm=None):
@@ -32,5 +34,9 @@ def getCropsScouted(farm=None):
 			or farm in tagged_by_crop[c.name]
 		]
 
-	frappe.response["message"] = {"data": crops}
+	# Crops this site does not run never reach the phone.
+	enabled = {c.lower() for c in site_capabilities.enabled_crops()}
+	crops = [c for c in crops if (c.name or "").lower() in enabled]
+
+	frappe.response["message"] = {"data": crops, "capabilities": site_capabilities.as_dict()}
 	return frappe.response["message"]

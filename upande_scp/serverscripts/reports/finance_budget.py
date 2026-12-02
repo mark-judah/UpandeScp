@@ -23,6 +23,7 @@ is listed under ``outside`` rather than spread across farms it may not belong to
 from __future__ import annotations
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 from frappe.utils import flt, getdate, now_datetime
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope
@@ -112,6 +113,7 @@ def _fiscal_years(company: str, from_date, to_date) -> list[str]:
 
 
 @frappe.whitelist()
+@site_capabilities.requires("finances")
 def budget_vs_actual(from_date: str, to_date: str, crop: str | None = None) -> dict:
 	_ensure_finance_role()
 	canon = crop_catalog.resolve_crop(crop) if crop else ""

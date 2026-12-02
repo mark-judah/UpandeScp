@@ -184,10 +184,16 @@ def get_crop_navigation() -> list:
 	crops = frappe.get_all(
 		"Crop Scouted", fields=["name", "crop_name"], order_by="crop_name asc"
 	)
+	from upande_scp.serverscripts.common import site_capabilities
+
+	enabled = {c.lower() for c in site_capabilities.enabled_crops()}
 	out = []
 	for row in crops:
 		label = (row.get("crop_name") or row.get("name") or "").strip()
 		if not label:
+			continue
+		# A crop this site does not run gets no section on the desk.
+		if (row.get("name") or label).lower() not in enabled and label.lower() not in enabled:
 			continue
 		slug = _slug(label)
 		# Try the crop as named, then its singular — a farm that calls the crop
@@ -207,6 +213,7 @@ def get_crop_navigation() -> list:
 				"tiles": [
 					_tile(slug, view, tile_label, sub)
 					for (view, tile_label, sub) in tiles
+					if site_capabilities.view_enabled(view)
 				],
 			}
 		)

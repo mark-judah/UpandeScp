@@ -161,6 +161,10 @@ after_migrate = [
 	# the Single: a missing Check row is cast to 0 on load, so a farm that never
 	# opened the settings page would otherwise be switched off by its first save.
 	"upande_scp.serverscripts.scouting.capture_settings.ensure_defaults",
+	# What the site runs (crops + capabilities, Site tab): fills blanks only, from what
+	# the site has now, so an existing site keeps everything and the stored setting is
+	# the truth from then on. See common/site_capabilities.py.
+	"upande_scp.serverscripts.common.site_capabilities.after_migrate",
 ]
 
 before_uninstall = [

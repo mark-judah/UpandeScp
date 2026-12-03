@@ -206,6 +206,17 @@ const BIOLOGICALS_ITEM: NavItem = {
   ],
 };
 
+// The spray-product catalogue: rates, codes, targets, and which products are still in use.
+// Configuration lives under Settings; the catalogue is a working page of its own. The same
+// roles the settings admin tabs admit.
+const CHEMICALS_ITEM: NavItem = {
+  kind: "view",
+  view: "chemicals",
+  label: "Chemicals",
+  icon: Beaker,
+  requireRoles: ["SCP General Manager", "System Manager", "Administrator"],
+};
+
 // Every crop gets its own Approvals: the page is opened under the crop's route
 // and lists only plans for places growing that crop.
 const APPROVALS_ITEM: NavItem = {
@@ -360,6 +371,7 @@ const ROSE_NAV: NavSection[] = [
       },
       REENTRY_ITEM,
       BIOLOGICALS_ITEM,
+      CHEMICALS_ITEM,
       {
         kind: "view",
         view: "creator-stock",
@@ -454,6 +466,7 @@ const AVOCADO_NAV: NavSection[] = [
       BLOCK_PLAN_ITEM,
       APPROVALS_ITEM,
       REENTRY_ITEM,
+      CHEMICALS_ITEM,
     ],
   },
   {
@@ -488,7 +501,7 @@ const COFFEE_NAV: NavSection[] = [
   ...standardScoutingSections(),
   {
     label: "Crop Protection",
-    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM],
+    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, CHEMICALS_ITEM],
   },
   {
     label: "Reports",
@@ -523,7 +536,7 @@ const DEFAULT_CROP_NAV: NavSection[] = [
   ...standardScoutingSections(),
   {
     label: "Crop Protection",
-    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM],
+    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, CHEMICALS_ITEM],
   },
   {
     label: "Reports",

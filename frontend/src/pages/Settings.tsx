@@ -6,8 +6,10 @@
  *   • Spray Plan        — Spray Plan Settings (Single doctype) form.
  *   • Accounts          — cost-centre attribution + the GL account overrides.
  *   • Farms & Map       — Map Settings + per-farm coordinates.
- *   • Chemicals         — Item rows in the chemical groups with full
- *                         per-item edit drawer (rate, codes, targets).
+ *
+ * The product catalogue (rates, codes, targets, retiring unused products) is not
+ * configuration, so it lives on its own Chemicals page. An old ``?tab=chemicals``
+ * link is sent there.
  *
  * The active tab persists via the URL hash (?tab=spray-plan), so a deep
  * link or browser back keeps the operator on the same section.
@@ -16,7 +18,6 @@
 import { useEffect, useState } from "react";
 import {
   Accessibility,
-  Beaker,
   Gauge,
   ListOrdered,
   MapPin,
@@ -31,7 +32,6 @@ import { RowsSkeleton } from "@/components/Loading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccessTab } from "@/components/settings/AccessTab";
 import { AccountsTab } from "@/components/settings/AccountsTab";
-import { ChemicalsTab } from "@/components/settings/ChemicalsTab";
 import { FarmMapTab } from "@/components/settings/FarmMapTab";
 import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
@@ -47,7 +47,7 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals", "accessibility",
+  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "accessibility",
 ] as const;
 type TabId = (typeof TABS)[number];
 
@@ -57,6 +57,15 @@ const ADMIN_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
 function isSettingsAdmin(): boolean {
   const roles = bootstrap().roles || [];
   return ADMIN_ROLES.some((r) => roles.includes(r));
+}
+
+/** `#/<crop>/settings?tab=chemicals` (the old tab) -> `#/<crop>/chemicals`. Returns whether it moved. */
+export function redirectLegacyChemicalsTab(): boolean {
+  const h = window.location.hash || "";
+  if (!/[?&]tab=chemicals\b/i.test(h)) return false;
+  const path = h.split("?")[0].replace(/\/settings$/, "/chemicals");
+  window.location.replace(path);
+  return true;
 }
 
 function getInitialTab(): TabId {
@@ -109,6 +118,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
   const crop = (initialCrop || "").trim();
   const admin = isSettingsAdmin();
   const [tab, setTab] = useState<TabId>(getInitialTab);
+  useEffect(() => {
+    redirectLegacyChemicalsTab();
+  }, []);
   const [cropSettings, setCropSettings] = useState<CropSettings | null>(null);
   const [bundle, setBundle] = useState<SettingsBundle | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
@@ -160,7 +172,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
 
   // Listen for external hash changes (back/forward, deep link).
   useEffect(() => {
-    const onChange = () => setTab(getInitialTab());
+    const onChange = () => {
+      if (!redirectLegacyChemicalsTab()) setTab(getInitialTab());
+    };
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
@@ -169,7 +183,7 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
     <div className="flex flex-col min-h-svh">
       <PageHeader
         title={admin ? "Spray Plan Settings" : "Settings"}
-        eyebrow={admin ? "Access · Plan rules · Accounts · Maps · Chemicals · Accessibility" : "Accessibility"}
+        eyebrow={admin ? "Access · Plan rules · Accounts · Maps · Accessibility" : "Accessibility"}
       />
 
       <section className="px-4 md:px-6 py-4">
@@ -226,7 +240,7 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
           // and listing all seventeen on the avocado page put sixteen farms in
           // front of somebody who wanted one.
           // The tabs are drawn from the first paint. Access, Thresholds, Ordering
-          // and Chemicals load their own data; the three that edit the
+          // load their own data; the three that edit the
           // settings bundle show their cards' frames until it lands.
           const farms = !bundle
             ? []
@@ -259,10 +273,6 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
               <TabsTrigger value="farms">
                 <MapPin />
                 Farms & Map
-              </TabsTrigger>
-              <TabsTrigger value="chemicals">
-                <Beaker />
-                Chemicals
               </TabsTrigger>
               <TabsTrigger value="accessibility">
                 <Accessibility />
@@ -333,10 +343,6 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
               ) : (
                 <FormCardsSkeleton titles={["Global default", "Per-farm coordinates"]} columns={1} />
               )}
-            </TabsContent>
-            <TabsContent value="chemicals">
-              {crop ? <SiteWideNote /> : null}
-              <ChemicalsTab />
             </TabsContent>
             <TabsContent value="accessibility">
               <AccessibilityTab />

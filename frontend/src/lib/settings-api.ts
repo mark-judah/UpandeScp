@@ -277,6 +277,8 @@ export interface ChemicalRow {
   stock_uom: string;
   disabled: number;
   enabled: boolean;
+  /** Moved out of the spray products (unused on every farm); restorable from the Chemicals page. */
+  retired?: number;
   kind: ChemicalKind;
   custom_lower_rate_limit: number | null;
   custom_upper_rate_limit: number | null;
@@ -464,4 +466,72 @@ export async function fetchChemicalSetup(days = 90): Promise<ChemicalSetupRespon
     "upande_scp.serverscripts.spray_plan_creator.chemical_setup.get_chemical_setup",
     { days },
   );
+}
+
+// ───────── Retiring unused spray products ─────────
+// Backend: upande_scp.serverscripts.spray_plan_creator.product_retirement.*
+
+const RETIRE = "upande_scp.serverscripts.spray_plan_creator.product_retirement";
+
+export interface UnusedProductRow {
+  item: string;
+  item_name: string;
+  type: "Chemical" | "Foliar";
+  last_used: string | null;
+  last_used_farm: string | null;
+  farms_used: Record<string, string>;
+  plans: number;
+  stock: number;
+  reason: string;
+}
+
+export interface UnusedProductsReview {
+  days: number;
+  cutoff: string;
+  dry_run: boolean;
+  total_active: number;
+  to_retire: number;
+  retired: number;
+  by_type: Record<string, number>;
+  kept: { used: number; open_plan: number; recent: number; in_stock: number };
+  items: UnusedProductRow[];
+}
+
+export interface RetiredProductRow {
+  item: string;
+  item_name: string;
+  type: "Chemical" | "Foliar";
+  retired_on: string | null;
+  reason: string | null;
+}
+
+/** What would be retired (dry run). Nothing changes. */
+export function reviewUnusedProducts(days = 365, skipInStock = true): Promise<UnusedProductsReview> {
+  return call<UnusedProductsReview>(`${RETIRE}.retire_unused_products`, {
+    dry_run: 1,
+    days,
+    skip_in_stock: skipInStock ? 1 : 0,
+  });
+}
+
+/** Retire the reviewed products (or the ticked subset). */
+export function applyRetireUnusedProducts(
+  days = 365,
+  skipInStock = true,
+  items?: string[],
+): Promise<UnusedProductsReview> {
+  return call<UnusedProductsReview>(`${RETIRE}.retire_unused_products`, {
+    dry_run: 0,
+    days,
+    skip_in_stock: skipInStock ? 1 : 0,
+    ...(items ? { items: JSON.stringify(items) } : {}),
+  });
+}
+
+export function fetchRetiredProducts(query = ""): Promise<RetiredProductRow[]> {
+  return call<RetiredProductRow[]>(`${RETIRE}.list_retired_products`, { query });
+}
+
+export function restoreProducts(items: string[]): Promise<{ restored: number }> {
+  return call<{ restored: number }>(`${RETIRE}.restore_product`, { items: JSON.stringify(items) });
 }

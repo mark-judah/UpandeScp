@@ -56,7 +56,7 @@ const PAGE_SIZE = 30;
 
 type KindFilter = "" | ChemicalKind;
 
-export function ChemicalsTab() {
+export function ChemicalsTab({ reloadKey = 0 }: { reloadKey?: number } = {}) {
   const [query, setQuery] = useState("");
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>("");
@@ -122,6 +122,12 @@ export function ChemicalsTab() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, onlyEnabled, kindFilter]);
+
+  // The page retired or restored products: show the list as it now is.
+  useEffect(() => {
+    if (reloadKey) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
 
   // Page change.
   useEffect(() => {
@@ -271,7 +277,7 @@ export function ChemicalsTab() {
                 {(data?.items || []).map((r) => (
                   <TableRow
                     key={r.item_code}
-                    className={r.enabled ? "" : "opacity-60"}
+                    className={r.enabled && !r.retired ? "" : "opacity-60"}
                   >
                     <TableCell className="text-center">
                       <div className="inline-flex items-center justify-center">
@@ -292,6 +298,7 @@ export function ChemicalsTab() {
                           <div className="text-[0.65rem] text-muted-foreground font-mono tabular-nums truncate">
                             #{r.item_code} · {r.item_group}
                             {r.stock_uom ? ` · ${r.stock_uom}` : ""}
+                            {r.retired ? " · Retired" : ""}
                           </div>
                         </div>
                       </div>

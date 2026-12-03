@@ -159,6 +159,9 @@ const Supervisors = lazy(() =>
 const Scouts = lazy(() =>
   import("@/pages/Scouts").then((m) => ({ default: m.Scouts })),
 );
+const Chemicals = lazy(() =>
+  import("@/pages/Chemicals").then((m) => ({ default: m.Chemicals })),
+);
 const Biologicals = lazy(() =>
   import("@/pages/Biologicals").then((m) => ({ default: m.Biologicals })),
 );
@@ -223,6 +226,7 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/Supervisors"),
   () => import("@/pages/Coverage"),
   () => import("@/pages/DewPoint"),
+  () => import("@/pages/Chemicals"),
   () => import("@/pages/Biologicals"),
   () => import("@/pages/BiologicalApplicators"),
   // Last: only IT staff ever open it.
@@ -358,6 +362,8 @@ function renderView(crop: string, view: View): ReactNode {
       return <Procurement initialCrop={cropName} />;
     case "postponements":
       return <Postponements />;
+    case "chemicals":
+      return <Chemicals initialCrop={cropName} />;
     case "biologicals":
       return <Biologicals initialCrop={cropName} />;
     case "reentry":

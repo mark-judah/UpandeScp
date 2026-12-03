@@ -153,6 +153,38 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
   });
 });
 
+describe("Chemicals page", () => {
+  beforeEach(() => clearRoles());
+  afterEach(() => clearRoles());
+
+  it("is under Crop Protection on every crop for a general manager", () => {
+    for (const crop of ["rose", "avocado", "coffee", "potato"]) {
+      withRoles(["SCP General Manager"]);
+      const r = renderSidebar(crop);
+      const link = screen.getByText("Chemicals").closest("a, button");
+      expect(link).not.toBeNull();
+      r.unmount();
+    }
+  });
+
+  it("is hidden from the roles that could not open the old Settings tab", () => {
+    for (const roles of [["SCP Spray Plan Creator"], ["SCP Spray Plan Approver"], ["SCP Chemical Store Keeper"]]) {
+      withRoles(roles);
+      const r = renderSidebar("rose");
+      expect(screen.queryByText("Chemicals")).toBeNull();
+      r.unmount();
+    }
+  });
+
+  it("sits above the Settings links, not among them", () => {
+    withRoles(["SCP General Manager", "System Manager"]);
+    const { container } = renderSidebar("rose");
+    const links = Array.from(container.querySelectorAll("a, button")).map((el) => el.textContent?.trim() ?? "");
+    expect(links.indexOf("Chemicals")).toBeGreaterThan(-1);
+    expect(links.indexOf("Chemicals")).toBeLessThan(links.indexOf("Settings"));
+  });
+});
+
 describe("Settings sits at the very bottom", () => {
   beforeEach(() => clearRoles());
   afterEach(() => clearRoles());

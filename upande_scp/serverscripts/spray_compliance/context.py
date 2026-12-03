@@ -121,6 +121,7 @@ def load_predators(greenhouse, now, days) -> list[dict]:
 	                       {"gh": greenhouse, "cut": cut, "now": now}, as_dict=True):
 		out.append({"predator": r.predator, "stage": r.stage or "", "qty": float(r.qty or 0),
 		            "when": str(r.when)[:19], "source": "released"})
+	out += load_requested_biologicals(greenhouse, cut, now)
 	for r in frappe.db.sql("""select p.predator, p.stage, p.count qty,
 	                                 timestamp(s.date_of_capture, ifnull(s.time_of_capture, '00:00:00')) `when`
 	                          from `tabPredators Scouting Entry` p join `tabScouting Entry` s on s.name = p.parent
@@ -130,6 +131,28 @@ def load_predators(greenhouse, now, days) -> list[dict]:
 	                       {"gh": greenhouse, "cut": cut, "now": now}, as_dict=True):
 		out.append({"predator": r.predator, "stage": r.stage or "", "qty": float(r.qty or 0),
 		            "when": str(r.when)[:19], "source": "seen in scouting"})
+	return out
+
+
+def load_requested_biologicals(greenhouse, cut, now) -> list[dict]:
+	"""Biologicals asked for or on their way into `greenhouse` that are not yet a Biological Release:
+	requests awaiting approval, and transferred duties still Scheduled, planned within the window.
+	A spray after them would meet the predators, so it is judged as if they were there."""
+	out = []
+	if not frappe.db.table_exists("Biological Request"):
+		return out
+	args = {"gh": greenhouse, "a": get_datetime(cut).date(), "b": get_datetime(now).date()}
+	for r in frappe.db.sql("""select i.predator, i.stage, i.quantity qty, r.planned_date `when`
+	                          from `tabBiological Request Item` i join `tabBiological Request` r on r.name = i.parent
+	                          where r.greenhouse=%(gh)s and r.status in ('Pending Approval', 'Approved')
+	                            and r.planned_date between %(a)s and %(b)s""", args, as_dict=True):
+		out.append({"predator": r.predator, "stage": r.stage or "", "qty": float(r.qty or 0),
+		            "when": f"{r.when} 00:00:00", "source": "requested"})
+	for r in frappe.db.sql("""select predator, stage, quantity qty, planned_date `when` from `tabBiological Duty`
+	                          where greenhouse=%(gh)s and status='Scheduled' and planned_date between %(a)s and %(b)s""",
+	                       args, as_dict=True):
+		out.append({"predator": r.predator, "stage": r.stage or "", "qty": float(r.qty or 0),
+		            "when": f"{r.when} 00:00:00", "source": "scheduled for release"})
 	return out
 
 

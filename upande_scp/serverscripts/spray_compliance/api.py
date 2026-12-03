@@ -76,13 +76,14 @@ def suggest_mix(targets, greenhouses, source_warehouse, crop=None, when=None, cu
 
 
 @frappe.whitelist()
-def mix_ingredients(rows, area=None):
+def mix_ingredients(rows, area=None, greenhouse=None, when=None, exclude_wo=None):
 	"""Active ingredients (MoA group, concentration) of each row's product and how much of
-	each this plan uses. rows = [{item_code, qty, uom}] with qty as the floor plan has it."""
+	each this plan uses. rows = [{item_code, qty, uom}] with qty as the floor plan has it.
+	With `greenhouse`, each ingredient also carries `ytd`: used there so far this year."""
 	import json
 	from .active_ingredients import mix_ingredients as _mi
 	rows = json.loads(rows) if isinstance(rows, str) else (rows or [])
-	return _mi(rows, area)
+	return _mi(rows, area, greenhouse or None, when or None, exclude_wo or None)
 
 
 @frappe.whitelist()

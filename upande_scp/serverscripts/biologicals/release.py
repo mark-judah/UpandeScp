@@ -4,6 +4,10 @@ Submitting posts a Material Issue from the farm's chemical store (Farm.custom_ch
 else the name convention in `common.stores`), booked to the greenhouse's cost centre. A
 zero-valued item or batch is never issued: no `allow_zero_valuation_rate`, a fix-it message
 instead. The mobile app calls `release_biological`, offline too (client-id dedupe).
+
+A release can also be the issue of a Biological Duty (`duties.py`): then `store` is the
+greenhouse or block warehouse the request was transferred into, and `released_by` is the
+applicator who scanned the duty's QR.
 """
 
 from __future__ import annotations
@@ -113,8 +117,14 @@ class BiologicalRelease(Document):
 
 	def on_submit(self):
 		self.db_set("stock_entry", self._post_issue(), update_modified=False)
+		if self.duty:
+			from upande_scp.serverscripts.biologicals import duties
+			duties.mark_issued(self)
 
 	def on_cancel(self):
+		if self.duty:
+			from upande_scp.serverscripts.biologicals import duties
+			duties.mark_scheduled(self)
 		if self.stock_entry:
 			se = frappe.get_doc("Stock Entry", self.stock_entry)
 			if se.docstatus == 1:

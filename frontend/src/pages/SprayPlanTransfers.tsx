@@ -75,6 +75,7 @@ import {
 } from "@/lib/store-keeper-api";
 import { PlannedChemicalsPanel } from "@/components/PlannedChemicalsPanel";
 import { cn } from "@/lib/utils";
+import { Pager, pageSlice } from "@/components/Pager";
 
 import { errorText } from "@/lib/errors";
 
@@ -86,6 +87,8 @@ function fmt(n: number): string {
  *  when the ledger is busy; thirty in one request ran past the server's timeout
  *  and lost all of them. Five keeps every request well inside it. */
 const SUBMIT_CHUNK = 5;
+/** Drafts shown per page; selection and select-all still span every draft. */
+const TRANSFERS_PAGE_SIZE = 25;
 
 export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {}) {
   const [rows, setRows] = useState<TransferRow[]>([]);
@@ -277,6 +280,15 @@ export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {
     if (!places.farms.length) return rows;
     return rows.filter((r) => places.farms.includes(r.farm || ""));
   }, [rows, places]);
+
+  // The list is already in memory (selection, select-all and the stock gate all
+  // work across every draft), so it is paged for display only.
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [places, fromDate, toDate]);
+  const pageRows = useMemo(
+    () => pageSlice(visibleRows, page, TRANSFERS_PAGE_SIZE),
+    [visibleRows, page],
+  );
 
   const allSelectedHere = useMemo(
     () =>
@@ -802,7 +814,7 @@ export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((r) => {
+                  {pageRows.map((r) => {
                     const isSel = selected.has(r.name);
                     const isOpen = expanded.has(r.name);
                     // Read straight off the row the server just sent. Nothing
@@ -990,6 +1002,14 @@ export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {
                 </tbody>
               </table>
             </div>
+            <Pager
+              page={page}
+              pageSize={TRANSFERS_PAGE_SIZE}
+              total={visibleRows.length}
+              onPage={setPage}
+              loading={loading}
+              noun="drafts"
+            />
           </CardContent>
         </Card>
 

@@ -38,11 +38,19 @@ import { LoadProgress, TableRowsSkeleton, TextSkeleton } from "@/components/Load
 import { Table, TableBody } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BudgetView } from "@/components/finance/BudgetView";
+import { ChemicalsMatrix } from "@/components/finance/ChemicalsMatrix";
+import { UnaccountedTransfers } from "@/components/finance/UnaccountedTransfers";
+import { Pager, pageSlice } from "@/components/Pager";
+import { NONE_KEY } from "@/lib/finance-api";
 import { ymd } from "@/lib/utils";
 
 /** "target": stock leaving the store, by greenhouse and pest (the per-target
- *  breakdown). "budget": the ledger per farm against its ERPNext Budget (B7). */
-type FinanceView = "target" | "budget";
+ *  breakdown). "chemicals": item x greenhouse matrix with an Unaccounted
+ *  column. "budget": the ledger per farm against its ERPNext Budget (B7). */
+type FinanceView = "target" | "chemicals" | "budget";
+
+/** Rows per page in the unattributed roll-ups. */
+const UNATTR_PAGE_SIZE = 15;
 
 function monthStart(): string {
   const d = new Date();
@@ -62,7 +70,10 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // how the unattributed spend is broken down: by Material Request, by who issued it, or line by line
-  const [unattrBy, setUnattrBy] = useState<"request" | "issuer" | "detail">("request");
+  const [unattrBy, setUnattrBy] = useState<"request" | "issuer" | "detail" | "transfers">("request");
+  const [unattrPage, setUnattrPage] = useState(1);
+  // narrows the Transfers list to one material request or one issuer (drill-down from the roll-ups)
+  const [transferFilter, setTransferFilter] = useState<{ materialRequest?: string; issuedBy?: string }>({});
 
   useEffect(() => {
     if (view !== "target") return;
@@ -77,6 +88,9 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
       alive = false;
     };
   }, [from, to, initialCrop, view]);
+
+  // A fresh report or another breakdown starts at its first page.
+  useEffect(() => setUnattrPage(1), [data, unattrBy]);
 
   // First load: the note, the totals' labels and the tables' headings are
   // drawn and only the figures pend. A date change keeps the old report up.
@@ -137,6 +151,8 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
           eyebrow={
             view === "budget" ? (
               <>Chemical &amp; foliar expense by farm · ledger against budget</>
+            ) : view === "chemicals" ? (
+              <>Chemical &amp; foliar spend by product and greenhouse · and what is unaccounted</>
             ) : (
               <>Chemical &amp; foliar spend by greenhouse and target · all product consumed</>
             )
@@ -146,6 +162,7 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
             <Tabs value={view} onValueChange={(v) => setView(v as FinanceView)}>
               <TabsList>
                 <TabsTrigger value="target">By target</TabsTrigger>
+                <TabsTrigger value="chemicals">Chemicals</TabsTrigger>
                 <TabsTrigger value="budget">Budget</TabsTrigger>
               </TabsList>
             </Tabs>
@@ -168,6 +185,10 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
         {view === "budget" ? (
           <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
             <BudgetView from={from} to={to} crop={initialCrop} />
+          </div>
+        ) : view === "chemicals" ? (
+          <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+            <ChemicalsMatrix from={from} to={to} crop={initialCrop} />
           </div>
         ) : (
         <div
@@ -451,13 +472,14 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                           <TabsTrigger value="request">By material request</TabsTrigger>
                           <TabsTrigger value="issuer">By who issued</TabsTrigger>
                           <TabsTrigger value="detail">Detail</TabsTrigger>
+                          <TabsTrigger value="transfers">Transfers</TabsTrigger>
                         </TabsList>
                       </Tabs>
                     ) : null}
                   </CardHeader>
                   <CardContent className="min-w-0 p-0">
                     <div className="overflow-x-auto">
-                    {unattrBy === "request" && data.unattributed_by_mr ? (
+                    {unattrBy === "transfers" && data.unattributed_by_mr ? null : unattrBy === "request" && data.unattributed_by_mr ? (
                       <table className="w-full text-sm border-collapse">
                         <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
                           <tr>
@@ -468,8 +490,16 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.unattributed_by_mr.map((m) => (
-                            <tr key={m.material_request || "-"} className="border-b last:border-0">
+                          {pageSlice(data.unattributed_by_mr, unattrPage, UNATTR_PAGE_SIZE).map((m) => (
+                            <tr
+                              key={m.material_request || "-"}
+                              className="border-b last:border-0 cursor-pointer hover:bg-muted/40"
+                              title="Show this request's transfers"
+                              onClick={() => {
+                                setTransferFilter({ materialRequest: m.material_request || NONE_KEY });
+                                setUnattrBy("transfers");
+                              }}
+                            >
                               <td className="px-3 py-2 font-medium">
                                 {m.material_request || <span className="text-muted-foreground">No material request</span>}
                               </td>
@@ -490,8 +520,16 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.unattributed_by_issuer.map((m) => (
-                            <tr key={m.issued_by || "-"} className="border-b last:border-0">
+                          {pageSlice(data.unattributed_by_issuer, unattrPage, UNATTR_PAGE_SIZE).map((m) => (
+                            <tr
+                              key={m.issued_by || "-"}
+                              className="border-b last:border-0 cursor-pointer hover:bg-muted/40"
+                              title="Show this person's transfers"
+                              onClick={() => {
+                                setTransferFilter({ issuedBy: m.issued_by || NONE_KEY });
+                                setUnattrBy("transfers");
+                              }}
+                            >
                               <td className="px-3 py-2 font-medium">{m.issued_by_name || m.issued_by || "—"}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{m.stock_entries}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{money(m.value)}</td>
@@ -512,7 +550,7 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.unattributed.map((u) => (
+                          {pageSlice(data.unattributed, unattrPage, UNATTR_PAGE_SIZE).map((u) => (
                             <tr
                               key={`${u.farm}-${u.cost_center}-${u.kind}-${u.material_request || ""}-${u.issued_by || ""}`}
                               className="border-b last:border-0"
@@ -533,8 +571,35 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                       </table>
                     )}
                     </div>
+                    {unattrBy !== "transfers" && (
+                      <Pager
+                        page={unattrPage}
+                        pageSize={UNATTR_PAGE_SIZE}
+                        total={
+                          unattrBy === "request"
+                            ? data.unattributed_by_mr?.length ?? data.unattributed.length
+                            : unattrBy === "issuer"
+                              ? data.unattributed_by_issuer?.length ?? data.unattributed.length
+                              : data.unattributed.length
+                        }
+                        onPage={setUnattrPage}
+                        noun={unattrBy === "request" ? "requests" : unattrBy === "issuer" ? "issuers" : "rows"}
+                      />
+                    )}
                   </CardContent>
                 </Card>
+              )}
+
+              {unattrBy === "transfers" && !!data.unattributed.length && (
+                <UnaccountedTransfers
+                  from={from}
+                  to={to}
+                  crop={initialCrop}
+                  currency={data.currency}
+                  materialRequest={transferFilter.materialRequest}
+                  issuedBy={transferFilter.issuedBy}
+                  onClearFilter={() => setTransferFilter({})}
+                />
               )}
 
               {!!data.untargeted_items.length && (

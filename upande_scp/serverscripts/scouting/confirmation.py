@@ -251,7 +251,7 @@ def _assert_manager():
         frappe.throw(_("Only a manager can verify a confirmation."), frappe.PermissionError)
 
 
-@frappe.whitelist(methods=["GET"])
+@frappe.whitelist()
 def get_confirmations_for_review(status=AWAITING):
     """Assignments for the Confirmations page, with photos, ticked features and notes."""
     _assert_manager()
@@ -275,7 +275,9 @@ def get_confirmations_for_review(status=AWAITING):
             for f in pc.features
         ]
         out.append(row)
+    # Returned (the web app reads `message`) and mirrored in `data`.
     frappe.response["data"] = out
+    return out
 
 
 @frappe.whitelist(methods=["POST"])

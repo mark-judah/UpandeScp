@@ -39,6 +39,9 @@ const Observations = lazy(() =>
 const TrapsMap = lazy(() =>
   import("@/pages/TrapsMap").then((m) => ({ default: m.TrapsMap })),
 );
+const Confirmations = lazy(() =>
+  import("@/pages/Confirmations").then((m) => ({ default: m.Confirmations })),
+);
 const Gallery = lazy(() =>
   import("@/pages/Gallery").then((m) => ({ default: m.Gallery })),
 );
@@ -292,6 +295,8 @@ function renderView(crop: string, view: View): ReactNode {
       );
     case "gallery":
       return <Gallery initialCrop={cropName} />;
+    case "confirmations":
+      return <Confirmations />;
     case "scouting-map":
       return crop === "rose" ? (
         <RoseScouting />

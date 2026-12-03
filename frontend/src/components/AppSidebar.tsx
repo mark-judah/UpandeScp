@@ -18,6 +18,7 @@ import {
   Gauge,
   Smartphone,
   History,
+  BadgeCheck,
   Images,
   Layers,
   LayoutDashboard,
@@ -231,6 +232,15 @@ export const STANDARD_SCOUTING_ITEMS: NavItem[] = [
   { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
   { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
   { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
+  // Finds a scout checked, awaiting a manager's verdict. The roles the server's
+  // confirmation.MANAGER_ROLES admits.
+  {
+    kind: "view",
+    view: "confirmations",
+    label: "Confirmations",
+    icon: BadgeCheck,
+    requireRoles: ["SCP General Manager", "SCP Farm Manager", "SCP Spray Plan Creator", "System Manager", "Administrator"],
+  },
 ];
 /** The views every crop's rail carries (for tests and for anything that must agree with the rail). */
 export const STANDARD_SCOUTING_VIEWS: View[] = [...STANDARD_OVERVIEW_ITEMS, ...STANDARD_SCOUTING_ITEMS].flatMap(

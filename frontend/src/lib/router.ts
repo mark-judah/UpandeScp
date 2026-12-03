@@ -20,6 +20,7 @@ export type View =
   | "traps"
   | "heatmaps"
   | "gallery"
+  | "confirmations"
   | "scouting-map"
   | "spraying"
   | "varieties"
@@ -63,6 +64,7 @@ const KNOWN_VIEWS: ReadonlySet<View> = new Set<View>([
   "traps",
   "heatmaps",
   "gallery",
+  "confirmations",
   "scouting-map",
   "spraying",
   "varieties",

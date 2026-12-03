@@ -530,6 +530,7 @@ def list_chemicals(
         r["kind"] = _kind_of(r.get("item_group") or "")
         # The Chemical/Foliar sidecar is authoritative for chemical metadata.
         sidecar = get_chemical(code) or get_foliar(code)
+        r["retired"] = int(sidecar.get("retired") or 0) if sidecar else 0
         r["custom_type"] = sidecar.type if sidecar else None
         r["custom_toxicity"] = sidecar.toxicity if sidecar else None
         r["custom_lower_rate_limit"] = sidecar.default_lower_rate_limit if sidecar else 0

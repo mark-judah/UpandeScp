@@ -10,6 +10,9 @@
   "product_name",
   "category",
   "disabled",
+  "retired",
+  "retired_on",
+  "retired_reason",
   "type",
   "classification_section",
   "active_ingredients",
@@ -73,6 +76,28 @@
    "default": "0",
    "in_standard_filter": 1,
    "description": "Set automatically when the Item leaves every configured chemical/foliar Item Group. The record and its rates are kept so existing BOMs, spray plans and QR labels still resolve."
+  },
+  {
+   "fieldname": "retired",
+   "fieldtype": "Check",
+   "label": "Retired",
+   "default": "0",
+   "in_standard_filter": 1,
+   "description": "Moved out of the spray products because it is not used on any farm. Hidden from the Application Plan product pickers; the record, rates, stock and every past plan are kept. Restore it from the Chemicals page."
+  },
+  {
+   "fieldname": "retired_on",
+   "fieldtype": "Date",
+   "label": "Retired on",
+   "read_only": 1,
+   "depends_on": "retired"
+  },
+  {
+   "fieldname": "retired_reason",
+   "fieldtype": "Small Text",
+   "label": "Retired because",
+   "read_only": 1,
+   "depends_on": "retired"
   },
   {
    "fieldname": "type",

@@ -73,6 +73,7 @@ VIEW_CAPABILITY = {
 	"sprayers": "personnel",
 	"supervisors": "personnel",
 	"teams": "personnel",
+	"chemicals": "spraying",
 	"biologicals": "biologicals",
 	"biological-applicators": "biologicals",
 }

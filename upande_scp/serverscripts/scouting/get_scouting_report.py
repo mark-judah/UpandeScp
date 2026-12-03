@@ -18,6 +18,7 @@ from upande_scp.serverscripts.scouting.scouting_metrics import bed_active_filter
 from upande_scp.serverscripts.common.crop_protection import (
     is_foliar_group,
     product_groups,
+    retired_item_codes,
 )
 
 
@@ -26,12 +27,16 @@ _BED_NUM_RE = re.compile(r"Bed\s+(\d+)", re.IGNORECASE)
 
 def _cached_bom_items():
     def _build():
-        rows = frappe.db.get_list(
-            "Item",
-            filters={"item_group": ["in", list(product_groups())], "disabled": 0},
-            fields=["item_name", "item_group"],
-            limit_page_length=0,
-        )
+        retired = retired_item_codes()
+        rows = [
+            r for r in frappe.db.get_list(
+                "Item",
+                filters={"item_group": ["in", list(product_groups())], "disabled": 0},
+                fields=["name", "item_name", "item_group"],
+                limit_page_length=0,
+            )
+            if r.name not in retired
+        ]
         chemicals = set()
         fertilizers = set()
         type_map = {}

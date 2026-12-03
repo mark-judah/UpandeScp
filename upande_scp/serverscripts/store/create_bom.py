@@ -8,6 +8,7 @@ from upande_scp.serverscripts.common.crop_protection import (
     get_product_rate,
     is_foliar_group,
     product_groups,
+    retired_item_codes,
 )
 from upande_scp.serverscripts.common.tank_mix import (
     resolve_company,
@@ -295,11 +296,15 @@ def get_chemical_rate_limits():
     can use ``in``-checks rather than special-casing zero values. The
     extra label is purely a convenience so the toast messages don't have
     to round-trip item_code → item_name."""
-    rows = frappe.get_all(
-        "Item",
-        filters={"item_group": ["in", list(product_groups("chemical"))], "disabled": 0},
-        fields=["name", "item_name"],
-    )
+    retired = retired_item_codes()
+    rows = [
+        r for r in frappe.get_all(
+            "Item",
+            filters={"item_group": ["in", list(product_groups("chemical"))], "disabled": 0},
+            fields=["name", "item_name"],
+        )
+        if r.name not in retired
+    ]
     out = {}
     for r in rows:
         _lower, _upper = get_product_rate(r.name)
@@ -318,12 +323,17 @@ def get_chemical_rate_limits():
 @frappe.whitelist()
 def getAllChemicals():
     # Fetch both chemicals and fertilizers in one query
-    items = frappe.get_all(
-        "Item",
-        filters={"item_group": ["in", list(product_groups())], "disabled": 0},
-        fields=["name", "item_name", "stock_uom", "item_group"],
-        order_by="item_name",
-    )
+    # Retired products (unused on every farm) are not offered for new plans.
+    retired = retired_item_codes()
+    items = [
+        i for i in frappe.get_all(
+            "Item",
+            filters={"item_group": ["in", list(product_groups())], "disabled": 0},
+            fields=["name", "item_name", "stock_uom", "item_group"],
+            order_by="item_name",
+        )
+        if i.name not in retired
+    ]
 
     chemical_names = []
     fertilizer_names = []

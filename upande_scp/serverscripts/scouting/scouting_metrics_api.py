@@ -570,6 +570,7 @@ def list_chemical_items(q=None, limit=50):
         is_foliar_group,
         item_uom_options,
         product_groups,
+        retired_item_codes,
     )
 
     groups = product_groups()
@@ -584,9 +585,11 @@ def list_chemical_items(q=None, limit=50):
     ]
     # A pest-control product with no registered target is never offered, so
     # it is filtered here rather than fetched and hidden by the page.
-    untargeted = untargeted_items()
+    # A retired product (unused on every farm) is not offered either; it still
+    # resolves on the plans and reports that already name it.
+    untargeted = set(untargeted_items() or []) | retired_item_codes()
     if untargeted:
-        filters.append(["Item", "name", "not in", untargeted])
+        filters.append(["Item", "name", "not in", list(untargeted)])
     # Match the search term against the name OR the code — operators work from
     # both. `or_filters` becomes a single parenthesised OR block ANDed with
     # `filters`, so the item-group restriction still bounds the result set.

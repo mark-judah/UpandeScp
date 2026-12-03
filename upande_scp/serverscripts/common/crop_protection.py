@@ -274,6 +274,16 @@ def harvest_after(ended_at, phi_days):
 	return get_datetime(ended_at) + timedelta(days=flt(phi_days))
 
 
+def retired_item_codes():
+	"""Item codes whose Spray Product is retired (unused on every farm).
+
+	Retired products stay resolvable by item code, exactly like disabled ones: past
+	plans, BOMs, labels and reports keep their rates. They are only left out of the
+	places a product is *offered* (the Application Plan pickers).
+	"""
+	return set(frappe.get_all(PRODUCT, filters={"retired": 1}, pluck="item", limit_page_length=0))
+
+
 def crop_protection_item_codes(kind=None):
 	"""Item codes under the configured chemical/foliar groups.
 
@@ -297,6 +307,7 @@ def crop_protection_item_codes(kind=None):
 			limit_page_length=0,
 		)
 	)
+	disabled |= retired_item_codes()
 	return [c for c in codes if c not in disabled]
 
 

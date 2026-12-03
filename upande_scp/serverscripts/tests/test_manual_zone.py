@@ -115,6 +115,7 @@ class _FakeDoc:
     def __init__(self, doctype):
         self.doctype = doctype
         self.name = f"{doctype}-1"
+        self.flags = types.SimpleNamespace()
         _FakeDoc.created.append(self)
 
     def insert(self, *a, **k):
@@ -141,6 +142,7 @@ def _run(payload, mode, *, geo_zone=None, zone_bed=BED, distance=None):
             mock.patch.object(ce.frappe.db, "commit"), \
             mock.patch.object(ce.frappe.db, "rollback"), \
             mock.patch.object(ce.greenhouse_alias, "apply_to_batch", side_effect=lambda d: d), \
+            mock.patch.object(ce.confirmation, "matching_finds", return_value=[]), \
             mock.patch.object(ce, "clamp_future_capture", side_effect=lambda d, t: (d, t, False)), \
             mock.patch.object(ce, "_is_duplicate_by_client_id", return_value=None), \
             mock.patch.object(ce, "_is_duplicate_by_time_window", return_value=False), \

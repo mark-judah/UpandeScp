@@ -2,7 +2,7 @@ import frappe
 
 from upande_scp.serverscripts.mobile import greenhouse_alias
 from datetime import datetime, timedelta
-from upande_scp.serverscripts.scouting import zone_source
+from upande_scp.serverscripts.scouting import confirmation, zone_source
 from .geo_utils import (
     get_distance_to_zone,
     get_zone_from_coordinates,
@@ -359,7 +359,12 @@ def createScoutingEntry():
 
                 # A trap count is tied to the trap, which has its own fixed
                 # position: the scout's GPS adds nothing and must not cost the count.
-                is_trap_only = bool(entry_data.get("trap_scouting_entry")) and not bed and not is_block_flow
+                # A trap submission may carry only predator rows (an empty
+                # trap_scouting_entry beside them): still a trap, still no GPS.
+                is_trap_only = (
+                    bool(entry_data.get("trap_scouting_entry"))
+                    or ("trap_scouting_entry" in entry_data and bool(entry_data.get("predators_scouting_entry")))
+                ) and not bed and not is_block_flow
 
                 if not latitude or not longitude:
                     if not selected_zone and not is_trap_only:
@@ -558,10 +563,21 @@ def createScoutingEntry():
                 scout_metadata_doc.client_id = client_id or None
                 scout_metadata_doc.app = app or None
 
+                # Submittable: an entry with no find that needs confirming is final
+                # at once (inserted as submitted, so its children are written once).
+                # One with such a find stays a draft and gets a confirmation
+                # assignment per find; the entry is submitted when those are decided.
+                finds = confirmation.matching_finds(scout_doc)
+                if not finds:
+                    scout_doc.docstatus = 1
+                    scout_doc.flags.ignore_permissions = True
+
                 scout_doc.insert()
 
                 scout_metadata_doc.scouting_entry = scout_doc.name
                 scout_metadata_doc.insert()
+
+                confirmations = confirmation.create_for_entry(scout_doc, finds) if finds else []
 
                 result = {
                     "status": "success",
@@ -581,6 +597,10 @@ def createScoutingEntry():
                     # What the server settled on for a block entry sent without a row.
                     "triad": scout_doc.triad if is_block_flow else None,
                     "row": scout_doc.row if is_block_flow else None,
+                    # The confirmation duty this entry created, so the phone can
+                    # ask for the photo and the lab check; null when none.
+                    "confirmation": confirmations[0] if confirmations else None,
+                    "confirmations": confirmations,
                 }
 
                 if requires_review:

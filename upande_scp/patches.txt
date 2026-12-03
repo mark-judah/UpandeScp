@@ -89,3 +89,5 @@ upande_scp.patches.v1_0.start_batch_claims
 upande_scp.patches.v1_0.create_scp_ceo_role
 # Drop the temporary Material Request requester field added on live before the finance fix (marker-guarded).
 upande_scp.patches.v1_0.remove_temporary_mr_requester_field
+# Scouting Entry becomes submittable; create the Pest Confirmation workflow (existing rows stay drafts).
+upande_scp.patches.v1_0.create_pest_confirmation_workflow

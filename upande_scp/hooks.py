@@ -372,6 +372,10 @@ doc_events = {
             "upande_scp.serverscripts.scouting.cumulative_per_ha.on_scouting_entry",
         ],
     },
+    # A decided pest confirmation completes (submits) its Scouting Entry.
+    "Pest Confirmation": {
+        "on_update": "upande_scp.serverscripts.scouting.confirmation.on_assignment_update",
+    },
     "Pests Scouting Entry": _SCP_SCOUTING_EVENTS,
     "Diseases Scouting Entry": _SCP_SCOUTING_EVENTS,
     "Trap Scouting Entry": _SCP_SCOUTING_EVENTS,
@@ -444,6 +448,11 @@ scheduler_events = {
         # (defaults = the old crons, EAT) and sends what is due, once.
         "*/15 * * * *": [
             "upande_scp.serverscripts.reports.schedule.dispatch"
+        ],
+        # Manager emails with the pest/disease photos scouts took on general
+        # observations (one per entry, pest and stage, after the photos settle).
+        "*/5 * * * *": [
+            "upande_scp.serverscripts.scouting.pest_mail.notify_observation_photos"
         ],
         # Keep the dashboard aggregates warm. The invalidation stamp bumps at
         # most once per DASH_AGG_BUMP_DEBOUNCE (20 min); running every 10 min

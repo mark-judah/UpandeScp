@@ -212,15 +212,19 @@ export interface MixIngredient {
   amount: number | null;
   amount_unit: "g" | "CFU" | "OB" | null;
   per_ha: number | null;
+  /** Used in this greenhouse since 1 January by approved sprays; null when none, absent without a greenhouse. */
+  ytd?: { amount: number; unit: "g" | "CFU" | "OB" | null; sprays: number; unknown: number } | null;
 }
 export type MixIngredients = Record<string, { ingredients: MixIngredient[] }>;
 
 export function mixIngredients(
   rows: Array<{ item_code: string; qty: number; uom?: string }>,
   area?: number,
+  year?: { greenhouse?: string; when?: string; excludeWo?: string },
 ): Promise<MixIngredients> {
   return call<MixIngredients>(`${M}.mix_ingredients`, {
     rows: JSON.stringify(rows), area: area && area > 0 ? String(area) : "",
+    greenhouse: year?.greenhouse ?? "", when: year?.when ?? "", exclude_wo: year?.excludeWo ?? "",
   });
 }
 

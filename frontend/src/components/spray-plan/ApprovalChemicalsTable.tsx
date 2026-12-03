@@ -20,6 +20,7 @@ import {
 import { overrideSprayPlan, type OverrideInput } from "@/lib/spray-compliance-api";
 import { SprayCheckCard } from "@/components/spray-plan/SprayCheckCard";
 import { OverrideDialog } from "@/components/spray-plan/OverrideDialog";
+import { ActiveIngredients } from "@/components/spray-plan/ActiveIngredients";
 import { Bar } from "@/components/Loading";
 
 import { errorText } from "@/lib/errors";
@@ -172,6 +173,7 @@ export function ApprovalChemicalsTable({ woName }: Props) {
               <td className="py-1.5 align-top">
                 <div className="font-medium">{c.item_name || c.item_code}</div>
                 <div className="text-[0.6rem] text-muted-foreground font-mono">{c.item_code}</div>
+                <ActiveIngredients items={c.ingredients} />
               </td>
               <td className="align-top">
                 <div className="flex flex-wrap gap-1">

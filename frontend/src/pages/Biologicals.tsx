@@ -13,6 +13,7 @@ import { useCropFarms } from "@/hooks/use-crop-farms";
 import { EMPTY_PLACE_SET, placeSetParams, type PlaceSet } from "@/lib/places";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { PageHeader } from "@/components/PageHeader";
+import { PredatorProfileTab } from "@/components/biologicals/PredatorProfile";
 import { LoadProgress, TableRowsSkeleton } from "@/components/Loading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -24,7 +25,7 @@ import {
 import { errorText } from "@/lib/errors";
 import { ymd } from "@/lib/utils";
 
-type TabKey = "releases" | "mortality";
+type TabKey = "releases" | "mortality" | "predators";
 
 function lastNinetyDays() {
   const to = new Date();
@@ -82,22 +83,27 @@ export function Biologicals({ initialCrop }: { initialCrop?: string } = {}) {
             <TabsList>
               <TabsTrigger value="releases">Releases</TabsTrigger>
               <TabsTrigger value="mortality">Expected mortality</TabsTrigger>
+              <TabsTrigger value="predators">Predators</TabsTrigger>
             </TabsList>
           </Tabs>
         }
       >
-        <PlaceMultiPicker farms={farms} crop={crop} label="Biologicals farms and greenhouses" value={places} onChange={setPlaces} disabled={farmsLoading} />
+        {tab !== "predators" && (
+          <PlaceMultiPicker farms={farms} crop={crop} label="Biologicals farms and greenhouses" value={places} onChange={setPlaces} disabled={farmsLoading} />
+        )}
         {tab === "releases" ? (
           <FilterSelect label="Predator" value={predator} onChange={setPredator}
             options={releases?.filters.predators ?? []} allLabel="All predators" />
         ) : null}
-        <DateRangePicker label="Date range" value={{ from, to }} onChange={setRange} />
+        {tab !== "predators" && <DateRangePicker label="Date range" value={{ from, to }} onChange={setRange} />}
       </PageHeader>
       <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
         <LoadProgress active={loading} progress={null} />
         {error ? <div className="text-xs text-[var(--sd-data-red)]">Failed to load: {error}</div> : null}
 
-        {tab === "releases" ? (
+        {tab === "predators" ? (
+          <PredatorProfileTab predators={releases?.filters.predators ?? []} />
+        ) : tab === "releases" ? (
           <>
             <div className="grid gap-3 md:grid-cols-2">
               <Card>

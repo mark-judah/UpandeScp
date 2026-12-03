@@ -79,6 +79,7 @@ import { availableStock, itemNeedsBatch } from "@/lib/stock-availability";
 import { ChemicalPickerRow } from "@/components/spray-plan/ChemicalPickerRow";
 import { SuggestedPill, SuggestedProductsCard } from "@/components/spray-plan/SuggestedProducts";
 import { ActiveIngredients } from "@/components/spray-plan/ActiveIngredients";
+import { BiologicalPlanner } from "@/components/biologicals/BiologicalPlanner";
 import { fmtQty, fromStockQty } from "@/lib/uom";
 import {
   createDraftSprayPlan,
@@ -1017,6 +1018,8 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
   const ingrKey = JSON.stringify([
     chemRows.map((c) => [c.item_code, c.stock_qty, c.stock_uom]),
     area,
+    greenhouse,
+    sprayDate,
   ]);
   useEffect(() => {
     if (!chemRows.length) {
@@ -1028,6 +1031,7 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
       mixIngredients(
         chemRows.map((c) => ({ item_code: c.item_code, qty: Number(c.stock_qty) || 0, uom: c.stock_uom })),
         parseFloat(area) || 0,
+        { greenhouse, when: sprayDate },
       )
         .then((r) => !cancelled && setMixIngr(r))
         .catch(() => !cancelled && setMixIngr({}));
@@ -1874,6 +1878,9 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
           View past plans →
         </a>
       </PageHeader>
+
+      {/* Biologicals: hot-spot suggestions and requests, beside the spray plan. */}
+      <BiologicalPlanner crop={initialCrop} greenhouse={greenhouse} />
 
       {/* ── STEP 1 · DIAGNOSE ────────────────────────────────────── */}
       <section className="px-4 md:px-6 py-4 flex flex-col gap-3">

@@ -162,6 +162,9 @@ const Scouts = lazy(() =>
 const Biologicals = lazy(() =>
   import("@/pages/Biologicals").then((m) => ({ default: m.Biologicals })),
 );
+const BiologicalApplicators = lazy(() =>
+  import("@/pages/BiologicalApplicators").then((m) => ({ default: m.BiologicalApplicators })),
+);
 const DewPoint = lazy(() =>
   import("@/pages/DewPoint").then((m) => ({ default: m.DewPoint })),
 );
@@ -221,6 +224,7 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/Coverage"),
   () => import("@/pages/DewPoint"),
   () => import("@/pages/Biologicals"),
+  () => import("@/pages/BiologicalApplicators"),
   // Last: only IT staff ever open it.
   () => import("@/pages/ITMonitor"),
 ];
@@ -370,6 +374,8 @@ function renderView(crop: string, view: View): ReactNode {
       return <Sprayers initialCrop={cropName} />;
     case "scouts":
       return <Scouts initialCrop={cropName} />;
+    case "biological-applicators":
+      return <BiologicalApplicators initialCrop={cropName} />;
     case "supervisors":
       return <Supervisors initialCrop={cropName} />;
     // Scouting ▸ Dew point: greenhouse sensors, condensation (downy mildew) risk.

@@ -103,6 +103,7 @@
   "cp_groups_section",
   "chemical_item_groups",
   "foliar_item_groups",
+  "biological_item_groups",
   "tank_mix_section",
   "tank_mix_item_group",
   "tank_mix_uom",
@@ -769,6 +770,13 @@
    "fieldname": "foliar_item_groups",
    "fieldtype": "Table MultiSelect",
    "label": "Foliar Item Groups",
+   "options": "Crop Protection Item Group"
+  },
+  {
+   "description": "Item Groups whose items are biologicals (predators). The biological request picks from these, the way spray products come from the chemical groups.",
+   "fieldname": "biological_item_groups",
+   "fieldtype": "Table MultiSelect",
+   "label": "Biological Item Groups",
    "options": "Crop Protection Item Group"
   },
   {

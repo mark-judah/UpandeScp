@@ -74,6 +74,7 @@ VIEW_CAPABILITY = {
 	"supervisors": "personnel",
 	"teams": "personnel",
 	"biologicals": "biologicals",
+	"biological-applicators": "biologicals",
 }
 
 _CACHE_ATTR = "_scp_site_capabilities"

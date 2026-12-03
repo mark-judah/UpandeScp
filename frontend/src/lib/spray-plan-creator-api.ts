@@ -14,7 +14,7 @@
  */
 
 import type { CreatorAlert } from "./scouting-alerts-api";
-import type { CheckResult, OverrideInput, ReviewCompliance } from "@/lib/spray-compliance-api";
+import type { CheckResult, MixIngredient, OverrideInput, ReviewCompliance } from "@/lib/spray-compliance-api";
 import { call } from "./frappe";
 
 // ---------- Bootstrap ----------
@@ -367,6 +367,8 @@ export interface ChemicalReview {
   frac_code: string | null;
   irac_codes?: string[];
   frac_codes?: string[];
+  /** Active ingredients, the amount this plan uses and `ytd` (used in this greenhouse this year). */
+  ingredients?: MixIngredient[];
   resistance_warnings: {
     kind: "irac" | "frac";
     code: string;

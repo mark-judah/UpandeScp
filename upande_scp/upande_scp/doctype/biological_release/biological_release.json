@@ -26,6 +26,8 @@
   "released_by_name",
   "client_id",
   "stock_entry",
+  "request",
+  "duty",
   "notes",
   "amended_from"
  ],
@@ -171,6 +173,23 @@
    "read_only": 1,
    "no_copy": 1,
    "print_hide": 1
+  },
+  {
+   "fieldname": "request",
+   "fieldtype": "Link",
+   "label": "Biological Request",
+   "options": "Biological Request",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "duty",
+   "fieldtype": "Link",
+   "label": "Biological Duty",
+   "options": "Biological Duty",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,

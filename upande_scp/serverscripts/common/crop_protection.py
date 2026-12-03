@@ -55,6 +55,15 @@ def foliar_groups():
 	return [r.item_group for r in (_settings().get("foliar_item_groups") or []) if r.item_group]
 
 
+def biological_groups():
+	"""Item Group names configured as biological (predator) groups. A site that has not
+	set any yet uses the seeded "Biologicals" group when it exists."""
+	groups = [r.item_group for r in (_settings().get("biological_item_groups") or []) if r.item_group]
+	if not groups and frappe.db.exists("Item Group", "Biologicals"):
+		groups = ["Biologicals"]
+	return groups
+
+
 def product_groups(kind=None):
 	"""Item Group names to filter Items by when listing crop-protection products.
 

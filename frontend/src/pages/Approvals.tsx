@@ -51,6 +51,8 @@ import { CondensationAlerts, WindowWeatherChip, useWindowWeather, type WindowIte
 import { TogglePill } from "@/components/TogglePill";
 import { ClearFiltersPill } from "@/components/ClearFiltersPill";
 import { StalePlansTab } from "@/components/spray-plan/StalePlansTab";
+import { BiologicalApprovals } from "@/components/biologicals/BiologicalApprovals";
+import { hasCapability } from "@/lib/frappe";
 import { ApprovalActionBar } from "@/components/spray-plan/ApprovalActionBar";
 import { ApprovedList, ApprovedStepFilter, PlanCount, filterApproved, isApprovedRow } from "@/components/spray-plan/ApprovedList";
 import { HEADER_PILL } from "@/components/header-controls";
@@ -95,7 +97,7 @@ import {
 } from "@/lib/approval-live";
 import { DEFAULT_CROP } from "@/lib/scouting-api";
 const ALL = "__all__";
-type Tab = "pending" | "approved" | "stale";
+type Tab = "pending" | "approved" | "stale" | "biologicals";
 
 function defaultRange(): { from: string; to: string } {
   // Legacy default = today / today.
@@ -139,6 +141,9 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
       : "pending",
   );
   const [staleCount, setStaleCount] = useState<number | null>(null);
+  // Biological requests wait for the same approvers; a tab only where the site runs biologicals (roses).
+  const [bioCount, setBioCount] = useState<number | null>(null);
+  const showBio = hasCapability("biologicals") && ["rose", "roses"].includes(crop.trim().toLowerCase());
   // Which date the range filters on, and whether to break the list up by farm.
   // Both are the operator's call: an approver clearing a desk works by arrival,
   // a farm manager works a farm at a time, and neither is right for everyone.
@@ -490,6 +495,11 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
                 <TabsTrigger value="stale">
                   Stale · {staleCount === null ? <TextSkeleton width="1.5ch" /> : staleCount}
                 </TabsTrigger>
+                {showBio && (
+                  <TabsTrigger value="biologicals">
+                    Biologicals · {bioCount === null ? <TextSkeleton width="1.5ch" /> : bioCount}
+                  </TabsTrigger>
+                )}
               </TabsList>
         }
         tab={tab}
@@ -568,6 +578,13 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
             onCount={setStaleCount}
           />
         </div>
+
+        {showBio && (
+          // Always mounted so the tab can show its count; hidden off its tab.
+          <div hidden={tab !== "biologicals"}>
+            <BiologicalApprovals onCount={setBioCount} />
+          </div>
+        )}
 
         {tab === "pending" && <CondensationAlerts farms={places.farms} />}
 

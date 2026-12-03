@@ -109,9 +109,19 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
   });
 
   it("hides the group from someone with none of its roles", () => {
-    withRoles(["SCP Spray Plan Approver"]);
+    withRoles(["SCP Scout"]);
     renderSidebar("rose");
     expect(personnel()).toBeNull();
+  });
+
+  it("shows an approver only the biological applicators, whose requests they decide", () => {
+    withRoles(["SCP Spray Plan Approver"]);
+    renderSidebar("rose");
+    expect(personnel()).toBeInTheDocument();
+    expect(screen.getByText("Biological Applicators")).toBeInTheDocument();
+    expect(screen.queryByText("Scouts")).toBeNull();
+    expect(screen.queryByText("Sprayers")).toBeNull();
+    expect(screen.queryByText("Teams")).toBeNull();
     expect(screen.getByText("Coverage")).toBeInTheDocument();
   });
 

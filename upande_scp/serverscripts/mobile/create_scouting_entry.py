@@ -14,6 +14,44 @@ from .geo_utils import (
 
 FUTURE_TOLERANCE_MINUTES = 5
 
+#: Seconds an insert may wait for a row another sync holds. MariaDB's default is
+#: 50: one blocked entry then outlives the phone's 60 s request timeout, the phone
+#: sends the batch again while this one still runs, and the two block each other.
+#: Failing fast returns the entry as "retry" and the phone sends it next cycle.
+LOCK_WAIT_SECONDS = 5
+
+_log = frappe.logger("scouting")
+
+_BUSY = {
+    "status": "error",
+    "retry": True,
+    "message": "Server busy, this entry will be sent again.",
+}
+
+
+def _is_lock_timeout(exc):
+    return isinstance(exc, frappe.QueryTimeoutError) or (
+        bool(getattr(exc, "args", None)) and exc.args[0] in (1205, 1213)
+    )
+
+
+def _undo_entry():
+    """Drop this entry's writes. A deadlock has already rolled the whole
+    transaction back and taken the savepoint with it; since every saved entry is
+    committed on its own, a full rollback then loses nothing."""
+    try:
+        frappe.db.rollback(save_point="scouting_entry")
+    except Exception:
+        frappe.db.rollback()
+
+
+def _set_lock_wait(seconds):
+    try:
+        frappe.db.sql(f"SET SESSION innodb_lock_wait_timeout = {int(seconds)}")
+        return True
+    except Exception:
+        return False
+
 
 def clamp_future_capture(date_of_capture, time_of_capture, now=None, tolerance_minutes=FUTURE_TOLERANCE_MINUTES):
     """``(date, time, clamped)``: a capture stamped beyond now + tolerance is pulled back to now.
@@ -218,7 +256,6 @@ def _add_child_items(parent_doc, parent_field, items_list):
 def createScoutingEntry():
     try:
         data = frappe.request.get_json()
-        frappe.log_error("Scouting Payload", data)
 
         if not data:
             frappe.response.http_status_code = 400
@@ -250,8 +287,27 @@ def createScoutingEntry():
 
         results = []
         has_errors = False
+        # Each entry is committed on its own, below. A batch-wide transaction held
+        # the naming-series rows (SCE-/SEM-) from the first insert to the end of
+        # the batch, so every other scout's sync queued behind it.
+        lock_wait_set = _set_lock_wait(LOCK_WAIT_SECONDS)
+        _log.info(
+            "sync from %s: %s entries",
+            frappe.session.user,
+            len(data_list),
+        )
+
+        # Set once an entry has waited out the lock: the rest of the batch needs
+        # the same naming-series rows, so it goes back to the phone at once
+        # instead of each entry waiting its own timeout.
+        busy = False
 
         for entry_data in data_list:
+            if busy:
+                has_errors = True
+                results.append(dict(_BUSY))
+                continue
+            frappe.db.savepoint("scouting_entry")
             try:
                 client_id       = entry_data.get('client_id')
                 app             = entry_data.get('app')
@@ -301,8 +357,12 @@ def createScoutingEntry():
                 scout_picks = zone_source.scout_picks_zone() and not is_block_flow
                 selected_zone = (entry_data.get('zone') or "").strip() if scout_picks else ""
 
+                # A trap count is tied to the trap, which has its own fixed
+                # position: the scout's GPS adds nothing and must not cost the count.
+                is_trap_only = bool(entry_data.get("trap_scouting_entry")) and not bed and not is_block_flow
+
                 if not latitude or not longitude:
-                    if not selected_zone:
+                    if not selected_zone and not is_trap_only:
                         has_errors = True
                         results.append({
                             "status": "error",
@@ -383,9 +443,9 @@ def createScoutingEntry():
                 # matches the GPS point (e.g. row has no trees with raw_geojson
                 # yet), persist the entry at block/row granularity without a tree.
                 if row_for_tree and not determined_tree:
-                    frappe.log_error(
-                        "Scouting: tree not determined",
-                        f"row={row_for_tree} block={block} coords=({latitude},{longitude}) accuracy={accuracy}",
+                    _log.info(
+                        "tree not determined: row=%s block=%s coords=(%s,%s) accuracy=%s",
+                        row_for_tree, block, latitude, longitude, accuracy,
                     )
 
                 requires_review = confidence < 0.5 and (determined_zone or determined_tree) is not None
@@ -491,36 +551,17 @@ def createScoutingEntry():
                 _add_child_items(scout_doc, "crop_modelling_entry",           entry_data.get("crop_modelling_entry"))
                 _add_child_items(scout_doc, "comments_scouting_entry",        entry_data.get("comments_scouting_entry"))
 
+                # client_id goes in with the insert, not after it: its unique index
+                # is what stops a re-sent entry being saved twice. Set afterwards
+                # with errors swallowed, a re-send racing the first save kept the
+                # entry and dropped the id, leaving an exact duplicate behind.
+                scout_metadata_doc.client_id = client_id or None
+                scout_metadata_doc.app = app or None
+
                 scout_doc.insert()
 
                 scout_metadata_doc.scouting_entry = scout_doc.name
                 scout_metadata_doc.insert()
-
-                # Store client_id in metadata for future fast-path duplicate detection.
-                # Uses set_value to bypass doctype validation — if the field does not
-                # exist yet, this silently no-ops rather than rolling back the insert.
-                if client_id:
-                    try:
-                        frappe.db.set_value(
-                            "Scouting Entry Metadata",
-                            scout_metadata_doc.name,
-                            "client_id",
-                            client_id,
-                            update_modified=False,
-                        )
-                    except Exception:
-                        pass  # field not yet in schema — degrade to time-window check only
-                if app:
-                    try:
-                        frappe.db.set_value(
-                            "Scouting Entry Metadata",
-                            scout_metadata_doc.name,
-                            "app",
-                            app,
-                            update_modified=False,
-                        )
-                    except Exception:
-                        pass
 
                 result = {
                     "status": "success",
@@ -548,18 +589,37 @@ def createScoutingEntry():
                         f"Zone may need manual verification"
                     )
 
+                frappe.db.commit()
                 results.append(result)
 
+            except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+                # The same client_id was saved meanwhile (a re-send of this batch
+                # racing it): the entry is on the server, so the phone marks it done.
+                _undo_entry()
+                frappe.clear_messages()
+                existing = _is_duplicate_by_client_id(client_id)
+                results.append({
+                    "status": "duplicate",
+                    "message": f"Duplicate scouting entry: client_id already synced as {existing}.",
+                    "name": existing,
+                })
             except Exception as e:
+                _undo_entry()
                 has_errors = True
-                frappe.log_error("Error creating scouting entry", str(e))
-                results.append({"status": "error", "message": str(e)})
+                if _is_lock_timeout(e):
+                    # Busy, not broken: the phone keeps the entry and sends it again.
+                    _log.warning("entry %s busy, batch left for retry: %s", client_id, e)
+                    busy = True
+                    results.append(dict(_BUSY))
+                else:
+                    frappe.log_error(
+                        "Error creating scouting entry",
+                        f"{frappe.get_traceback()}\n\nclient_id: {client_id}",
+                    )
+                    results.append({"status": "error", "message": str(e)})
 
-        # Single commit for the entire batch
-        if any(r.get("status") == "success" for r in results):
-            frappe.db.commit()
-        else:
-            frappe.db.rollback()
+        if lock_wait_set:
+            _set_lock_wait(50)
 
         if has_errors:
             if all(r.get("status") == "error" for r in results):

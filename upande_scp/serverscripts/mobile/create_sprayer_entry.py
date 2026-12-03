@@ -122,7 +122,7 @@ def startSprayerSession():
     """
     try:
         data = frappe.request.get_json()
-        frappe.log_error("Start Sprayer Session Payload", data)
+        frappe.logger("spraying").info("start session request: %s", data)
 
         if not data:
             frappe.response.http_status_code = 400
@@ -582,7 +582,7 @@ def stopSprayerSession():
     """
     try:
         data = frappe.request.get_json()
-        frappe.log_error("Stop Sprayer Session Payload", data)
+        frappe.logger("spraying").info("stop session request: %s", data)
 
         if not data:
             frappe.response.http_status_code = 400

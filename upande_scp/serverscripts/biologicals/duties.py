@@ -140,38 +140,64 @@ def issue_biological_duty(duty=None, scanned=None, client_id=None, issued_at=Non
 
 def applicator_kpis(duties, today=None) -> dict:
 	"""Pure: totals and one row per applicator from duty dicts
-	({applicator, applicator_name, status, planned_date, on_time, quantity, greenhouse})."""
+	({applicator, applicator_name, status, planned_date, on_time, quantity, greenhouse, farm, issued_at}).
+
+	``assigned`` = ``issued`` + ``pending`` + ``overdue``: a Scheduled duty is pending until its
+	planned day has passed, overdue after. "Places" are the duty's warehouse (greenhouse for bed
+	crops, block for tree and hexa crops), counted once issued."""
 	today = getdate(today) if today else getdate()
 	per: dict = {}
 	for d in duties:
 		if d["status"] == "Cancelled":
 			continue
 		r = per.setdefault(d["applicator"], {"employee": d["applicator"], "employee_name": d.get("applicator_name") or d["applicator"],
-		                                     "assigned": 0, "issued": 0, "on_time": 0, "overdue": 0, "quantity": 0.0,
-		                                     "greenhouses": set()})
+		                                     "assigned": 0, "issued": 0, "pending": 0, "on_time": 0, "overdue": 0,
+		                                     "quantity": 0.0, "last_activity": None, "farms": set(), "_places": {}})
 		r["assigned"] += 1
+		if d.get("farm"):
+			r["farms"].add(d["farm"])
 		if d["status"] == "Issued":
 			r["issued"] += 1
 			r["on_time"] += 1 if d.get("on_time") else 0
 			r["quantity"] += flt(d["quantity"])
-			r["greenhouses"].add(d["greenhouse"])
+			p = r["_places"].setdefault(d["greenhouse"], {"place": d["greenhouse"], "issued": 0, "quantity": 0.0})
+			p["issued"] += 1
+			p["quantity"] += flt(d["quantity"])
+			when = str(d["issued_at"])[:19] if d.get("issued_at") else None
+			if when and (not r["last_activity"] or when > r["last_activity"]):
+				r["last_activity"] = when
 		elif getdate(d["planned_date"]) < today:
 			r["overdue"] += 1
+		else:
+			r["pending"] += 1
 	rows = []
 	for r in per.values():
-		r["greenhouses"] = len(r["greenhouses"])
+		places = sorted(r.pop("_places").values(), key=lambda p: (-p["issued"], p["place"]))
+		for p in places:
+			p["quantity"] = round(p["quantity"], 3)
+		r["place_list"] = places
+		r["places"] = len(places)
+		r["farms"] = sorted(r["farms"])
 		r["quantity"] = round(r["quantity"], 3)
 		r["on_time_pct"] = round(100.0 * r["on_time"] / r["issued"]) if r["issued"] else None
 		rows.append(r)
-	rows.sort(key=lambda r: (-r["issued"], r["employee_name"]))
+	rows.sort(key=lambda r: (-r["issued"], -(r["on_time_pct"] or 0), r["employee_name"]))
+	for rank, r in enumerate((r for r in rows if r["issued"]), 1):
+		r["rank"] = rank
+	for r in rows:
+		r.setdefault("rank", None)
 	live = [d for d in duties if d["status"] != "Cancelled"]
 	issued = [d for d in live if d["status"] == "Issued"]
+	scheduled = [d for d in live if d["status"] == "Scheduled"]
+	overdue = sum(1 for d in scheduled if getdate(d["planned_date"]) < today)
+	moments = [str(d["issued_at"])[:19] for d in issued if d.get("issued_at")]
 	return {
-		"assigned": len(live), "issued": len(issued), "on_time": sum(1 for d in issued if d.get("on_time")),
+		"assigned": len(live), "issued": len(issued), "pending": len(scheduled) - overdue, "overdue": overdue,
+		"on_time": sum(1 for d in issued if d.get("on_time")),
 		"on_time_pct": round(100.0 * sum(1 for d in issued if d.get("on_time")) / len(issued)) if issued else None,
-		"overdue": sum(1 for d in live if d["status"] == "Scheduled" and getdate(d["planned_date"]) < today),
 		"quantity": round(sum(flt(d["quantity"]) for d in issued), 3),
-		"greenhouses": len({d["greenhouse"] for d in issued}), "applicators": len(per)}, rows
+		"places": len({d["greenhouse"] for d in issued}), "applicators": len(per),
+		"last_activity": max(moments) if moments else None}, rows
 
 
 @frappe.whitelist()
@@ -197,7 +223,7 @@ def get_applicators(crop="Rose", farm=None, from_date=None, to_date=None):
 	for r in rows:
 		r["image"] = images.get(r["employee"]) or ""
 	return {"from_date": from_date, "to_date": to_date, "kpis": kpis, "rows": rows,
-	        "duties": [shape_duty(d) | {"applicator": d["applicator"], "applicator_name": d.get("applicator_name"),
+	        "duties": [shape_duty(d) | {"applicator": d["applicator"], "farm": d.get("farm"), "applicator_name": d.get("applicator_name"),
 	                                    "issued_at": str(d.issued_at)[:19] if d.issued_at else None,
 	                                    "on_time": bool(d.on_time)} for d in duties[:300]],
 	        "farms": sorted(sc["farms"]) if sc["farms"] is not None else None}

@@ -32,6 +32,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccessTab } from "@/components/settings/AccessTab";
 import { AccountsTab } from "@/components/settings/AccountsTab";
 import { ChemicalsTab } from "@/components/settings/ChemicalsTab";
+import { BiologicalsCard } from "@/components/settings/BiologicalsCard";
 import { FarmMapTab } from "@/components/settings/FarmMapTab";
 import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
@@ -337,6 +338,8 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
             <TabsContent value="chemicals">
               {crop ? <SiteWideNote /> : null}
               <ChemicalsTab />
+              <div className="h-4" />
+              <BiologicalsCard />
             </TabsContent>
             <TabsContent value="accessibility">
               <AccessibilityTab />

@@ -298,6 +298,8 @@ doc_events = {
     "Pest": _SCP_CACHE_EVENTS,
     "Plant Disease": _SCP_CACHE_EVENTS,
     "Predator": _SCP_CACHE_EVENTS,
+    "Biological Request": _SCP_CACHE_EVENTS,
+    "Biological Release": _SCP_CACHE_EVENTS,
     "Weed": _SCP_CACHE_EVENTS,
     "Incident": _SCP_CACHE_EVENTS,
     "Physiological Disorder": _SCP_CACHE_EVENTS,

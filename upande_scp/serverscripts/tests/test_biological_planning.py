@@ -38,7 +38,8 @@ class TestSplitQuantity(unittest.TestCase):
 class TestApplicatorKpis(unittest.TestCase):
 	def duty(self, who, status, planned, on_time=0, qty=2, gh="GH1"):
 		return {"applicator": who, "applicator_name": who.upper(), "status": status, "planned_date": planned,
-		        "on_time": on_time, "quantity": qty, "greenhouse": gh}
+		        "on_time": on_time, "quantity": qty, "greenhouse": gh, "farm": "F1",
+		        "issued_at": f"{planned} 10:00:00" if status == "Issued" else None}
 
 	def test_totals_and_rows(self):
 		duties = [self.duty("a", "Issued", "2026-12-01", 1), self.duty("a", "Issued", "2026-12-01", 0, gh="GH2"),
@@ -46,10 +47,29 @@ class TestApplicatorKpis(unittest.TestCase):
 		          self.duty("b", "Cancelled", "2026-12-01")]
 		k, rows = D.applicator_kpis(duties, today="2026-12-05")
 		self.assertEqual((k["assigned"], k["issued"], k["on_time"], k["on_time_pct"], k["overdue"]), (4, 2, 1, 50, 1))
-		self.assertEqual((k["quantity"], k["greenhouses"], k["applicators"]), (4.0, 2, 2))
+		self.assertEqual((k["quantity"], k["places"], k["applicators"]), (4.0, 2, 2))
 		a = rows[0]
-		self.assertEqual((a["employee"], a["assigned"], a["issued"], a["overdue"], a["greenhouses"]), ("a", 3, 2, 1, 2))
+		self.assertEqual((a["employee"], a["assigned"], a["issued"], a["overdue"], a["places"]), ("a", 3, 2, 1, 2))
 		self.assertEqual(rows[1]["assigned"], 1)  # the cancelled duty is not counted
+
+	def test_assigned_splits_into_issued_pending_and_overdue(self):
+		duties = [self.duty("a", "Issued", "2026-12-01", 1), self.duty("a", "Scheduled", "2026-12-04"),
+		          self.duty("a", "Scheduled", "2026-12-05"), self.duty("a", "Scheduled", "2026-12-09")]
+		k, rows = D.applicator_kpis(duties, today="2026-12-05")
+		self.assertEqual((k["issued"], k["pending"], k["overdue"]), (1, 2, 1))
+		self.assertEqual(k["assigned"], k["issued"] + k["pending"] + k["overdue"])
+		self.assertEqual((rows[0]["pending"], rows[0]["overdue"]), (2, 1))
+
+	def test_last_activity_places_and_rank(self):
+		duties = [self.duty("a", "Issued", "2026-12-01", 1), self.duty("a", "Issued", "2026-12-03", 1, gh="GH2"),
+		          self.duty("b", "Issued", "2026-12-02", 0), self.duty("c", "Scheduled", "2026-12-10")]
+		k, rows = D.applicator_kpis(duties, today="2026-12-05")
+		self.assertEqual(k["last_activity"], "2026-12-03 10:00:00")
+		a = rows[0]
+		self.assertEqual((a["employee"], a["rank"], a["last_activity"]), ("a", 1, "2026-12-03 10:00:00"))
+		self.assertEqual([p["place"] for p in a["place_list"]], ["GH1", "GH2"])
+		self.assertEqual(a["farms"], ["F1"])
+		self.assertEqual([r["rank"] for r in rows], [1, 2, None])  # nothing issued: not ranked
 
 	def test_nothing_issued_has_no_percentage(self):
 		k, rows = D.applicator_kpis([self.duty("a", "Scheduled", "2026-12-10")], today="2026-12-05")

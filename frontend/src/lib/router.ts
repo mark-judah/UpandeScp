@@ -49,6 +49,7 @@ export type View =
   | "supervisors"
   | "teams"
   | "biologicals"
+  | "biological-applicators"
   | "reentry"
   | "it";
 
@@ -88,6 +89,7 @@ const KNOWN_VIEWS: ReadonlySet<View> = new Set<View>([
   "supervisors",
   "teams",
   "biologicals",
+  "biological-applicators",
   "reentry",
   "it",
 ]);

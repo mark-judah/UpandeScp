@@ -147,9 +147,9 @@ class TestBiologicalFlowDB(unittest.TestCase):
 		made = BR.create_request(self.GH, nowdate(), [{"item_code": self.item, "quantity": 4, "stage": "Adult"}], [self.emp])
 		req = frappe.get_doc("Biological Request", made["name"])
 		self.assertEqual(req.status, "Pending Approval")
-		pending = C_pending = [e for e in __import__("upande_scp.serverscripts.spray_compliance.context", fromlist=["x"])
-		                       .load_predators(self.GH, frappe.utils.now_datetime(), 14) if e["source"] == "requested"]
-		self.assertTrue(pending)
+		from upande_scp.serverscripts.spray_compliance import context as C
+		seen = [e for e in C.load_predators(self.GH, frappe.utils.now_datetime(), 14) if e["source"] == "requested"]
+		self.assertTrue(seen)
 		before = frappe.db.get_value("Bin", {"item_code": self.item, "warehouse": self.GH}, "actual_qty") or 0
 		BR.approve_request(req.name)
 		req.reload()
@@ -157,7 +157,6 @@ class TestBiologicalFlowDB(unittest.TestCase):
 		self.assertEqual(frappe.db.get_value("Stock Entry", req.transfer_entry, "purpose"), "Material Transfer")
 		self.assertEqual((frappe.db.get_value("Bin", {"item_code": self.item, "warehouse": self.GH}, "actual_qty") or 0) - before, 4)
 		duty = frappe.get_all("Biological Duty", filters={"request": req.name}, pluck="name")[0]
-		frappe.local.session_user = None
 		with mock.patch.object(BR, "_employee", return_value=self.emp):
 			bad = D.issue_biological_duty(duty, "WRONG", "c-1", None, None)
 			self.assertEqual(bad["status"], "error")

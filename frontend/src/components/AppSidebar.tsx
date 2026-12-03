@@ -133,6 +133,15 @@ const PERSONNEL_SECTION: NavSection = {
       requireRoles: SCOUT_PERSONNEL_ROLES,
     },
     {
+      // Biological applicators (usually scouts) and their duties. The same people the server's
+      // biologicals.bio_request.scope admits: planners, approvers, supervisors, managers.
+      kind: "view",
+      view: "biological-applicators",
+      label: "Biological Applicators",
+      icon: Bug,
+      requireRoles: [...SPRAY_PERSONNEL_ROLES, "SCP Spray Plan Approver"],
+    },
+    {
       kind: "view",
       view: "sprayers",
       label: "Sprayers",

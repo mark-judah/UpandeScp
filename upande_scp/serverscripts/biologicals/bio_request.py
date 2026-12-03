@@ -18,8 +18,6 @@ Everything here is behind the `biologicals` site capability.
 
 from __future__ import annotations
 
-import json
-
 import frappe
 from frappe.utils import add_days, flt, get_datetime, getdate, now_datetime, nowdate
 

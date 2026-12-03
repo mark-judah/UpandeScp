@@ -29,4 +29,5 @@ export const VIEW_CAPABILITY: Partial<Record<View, CapabilityName>> = {
   supervisors: "personnel",
   teams: "personnel",
   biologicals: "biologicals",
+  "biological-applicators": "biologicals",
 };

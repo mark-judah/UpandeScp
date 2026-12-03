@@ -130,9 +130,10 @@ def issue_biological_duty(duty=None, scanned=None, client_id=None, issued_at=Non
 			raise
 		return _result("success", "Issued.", rel.name)
 	except Exception as e:
-		frappe.log_error(frappe.get_traceback(), "issue_biological_duty")
-		msg = str(e) if isinstance(e, frappe.ValidationError) else "Could not issue this duty."
-		return _result("error", frappe.utils.strip_html(msg), http=417 if isinstance(e, frappe.ValidationError) else 500)
+		expected = isinstance(e, frappe.ValidationError)
+		if not expected:
+			frappe.log_error(frappe.get_traceback(), "issue_biological_duty")
+		return _result("error", frappe.utils.strip_html(str(e)) if expected else "Could not issue this duty.")
 
 
 # --- Biological Applicators page ------------------------------------------------------
@@ -181,8 +182,10 @@ def get_applicators(crop="Rose", farm=None, from_date=None, to_date=None):
 	to_date = to_date or str(getdate())
 	from_date = from_date or str(add_days(getdate(to_date), -29))
 	filters = {"planned_date": ["between", [from_date, to_date]]}
-	if farm:
-		filters["farm"] = farm
+	from upande_scp.serverscripts.common.place_filter import parse_names
+	want = [f for f in parse_names(farm) if sc["farms"] is None or f in sc["farms"]]
+	if want:
+		filters["farm"] = want[0] if len(want) == 1 else ["in", want]
 	elif sc["farms"] is not None:
 		filters["farm"] = ["in", sorted(sc["farms"]) or [""]]
 	duties = frappe.get_all("Biological Duty", filters=filters,

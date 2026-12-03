@@ -77,6 +77,12 @@ def _capabilities():
 	return site_capabilities.as_dict()
 
 
+def _biologicals():
+	from upande_scp.serverscripts.biologicals import availability
+
+	return availability.bootstrap_payload()
+
+
 def get_context(context):
 	if frappe.session.user == "Guest":
 		raise frappe.PermissionError(_("Login required"))
@@ -128,6 +134,9 @@ def get_context(context):
 			# (Scouting and Crop Protection Settings > Site), not guessed from data.
 			# null when the lookup failed: the app then behaves as before.
 			"capabilities": _safe_call(_capabilities),
+			# Predators set up (linked Item Group + a predator item) and the crops with
+			# population; the Biological pages are listed only for these. null = lookup failed.
+			"biologicals": _safe_call(_biologicals),
 		}
 	)
 	context.desk_theme = user_doc.get("desk_theme") or "Light"

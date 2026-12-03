@@ -3,9 +3,9 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 
-function withRoles(roles: string[]): void {
+function withRoles(roles: string[], extra: Record<string, unknown> = {}): void {
   (window as unknown as { SCP?: Record<string, unknown> }).SCP = {
-    bootstrap: { user: "u@example.com", roles },
+    bootstrap: { user: "u@example.com", roles, ...extra },
   };
 }
 
@@ -115,7 +115,7 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
   });
 
   it("shows an approver only the biological applicators, whose requests they decide", () => {
-    withRoles(["SCP Spray Plan Approver"]);
+    withRoles(["SCP Spray Plan Approver"], { biologicals: { setup: true, crop_slugs: ["rose"] } });
     renderSidebar("rose");
     expect(personnel()).toBeInTheDocument();
     expect(screen.getByText("Biological Applicators")).toBeInTheDocument();
@@ -123,6 +123,38 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
     expect(screen.queryByText("Sprayers")).toBeNull();
     expect(screen.queryByText("Teams")).toBeNull();
     expect(screen.getByText("Coverage")).toBeInTheDocument();
+  });
+
+  describe("Biological pages follow the predator setup and the crop's population", () => {
+    const GM = ["SCP General Manager"];
+
+    it("hides both when predators are not set up, whatever the roles", () => {
+      withRoles(GM, { biologicals: { setup: false, crop_slugs: [] } });
+      renderSidebar("rose");
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+      expect(screen.queryByText("Biologicals")).toBeNull();
+    });
+
+    it("lists Biologicals once set up, Applicators only for crops with population", () => {
+      const bio = { setup: true, crop_slugs: ["avocado"] };
+      withRoles(GM, { biologicals: bio });
+      const rose = renderSidebar("rose");
+      expect(screen.getByText("Biologicals")).toBeInTheDocument();
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+      rose.unmount();
+      withRoles(GM, { biologicals: bio });
+      renderSidebar("avocado");
+      expect(screen.getByText("Biological Applicators")).toBeInTheDocument();
+    });
+
+    it("hides them when the site switched the biologicals capability off", () => {
+      withRoles(GM, {
+        biologicals: { setup: true, crop_slugs: ["rose"] },
+        capabilities: { crops: [], crop_slugs: [], features: { biologicals: false } },
+      });
+      renderSidebar("rose");
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+    });
   });
 
   it("lists Approvals under every crop for an approver, and for nobody else", () => {

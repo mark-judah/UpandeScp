@@ -146,23 +146,36 @@ export const rejectBioRequest = (name: string, reason?: string) =>
 export const cancelBioRequest = (name: string) =>
   call<{ name: string; status: string }>(`${REQ}.cancel_request`, { name });
 
+export interface ApplicatorPlace {
+  place: string;
+  issued: number;
+  quantity: number;
+}
+
 export interface ApplicatorRow {
   employee: string;
   employee_name: string;
   image: string;
+  rank: number | null;
   assigned: number;
   issued: number;
+  pending: number;
   on_time: number;
   on_time_pct: number | null;
   overdue: number;
   quantity: number;
-  greenhouses: number;
+  /** places (greenhouse, or block for tree and hexa crops) with an issued duty */
+  places: number;
+  place_list: ApplicatorPlace[];
+  farms: string[];
+  last_activity: string | null;
 }
 
 export interface ApplicatorDuty {
   duty: string;
   request: string;
   greenhouse: string;
+  farm?: string | null;
   applicator: string;
   applicator_name: string | null;
   predator: string;
@@ -176,19 +189,23 @@ export interface ApplicatorDuty {
   on_time: boolean;
 }
 
+export interface ApplicatorKpis {
+  assigned: number;
+  issued: number;
+  pending: number;
+  overdue: number;
+  on_time: number;
+  on_time_pct: number | null;
+  quantity: number;
+  places: number;
+  applicators: number;
+  last_activity: string | null;
+}
+
 export interface ApplicatorsPayload {
   from_date: string;
   to_date: string;
-  kpis: {
-    assigned: number;
-    issued: number;
-    on_time: number;
-    on_time_pct: number | null;
-    overdue: number;
-    quantity: number;
-    greenhouses: number;
-    applicators: number;
-  };
+  kpis: ApplicatorKpis;
   rows: ApplicatorRow[];
   duties: ApplicatorDuty[];
   farms: string[] | null;
@@ -258,3 +275,24 @@ export const deletePredatorImpact = (predator: string, ingredient: string, stage
 
 export const setPredatorStages = (predator: string, stages: string[]) =>
   call(`${PRO}.set_predator_stages`, { predator, stages: JSON.stringify(stages) });
+
+/** Settings > Biologicals: whether this site uses predators and which Item Groups hold them. */
+export interface BiologicalSetup {
+  uses_predators: boolean;
+  groups: string[];
+  item_groups: string[];
+  predators: number;
+  predators_linked: number;
+  crops: string[];
+  setup: boolean;
+}
+
+const AVAIL = "upande_scp.serverscripts.biologicals.availability";
+
+export const fetchBiologicalSetup = () => call<BiologicalSetup>(`${AVAIL}.get_biological_setup`);
+
+export const saveBiologicalSetup = (usesPredators: boolean, groups: string[]) =>
+  call<BiologicalSetup>(`${AVAIL}.save_biological_setup`, {
+    uses_predators: usesPredators ? 1 : 0,
+    groups: JSON.stringify(groups),
+  });

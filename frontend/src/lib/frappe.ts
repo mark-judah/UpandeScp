@@ -35,6 +35,10 @@ export interface ScpBootstrap {
   /** What this site runs, from Scouting and Crop Protection Settings > Site. `null` when
    *  the page shell predates it: the app then behaves as before (everything on). */
   capabilities: SiteCapabilities | null;
+  /** Biologicals: `setup` = predators are linked to an Item Group and a predator item exists;
+   *  `crop_slugs` = crops with population (a request, duty, release or predator count on
+   *  their farms). `null` when the page shell predates it: the pages then stay listed. */
+  biologicals: { setup: boolean; crop_slugs: string[] } | null;
   /** The user's ERP desk theme: Light, Dark or Automatic. */
   desk_theme: "Light" | "Dark" | "Automatic";
 }
@@ -104,6 +108,15 @@ function parseCapabilities(raw: unknown): SiteCapabilities | null {
   };
 }
 
+function parseBiologicals(raw: unknown): ScpBootstrap["biologicals"] {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    setup: r.setup === true,
+    crop_slugs: Array.isArray(r.crop_slugs) ? (r.crop_slugs as string[]) : [],
+  };
+}
+
 export function bootstrap(): ScpBootstrap {
   const raw = window.SCP?.bootstrap || {};
   return {
@@ -115,6 +128,7 @@ export function bootstrap(): ScpBootstrap {
     bed_crops: Array.isArray(raw.bed_crops) ? (raw.bed_crops as string[]) : null,
     trap_crops: Array.isArray(raw.trap_crops) ? (raw.trap_crops as string[]) : null,
     capabilities: parseCapabilities(raw.capabilities),
+    biologicals: parseBiologicals(raw.biologicals),
     desk_theme: raw.desk_theme === "Dark" || raw.desk_theme === "Automatic" ? raw.desk_theme : "Light",
   };
 }
@@ -133,6 +147,22 @@ export function hasTraps(cropSlug: string): boolean {
   if (!hasCapability("traps")) return false;
   const traps = bootstrap().trap_crops;
   return traps ? traps.includes(cropSlug) : true;
+}
+
+/** Are predators set up on this site (an Item Group linked, a predator item)? Gates the
+ *  Biologicals page. An older page shell without the answer keeps it listed. */
+export function biologicalsSetUp(): boolean {
+  if (!hasCapability("biologicals")) return false;
+  const b = bootstrap().biologicals;
+  return b ? b.setup : true;
+}
+
+/** Does this crop have biological population (releases, requests, duties or predator counts
+ *  on its farms, whether the places are beds, trees or hexas)? Gates Biological Applicators. */
+export function hasBiologicalPopulation(cropSlug: string): boolean {
+  if (!biologicalsSetUp()) return false;
+  const b = bootstrap().biologicals;
+  return b ? b.crop_slugs.includes(cropSlug) : true;
 }
 
 /** Is this capability on for the site? Unknown or unsent reads on: an older page shell

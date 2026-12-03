@@ -58,7 +58,14 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarUser } from "@/components/SidebarUser";
 import { routeHash, type View } from "@/lib/router";
-import { bootstrap, cropEnabled, hasCapability, hasTraps } from "@/lib/frappe";
+import {
+  biologicalsSetUp,
+  bootstrap,
+  cropEnabled,
+  hasBiologicalPopulation,
+  hasCapability,
+  hasTraps,
+} from "@/lib/frappe";
 import { VIEW_CAPABILITY } from "@/lib/capabilities";
 import { useUnreadNotifications } from "@/hooks/use-notifications";
 import { cn } from "@/lib/utils";
@@ -614,6 +621,16 @@ function viewAvailable(view: View, crop: string): boolean {
   const cap = VIEW_CAPABILITY[view];
   if (cap && !hasCapability(cap)) return false;
   if (view === "traps" && !hasTraps(crop)) return false;
+  if (!biologicalViewAvailable(view, crop)) return false;
+  return true;
+}
+
+/** Biologicals: only once predators are set up (Settings links them to an Item Group); the
+ *  applicators page also needs population for the crop (bed, tree or hexa). See
+ *  serverscripts/biologicals/availability.py. */
+function biologicalViewAvailable(view: View, crop: string): boolean {
+  if (view === "biologicals") return biologicalsSetUp();
+  if (view === "biological-applicators") return hasBiologicalPopulation(crop);
   return true;
 }
 
@@ -700,6 +717,7 @@ export function canOpenView(view: View, crop: string, userRoles: string[]): bool
   if (!cropEnabled(crop)) return false;
   const cap = VIEW_CAPABILITY[view];
   if (cap && !hasCapability(cap)) return false;
+  if (!biologicalViewAvailable(view, crop)) return false;
 
   // 1. The crop the user is actually in. A section hidden from them hides every
   //    view inside it, whatever the item says.

@@ -209,3 +209,138 @@ export async function fetchBudgetVsActual(
     },
   );
 }
+
+const FIN = "upande_scp.serverscripts.reports.finances";
+
+/** The key of the matrix column holding stock that cannot be pinned to a greenhouse. */
+export const UNACCOUNTED_KEY = "__unaccounted__";
+/** Filter value meaning "no material request / no issuer recorded". */
+export const NONE_KEY = "__none__";
+
+export interface MatrixCell {
+  value: number;
+  qty: number;
+}
+
+export interface MatrixColumn extends MatrixCell {
+  key: string;
+  label: string;
+  farm: string | null;
+}
+
+export interface MatrixRow extends MatrixCell {
+  item_code: string;
+  item_name: string;
+  kind: ProductKind;
+  uom: string | null;
+  /** column key -> cell */
+  cells: Record<string, MatrixCell>;
+}
+
+/** Chemicals and foliars by greenhouse. Totals cover every row, not just the page. */
+export interface ChemicalMatrix {
+  columns: MatrixColumn[];
+  rows: MatrixRow[];
+  grand_total: number;
+  unaccounted_total: number;
+  total_rows: number;
+  page: number;
+  page_size: number;
+  currency: string;
+  /** every farm in scope, before the farm filter, to fill the picker */
+  farm_options: string[];
+  report_grand_total: number;
+}
+
+export async function fetchChemicalMatrix(
+  fromDate: string,
+  toDate: string,
+  opts: { farm?: string; crop?: string; page?: number; pageSize?: number; query?: string } = {},
+): Promise<ChemicalMatrix> {
+  return call<ChemicalMatrix>(`${FIN}.chemical_matrix`, {
+    from_date: fromDate,
+    to_date: toDate,
+    page: opts.page ?? 1,
+    page_size: opts.pageSize ?? 25,
+    ...(opts.farm ? { farm: opts.farm } : {}),
+    ...(opts.crop ? { crop: opts.crop } : {}),
+    ...(opts.query ? { query: opts.query } : {}),
+  });
+}
+
+/** One unaccounted stock entry. */
+export interface UnaccountedTransfer {
+  stock_entry: string;
+  posting_date: string;
+  from_warehouse: string | null;
+  farm: string;
+  material_request: string | null;
+  issued_by: string | null;
+  issued_by_name: string | null;
+  value: number;
+  items: number;
+}
+
+export interface UnaccountedTransfers {
+  rows: UnaccountedTransfer[];
+  total: number;
+  total_value: number;
+  page: number;
+  page_size: number;
+}
+
+export async function fetchUnaccountedTransfers(
+  fromDate: string,
+  toDate: string,
+  opts: {
+    farm?: string;
+    crop?: string;
+    materialRequest?: string;
+    issuedBy?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+): Promise<UnaccountedTransfers> {
+  return call<UnaccountedTransfers>(`${FIN}.unattributed_transfers`, {
+    from_date: fromDate,
+    to_date: toDate,
+    page: opts.page ?? 1,
+    page_size: opts.pageSize ?? 25,
+    ...(opts.farm ? { farm: opts.farm } : {}),
+    ...(opts.crop ? { crop: opts.crop } : {}),
+    ...(opts.materialRequest ? { material_request: opts.materialRequest } : {}),
+    ...(opts.issuedBy ? { issued_by: opts.issuedBy } : {}),
+  });
+}
+
+export interface StockEntryDetail {
+  name: string;
+  posting_date: string;
+  posting_time: string;
+  created: string;
+  stock_entry_type: string | null;
+  purpose: string | null;
+  from_warehouse: string | null;
+  to_warehouse: string | null;
+  work_order: string | null;
+  remarks: string | null;
+  made_by: string;
+  made_by_name: string;
+  material_requests: string[];
+  currency: string;
+  total: number;
+  items: {
+    item_code: string;
+    item_name: string;
+    qty: number;
+    uom: string | null;
+    rate: number;
+    amount: number;
+    from_warehouse: string | null;
+    to_warehouse: string | null;
+  }[];
+}
+
+export async function fetchStockEntryDetail(name: string): Promise<StockEntryDetail> {
+  return call<StockEntryDetail>(`${FIN}.stock_entry_detail`, { name });
+}

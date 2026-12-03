@@ -296,6 +296,9 @@ def map_sensors(nearest_m: float | None = None) -> dict:
         return counts
     nearest_m = get_settings()["sensor_nearest_m"] if nearest_m is None else nearest_m
     houses = greenhouse_outlines()
+    if not houses:
+        # No greenhouse has an outline yet (a new site): nothing to place a sensor on.
+        return counts
     cols = {c.lower() for c in frappe.db.get_table_columns(SENSOR)}
     fields = ["deveui", "latitude", "longitude"] + (["sensor_site"] if "sensor_site" in cols else [])
     for s in _sensor_rows(fields):
@@ -314,7 +317,8 @@ def map_sensors(nearest_m: float | None = None) -> dict:
             counts[placed["method"]] += 1
         vals = {
             "greenhouse": placed["greenhouse"], "source": "Auto", "method": placed["method"],
-            "distance_m": placed["distance_m"], "latitude": lat, "longitude": lon,
+            # The column is NOT NULL: "no GPS" and "none" carry no distance, and `method` says why.
+            "distance_m": placed["distance_m"] or 0, "latitude": lat, "longitude": lon,
             "sensor_site": s.get("sensor_site"),
         }
         if existing:

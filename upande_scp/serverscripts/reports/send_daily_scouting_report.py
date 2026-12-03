@@ -89,6 +89,10 @@ def _collect(target_date):
     child_counts_total = {}
     child_counts_by_user = {}
     for (child_tab, label) in CHILD_TABLES:
+        if not frappe.db.table_exists(child_tab):
+            # Not every site has every observation table (Crop Husbandry Practices is not an SCP doctype).
+            child_counts_total[label] = 0
+            continue
         try:
             res = frappe.db.sql(
                 "SELECT COUNT(ct.name) FROM `tab" + child_tab + "` ct "

@@ -240,6 +240,20 @@ describe("open-field Application Plan", () => {
     expect(fetchOpenFieldBlocks).toHaveBeenCalledWith("Potato");
   });
 
+  it("gives the planning column the larger share and lists the blocks as heat viewlets in it", async () => {
+    await renderPage();
+    const col = screen.getByTestId("plan-column");
+    expect(col.className).toContain("lg:w-[58%]");
+    expect(col.className).toContain("w-full");
+    expect(screen.getByTestId("plan-map").className).toContain("flex-1");
+    const cards = await within(col).findAllByRole("article");
+    expect(cards).toHaveLength(2);
+    // picking a viewlet adds the block to the plan exactly like the pill does
+    await userEvent.click(within(cards[0]).getByRole("button", { name: /Add P1-B1 to the plan/ }));
+    expect(selData()).toEqual(["P1-B1 - MUT"]);
+    expect(await within(col).findByRole("button", { name: "complete P1-B1" })).toBeInTheDocument();
+  });
+
   it("a block clicked on the map joins the plan (pill and plan panel) and opens its card over the map", async () => {
     await renderPage();
     MAP.hits = [{ layer: { id: "blocks-fill" }, properties: { block: "P1-B1 - MUT" } }];

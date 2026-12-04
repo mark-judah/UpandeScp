@@ -7,11 +7,13 @@ draft Work Order, made by ``drafts.create_draft_spray_plan`` — so the data mod
 the approval workflow, the issue of chemicals and the cost centre (``derive_cost_center``
 of the block warehouse) are exactly the greenhouse ones.
 
-Three endpoints:
+Four endpoints:
 
 * ``get_open_field_blocks``   the blocks the user may plan on, grouped by pivot, section or
   phase (the nearest one above), with crop, area and cost centre;
 * ``get_block_findings``      the pests and diseases scouted on each block lately;
+* ``get_block_heat``          one batched call for the block viewlets: where each block was
+  scouted and what was found there (a small heat map per block);
 * ``create_draft_plans_batch``  one draft per block, all or nothing.
 
 Nothing here keys on a crop or a location name: groups come from the warehouse
@@ -99,6 +101,51 @@ def roll_up_findings(rows: list, blocks: list) -> dict:
 		b["pests"].sort(key=lambda v: (-flt(v["count"]), v["name"]))
 		b["diseases"].sort(key=lambda v: (-flt(v["count"]), v["name"]))
 		b["targets"] = [v["name"] for v in b["pests"] + b["diseases"]]
+	return out
+
+
+def roll_up_heat(visit_rows: list, hit_rows: list, blocks: list, cap: int = 400) -> dict:
+	"""The data behind a block's heat thumbnail, compact and per block.
+
+	``visit_rows``: ``{block, lat, lng, visits}`` (scouting visits per place);
+	``hit_rows``: ``{block, lat, lng, kind, name, count}`` (what was found there).
+	Returns ``{block: {visits, obs: [{kind, name, count}], locs: [[lng, lat, visits]],
+	hits: [[loc, obs, count]]}}``: ``obs`` most seen first, ``hits`` index into ``locs`` and
+	``obs``. A block keeps at most ``cap`` places (the ones with findings first, then the most
+	visited), so one card never carries thousands of points. Pure."""
+	out = {b: {"visits": 0, "obs": [], "locs": [], "hits": []} for b in blocks}
+	places: dict = {}
+	for r in visit_rows:
+		if r["block"] not in out or r.get("lat") is None or r.get("lng") is None:
+			continue
+		key = (r["block"], round(flt(r["lat"]), 5), round(flt(r["lng"]), 5))
+		places.setdefault(key, {"visits": 0, "found": {}})["visits"] += int(r.get("visits") or 0)
+		out[r["block"]]["visits"] += int(r.get("visits") or 0)
+	totals: dict = {}
+	for r in hit_rows:
+		if r["block"] not in out or r.get("lat") is None or r.get("lng") is None or not r.get("name"):
+			continue
+		key = (r["block"], round(flt(r["lat"]), 5), round(flt(r["lng"]), 5))
+		place = places.setdefault(key, {"visits": 0, "found": {}})
+		n = flt(r.get("count")) or 0
+		ok = (r["kind"], r["name"])
+		place["found"][ok] = place["found"].get(ok, 0) + n
+		tk = (r["block"], *ok)
+		totals[tk] = totals.get(tk, 0) + n
+	for block, b in out.items():
+		obs = sorted(
+			((k[1], k[2], v) for k, v in totals.items() if k[0] == block),
+			key=lambda t: (-t[2], t[1]),
+		)
+		b["obs"] = [{"kind": k, "name": n, "count": int(c) if float(c).is_integer() else c} for k, n, c in obs]
+		idx = {(o["kind"], o["name"]): i for i, o in enumerate(b["obs"])}
+		mine = [(k, v) for k, v in places.items() if k[0] == block]
+		mine.sort(key=lambda kv: (0 if kv[1]["found"] else 1, -kv[1]["visits"], kv[0][1:]))
+		for k, v in mine[:cap]:
+			loc = len(b["locs"])
+			b["locs"].append([k[2], k[1], max(v["visits"], 1)])
+			for ok, n in v["found"].items():
+				b["hits"].append([loc, idx[ok], int(n) if float(n).is_integer() else n])
 	return out
 
 
@@ -237,6 +284,44 @@ def get_block_findings(blocks, days: int = 30) -> dict:
 		as_dict=True,
 	)
 	return roll_up_findings(rows, blocks)
+
+
+@frappe.whitelist()
+def get_block_heat(blocks, days: int = 30) -> dict:
+	"""Where each block was scouted in the last ``days`` days and what was found there, for the
+	block viewlets' heat thumbnails, in one call for all the blocks. See ``roll_up_heat``."""
+	_require_creator()
+	blocks = frappe.parse_json(blocks) if isinstance(blocks, str) else (blocks or [])
+	blocks = [b for b in dict.fromkeys(blocks) if b]
+	if not blocks:
+		return {}
+	since = add_days(nowdate(), -int(days or 30))
+	args = {"b": tuple(blocks), "since": since}
+	visits = frappe.db.sql(
+		"""select se.block as block, round(se.latitude, 5) as lat, round(se.longitude, 5) as lng,
+		          count(*) as visits
+		   from `tabScouting Entry` se
+		   where se.block in %(b)s and se.date_of_capture >= %(since)s
+		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
+		   group by se.block, round(se.latitude, 5), round(se.longitude, 5)""",
+		args, as_dict=True,
+	)
+	hits = frappe.db.sql(
+		"""select se.block as block, round(se.latitude, 5) as lat, round(se.longitude, 5) as lng,
+		          'pest' as kind, p.pest as name, sum(coalesce(p.count, 1)) as count
+		   from `tabScouting Entry` se join `tabPests Scouting Entry` p on p.parent = se.name
+		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(p.pest, '') != ''
+		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
+		   group by se.block, round(se.latitude, 5), round(se.longitude, 5), p.pest
+		   union all
+		   select se.block, round(se.latitude, 5), round(se.longitude, 5), 'disease', d.disease, count(*)
+		   from `tabScouting Entry` se join `tabDiseases Scouting Entry` d on d.parent = se.name
+		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(d.disease, '') != ''
+		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
+		   group by se.block, round(se.latitude, 5), round(se.longitude, 5), d.disease""",
+		args, as_dict=True,
+	)
+	return roll_up_heat(visits, hits, blocks)
 
 
 @frappe.whitelist()

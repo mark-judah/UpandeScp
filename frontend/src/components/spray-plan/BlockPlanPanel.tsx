@@ -299,6 +299,8 @@ function BlockSection({
         teams={teams}
         crop={block.crop || block.crop_label || undefined}
         kits={kits}
+        farm={block.farm || undefined}
+        farms={boot?.scope?.farms}
         showMethod
         boms={boms}
         bomHint={

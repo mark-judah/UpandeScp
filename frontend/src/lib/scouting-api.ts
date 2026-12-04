@@ -1065,7 +1065,7 @@ export interface CreateBomArgs {
 }
 
 export interface CreateBomResult {
-  status: "success" | "error";
+  status: "success" | "error" | "duplicate";
   message?: string;
   bom_name?: string;
 }

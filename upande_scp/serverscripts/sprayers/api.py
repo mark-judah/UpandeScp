@@ -224,33 +224,71 @@ def save_spray_team(team, members=None, farm=None, enabled=None, crop=None):
 		doc.enabled = 1 if str(enabled).lower() in ("1", "true") else 0
 
 	if members is not None:
-		if isinstance(members, str):
-			members = json.loads(members)
-		company = _farm_company(new_farm)
-		rows, seen = [], set()
-		for m in members or []:
-			emp = (m.get("employee") or "").strip()
-			role = m.get("role") or "Sprayer"
-			if not emp or emp in seen:
-				continue
-			if role not in TEAM_ROLES:
-				frappe.throw(f"Unknown team role: {role}")
-			info = frappe.db.get_value("Employee", emp, ["status", "company"], as_dict=True)
-			if not info:
-				frappe.throw(f"Employee {emp} does not exist.")
-			existing = any(r.name1 == emp for r in doc.get("team") or [])
-			if not existing:
-				if info.status != "Active":
-					frappe.throw(f"Employee {emp} is not active.")
-				if not company:
-					frappe.throw("Set the team's farm (with a company) before adding members.")
-				if info.company != company:
-					frappe.throw(f"Employee {emp} is not in {company}.")
-			seen.add(emp)
-			rows.append({"name1": emp, "role": role})
-		doc.set("team", rows)
+		doc.set("team", _member_rows(members, _farm_company(new_farm), {r.name1 for r in doc.get("team") or []}))
 
 	doc.save(ignore_permissions=True)
+	return get_spray_teams_one(doc.name)
+
+
+def _member_rows(members, company, existing=frozenset()) -> list[dict]:
+	"""Validated Spray Team Details rows from [{employee, role}].
+
+	Someone already on the team may stay whatever their status or company; a new
+	member must be Active and in the farm's company. Duplicates collapse to the first.
+	"""
+	if isinstance(members, str):
+		members = json.loads(members)
+	rows, seen = [], set()
+	for m in members or []:
+		emp = (m.get("employee") or "").strip()
+		role = m.get("role") or "Sprayer"
+		if not emp or emp in seen:
+			continue
+		if role not in TEAM_ROLES:
+			frappe.throw(f"Unknown team role: {role}")
+		info = frappe.db.get_value("Employee", emp, ["status", "company"], as_dict=True)
+		if not info:
+			frappe.throw(f"Employee {emp} does not exist.")
+		if emp not in existing:
+			if info.status != "Active":
+				frappe.throw(f"Employee {emp} is not active.")
+			if not company:
+				frappe.throw("Set the team's farm (with a company) before adding members.")
+			if info.company != company:
+				frappe.throw(f"Employee {emp} is not in {company}.")
+		seen.add(emp)
+		rows.append({"name1": emp, "role": role})
+	return rows
+
+
+@frappe.whitelist(methods=["POST"])
+def create_spray_team(team_name, farm, members=None, crop=None):
+	"""Make a new enabled Spray Team on a farm (the plan form's "+" next to the team).
+
+	``members`` is [{employee, role}] and must name a Supervisor. Allowed to whoever may
+	manage that farm's teams (see ``scope``); the name must be new and the members
+	Active employees of the farm's company. Returns the team as ``get_spray_teams`` does.
+	"""
+	sc = scope(crop)
+	name = " ".join((team_name or "").split())
+	if not name:
+		frappe.throw("Give the team a name.")
+	if not farm:
+		frappe.throw("Pick the farm the team works on.")
+	if not frappe.db.exists("Farm", farm):
+		frappe.throw(f"Farm {farm} does not exist.")
+	_assert_farm(sc, farm)
+	if frappe.db.exists("Spray Team", {"name": name}) or frappe.db.exists(
+		"Spray Team", {"team_name": name}
+	):
+		frappe.throw(f"A spray team named {name} already exists.")
+	rows = _member_rows(members, _farm_company(farm))
+	if not any(r["role"] == "Supervisor" for r in rows):
+		frappe.throw("A spray team needs a supervisor.")
+	doc = frappe.get_doc(
+		{"doctype": "Spray Team", "team_name": name, "custom_farm": farm, "enabled": 1, "team": rows}
+	)
+	doc.insert(ignore_permissions=True)
 	return get_spray_teams_one(doc.name)
 
 

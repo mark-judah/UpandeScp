@@ -131,6 +131,20 @@ export const saveSprayTeam = (
     ...crop(c),
   });
 
+/** Make a new Spray Team on a farm; `members` must include a Supervisor. */
+export const createSprayTeam = (
+  team_name: string,
+  farm: string,
+  members: { employee: string; role: TeamRole }[],
+  c?: string,
+) =>
+  call<SprayTeam>(`${API}.create_spray_team`, {
+    team_name,
+    farm,
+    members: JSON.stringify(members),
+    ...crop(c),
+  });
+
 export const fetchSprayers = (c?: string) =>
   call<SprayersPayload>(`${API}.get_sprayers`, crop(c));
 

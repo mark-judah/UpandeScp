@@ -31,7 +31,7 @@ export function MapControlPanel({
     <div
       data-testid={testId}
       className={cn(
-        docked ? "relative w-[min(240px,calc(100vw-1rem))]" : "absolute left-3 top-[9.5rem] z-[1000] w-[min(240px,calc(100%-5rem))]",
+        docked ? "relative w-[min(240px,calc(100vw-1rem))]" : "absolute left-3 top-[9.5rem] z-[var(--z-map-panel)] w-[min(240px,calc(100%-5rem))]",
         "rounded-2xl border bg-card/95 shadow-[var(--sd-shadow-1)] backdrop-blur",
         className,
       )}

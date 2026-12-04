@@ -846,7 +846,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
                 aria-label="Layers"
                 title="Layers"
                 data-testid="map-layers-button"
-                className="absolute right-[10px] top-[112px] z-[1000] flex h-[29px] w-[29px] items-center justify-center rounded bg-white text-neutral-800 shadow-[0_0_0_2px_rgba(0,0,0,0.1)] hover:bg-neutral-100"
+                className="absolute right-[10px] top-[112px] z-[var(--z-map-panel)] flex h-[29px] w-[29px] items-center justify-center rounded bg-white text-neutral-800 shadow-[0_0_0_2px_rgba(0,0,0,0.1)] hover:bg-neutral-100"
               >
                 <Layers className="h-4 w-4" />
               </button>
@@ -870,7 +870,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
 
           {/* The key: a small floating card at the bottom-left of the map. */}
           <div
-            className="pointer-events-none absolute bottom-10 left-3 z-[1000] flex max-w-[min(18rem,calc(100%-1.5rem))] flex-col gap-1 rounded-2xl border bg-card/95 px-3 py-2 text-[0.7rem] text-muted-foreground shadow-[var(--sd-shadow-1)] backdrop-blur"
+            className="pointer-events-none absolute bottom-10 left-3 z-[var(--z-map-panel)] flex max-w-[min(18rem,calc(100%-1.5rem))] flex-col gap-1 rounded-2xl border bg-card/95 px-3 py-2 text-[0.7rem] text-muted-foreground shadow-[var(--sd-shadow-1)] backdrop-blur"
             data-testid="heat-legend"
             title={
               (multi ? "Each patch takes the colour of the worst selected observation there; stronger means higher. " : "") +

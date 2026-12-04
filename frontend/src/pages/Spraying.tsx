@@ -522,7 +522,7 @@ export function Spraying({ initialCrop }: { initialCrop?: string } = {}) {
           <LoadProgress
             active={loading}
             progress={null}
-            className="absolute left-16 top-3 z-[1000] rounded-md bg-card/95 px-2 py-1.5 shadow-md backdrop-blur"
+            className="absolute left-16 top-3 z-[var(--z-map-panel)] rounded-md bg-card/95 px-2 py-1.5 shadow-md backdrop-blur"
           />
 
           <MapKpiPill>

@@ -85,7 +85,7 @@ export function CreatorChipPicker({
     pos
       ? createPortal(
           <div
-            className={`fixed z-[1000] min-w-56 rounded-md border bg-popover shadow-md ${className}`}
+            className={`fixed z-[var(--z-popover)] min-w-56 rounded-md border bg-popover shadow-md ${className}`}
             style={{ top: pos.top, left: pos.left }}
             onMouseDown={onMouseDown}
           >

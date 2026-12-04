@@ -41,6 +41,23 @@ html { font-size: 85%; }
 
 /* ─── Kaitet design tokens (mirrors scouting_dashboard.css :root) ─── */
 :root {
+  /* Z-INDEX SCALE (mirrored in lib/z-layers.ts; use var(--z-*), never a raw
+     number). Maps sit lowest. Leaflet's own panes reach 700 and its controls
+     1000, so the map tiers sit at or below 1010 and EVERY overlay that must
+     clear a map (header, dialogs, popovers such as the date picker) sits above. */
+  --z-map-layer: 400;
+  --z-map-panel: 1000;
+  --z-map-control: 1010;
+  --z-header: 1100;
+  --z-sidebar: 1150;
+  --z-overlay: 1200;
+  --z-dialog: 1300;
+  --z-viewer: 1340;
+  --z-viewer-body: 1341;
+  --z-popover: 1400;
+  --z-tooltip: 1450;
+  --z-toast: 1500;
+
   /* Surfaces — warm-paper identity ported from the reference design
      (doc references/design/ufd-modern-7-scouting.html, 2026-07-15).
      Kept the --sd-* token NAMES so every page that reads them keeps

@@ -240,10 +240,10 @@ describe("open-field Application Plan", () => {
     expect(fetchOpenFieldBlocks).toHaveBeenCalledWith("Potato");
   });
 
-  it("gives the planning column the larger share, with the block selector in the toolbar", async () => {
+  it("gives the planning column 35% and the map the rest, with the block selector in the toolbar", async () => {
     await renderPage();
     const col = screen.getByTestId("plan-column");
-    expect(col.className).toContain("lg:w-[58%]");
+    expect(col.className).toContain("lg:w-[35%]");
     expect(col.className).toContain("w-full");
     expect(screen.getByTestId("plan-map").className).toContain("flex-1");
     expect(within(col).queryAllByRole("article")).toHaveLength(0);

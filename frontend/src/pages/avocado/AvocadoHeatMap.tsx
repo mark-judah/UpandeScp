@@ -842,7 +842,6 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
             onSelect={onListSelect}
             focus={focus}
             hideBlockPicker
-            viewlets
             onFocusBlock={(b) => { setFocus(b); flyToBlock(b); }}
             onBlocks={(gs: OpenFieldGroup[]) => {
               setGroups(gs);

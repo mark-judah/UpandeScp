@@ -1,0 +1,46 @@
+/* Heat timeline motion, named once. Moves in place ease in-out; presses ease out.
+ *   step to step   playhead glides 260 ms (ease-in-out), the picture morphs under it
+ *   play / pause   the two icons cross-fade through a 2 px blur, 0.3 -> 1, 160 ms
+ *   drag           the playhead follows the pointer 1:1 (no transition)
+ * Reduced motion: no glide, no icon scale; opacity changes stay. */
+:root {
+  --ht-ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+  --ht-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ht-glide: 260ms;
+  --ht-swap: 160ms;
+}
+
+.ht-play { transition: transform 150ms var(--ht-ease-out), background-color 120ms ease; position: relative; }
+.ht-play::before { content: ""; position: absolute; inset: -4px; border-radius: 9999px; }
+.ht-play:active { transform: scale(0.97); }
+.ht-ico {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  transition: opacity var(--ht-swap) var(--ht-ease-out), transform var(--ht-swap) var(--ht-ease-out), filter var(--ht-swap) var(--ht-ease-out);
+}
+.ht-ico[data-on="false"] { opacity: 0; transform: scale(0.3); filter: blur(2px); }
+.ht-ico[data-on="true"] { opacity: 1; transform: none; filter: none; }
+
+.ht-head {
+  position: absolute; inset-block: 0; left: 0; width: calc(100% / var(--n, 1));
+  transform: translateX(calc(var(--i, 0) * 100%));
+  transition: transform var(--ht-glide) var(--ht-ease-in-out), opacity 150ms ease;
+  pointer-events: none;
+}
+.ht-fill {
+  position: absolute; inset-block: 0; left: 0; width: 100%; transform-origin: left;
+  transform: scaleX(var(--fill, 0));
+  transition: transform var(--ht-glide) var(--ht-ease-in-out);
+  pointer-events: none;
+}
+.ht-track[data-drag="true"] .ht-head,
+.ht-track[data-drag="true"] .ht-fill { transition: none; }
+.ht-bar { transition: background-color 150ms ease, transform 150ms var(--ht-ease-out); transform-origin: bottom; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ht-head, .ht-fill, .ht-bar { transition: none; }
+  .ht-ico { transition: opacity var(--ht-swap) linear; transform: none !important; filter: none !important; }
+  .ht-play:active { transform: none; }
+}
+
+/* 32 px controls inside the capsule keep a 40 px hit area (grown, never the visual) */
+.ht-hit::before { content: ""; position: absolute; inset: -4px -2px; }

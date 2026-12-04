@@ -24,6 +24,9 @@ export interface Sample {
   x: number;
   y: number;
   v: number;
+  /** the block it was scouted in (index into the grid's `tags`; -1 = in none). When set, a cell
+   *  only takes samples of its own block: a pest in one block never colours the next one. */
+  g?: number;
 }
 
 const M_PER_DEG_LAT = 111_320;
@@ -114,6 +117,8 @@ export interface Grid {
   /** per cell (row 0 = north): index into `tags`, or -1 outside every polygon */
   owner: Int16Array;
   tags: string[];
+  /** cells that also lie in another block's polygon (overlapping outlines): cell -> those tags */
+  also: Map<number, number[]>;
 }
 
 /** Lay a grid over the polygons (~`cellM` metres, coarsened until it holds at
@@ -149,6 +154,7 @@ export function buildGrid(polys: Poly[], frame: Frame, cellM = 10, maxCells = 40
     return i;
   });
   const owner = new Int16Array(cols * rows).fill(-1);
+  const also = new Map<number, number[]>();
   const dx = cell / frame.mx;
   const dy = cell / frame.my;
   for (let pi = 0; pi < polys.length; pi++) {
@@ -161,12 +167,19 @@ export function buildGrid(polys: Poly[], frame: Frame, cellM = 10, maxCells = 40
       const y = maxY - (r + 0.5) * dy;
       for (let c = c0; c <= c1; c++) {
         const i = r * cols + c;
-        if (owner[i] !== -1) continue;
-        if (inPoly(minX + (c + 0.5) * dx, y, p)) owner[i] = polyTag[pi];
+        const t = polyTag[pi];
+        if (owner[i] === t) continue;
+        if (!inPoly(minX + (c + 0.5) * dx, y, p)) continue;
+        if (owner[i] === -1) owner[i] = t;
+        else {
+          const l = also.get(i);
+          if (!l) also.set(i, [t]);
+          else if (!l.includes(t)) l.push(t);
+        }
       }
     }
   }
-  return { cols, rows, cellM: cell, frame, west: minX, south, east, north: maxY, owner, tags };
+  return { cols, rows, cellM: cell, frame, west: minX, south, east, north: maxY, owner, tags, also };
 }
 
 /** Bucket grid over samples (CSR layout: one typed array, no per-query Map). */
@@ -266,55 +279,109 @@ export interface IdwOpts {
 export interface Field {
   /** NaN where no sample lies within the radius (or the cell is outside) */
   value: Float32Array;
-  /** distance to the nearest sample (m); Infinity when unfilled */
+  /** distance to the nearest sample (m) where it is within twice the radius; Infinity beyond */
   dist: Float32Array;
+  /** cells in overlapping outlines (grid.also): the value and distance each other block gives
+   *  there from its own samples, as [tag, value, dist] */
+  also?: Map<number, Array<[number, number, number]>>;
 }
 
 /** Inverse-distance-weighted mean of the k nearest samples within the radius,
- *  per inside cell. Zeros are real samples. */
+ *  per inside cell. Zeros are real samples. Samples that carry a block (`g`) are
+ *  interpolated per block: a cell only sees samples of the block that owns it, so
+ *  a block with no samples of its own stays unfilled. */
 export function idwField(grid: Grid, samples: Sample[], opts: IdwOpts = {}): Field {
   const k = opts.k ?? 8, power = opts.power ?? 2, R = opts.radiusM ?? 120;
   const n = grid.cols * grid.rows;
   const value = new Float32Array(n).fill(NaN);
   const dist = new Float32Array(n).fill(Infinity);
   if (!samples.length) return { value, dist };
-  const idx = new BucketIndex(samples, R / 4);
-  const d2s = new Float64Array(k), vs = new Float64Array(k);
-  for (let r = 0; r < grid.rows; r++) {
-    const y = (grid.north - grid.south) * grid.frame.my - (r + 0.5) * grid.cellM; // metres up from south
-    for (let c = 0; c < grid.cols; c++) {
-      const i = r * grid.cols + c;
-      if (grid.owner[i] < 0) continue;
-      const x = (c + 0.5) * grid.cellM;
-      const m = idx.nearestK(x, y, k, R, d2s, vs);
-      if (!m) continue;
-      let num = 0, den = 0;
-      if (d2s[0] < 1e-6) {
-        value[i] = vs[0];
-      } else {
-        for (let j = 0; j < m; j++) {
-          const w = 1 / Math.pow(d2s[j], power / 2);
-          num += w * vs[j];
-          den += w;
-        }
-        value[i] = num / den;
-      }
-      dist[i] = Math.sqrt(d2s[0]);
+  const perBlock = samples.some((s) => s.g !== undefined);
+  const byBlock = new Map<number, BucketIndex>();
+  if (perBlock) {
+    const groups = new Map<number, Sample[]>();
+    for (const s of samples) {
+      if (s.g === undefined || s.g < 0) continue;
+      const l = groups.get(s.g);
+      if (l) l.push(s);
+      else groups.set(s.g, [s]);
     }
+    for (const [g, l] of groups) byBlock.set(g, new BucketIndex(l, R / 4));
   }
-  return { value, dist };
+  const global = perBlock ? null : new BucketIndex(samples, R / 4);
+  const d2s = new Float64Array(k), vs = new Float64Array(k);
+  const H = (grid.north - grid.south) * grid.frame.my;
+  /** [value, dist] at cell i from `idx`, or null with nothing in reach */
+  const at = (idx: BucketIndex, i: number): [number, number] | null => {
+    const c = i % grid.cols, r = (i - c) / grid.cols;
+    const m = idx.nearestK((c + 0.5) * grid.cellM, H - (r + 0.5) * grid.cellM, k, R, d2s, vs);
+    if (!m) return null;
+    if (d2s[0] < 1e-6) return [vs[0], Math.sqrt(d2s[0])];
+    let num = 0, den = 0;
+    for (let j = 0; j < m; j++) {
+      const w = 1 / Math.pow(d2s[j], power / 2);
+      num += w * vs[j];
+      den += w;
+    }
+    return [num / den, Math.sqrt(d2s[0])];
+  };
+  for (let i = 0; i < n; i++) {
+    if (grid.owner[i] < 0) continue;
+    const idx = global ?? byBlock.get(grid.owner[i]);
+    const got = idx ? at(idx, i) : null;
+    if (!got) {
+      // out of reach: no value, but the distance (up to 2R) so the edge of the unscouted part
+      // can be drawn as a smooth curve at R
+      if (idx) {
+        const c = i % grid.cols, r = (i - c) / grid.cols;
+        if (idx.nearestK((c + 0.5) * grid.cellM, H - (r + 0.5) * grid.cellM, 1, 2 * R, d2s, vs)) dist[i] = Math.sqrt(d2s[0]);
+      }
+      continue;
+    }
+    value[i] = got[0];
+    dist[i] = got[1];
+  }
+  const also = new Map<number, Array<[number, number, number]>>();
+  if (perBlock)
+    for (const [i, tags] of grid.also ?? [])
+      for (const t of tags) {
+        const idx = byBlock.get(t);
+        const got = idx ? at(idx, i) : null;
+        if (!got) continue;
+        const l = also.get(i);
+        if (l) l.push([t, got[0], got[1]]);
+        else also.set(i, [[t, got[0], got[1]]]);
+      }
+  return { value, dist, also };
 }
 
-/** Sample coordinates into the grid's metre frame (origin = grid south-west). */
+/** Sample coordinates into the grid's metre frame (origin = grid south-west).
+ *  With `perBlock`, each sample is tied to its block: the `block` it was scouted
+ *  in when the grid knows that block, else the block whose cell it falls in
+ *  (-1 = none, so it colours nothing). */
 export function samplesToGrid(
   grid: Grid,
-  pts: Array<{ lng: number; lat: number; v: number }>,
+  pts: Array<{ lng: number; lat: number; v: number; block?: string }>,
+  perBlock = false,
 ): Sample[] {
-  return pts.map((p) => ({
-    x: (p.lng - grid.west) * grid.frame.mx,
-    y: (p.lat - grid.south) * grid.frame.my,
-    v: p.v,
-  }));
+  const tagIdx = perBlock ? new Map(grid.tags.map((t, i) => [t, i])) : null;
+  const dx = (grid.east - grid.west) / grid.cols, dy = (grid.north - grid.south) / grid.rows;
+  return pts.map((p) => {
+    const s: Sample = {
+      x: (p.lng - grid.west) * grid.frame.mx,
+      y: (p.lat - grid.south) * grid.frame.my,
+      v: p.v,
+    };
+    if (tagIdx) {
+      let g = p.block ? tagIdx.get(p.block) : undefined;
+      if (g === undefined) {
+        const c = Math.floor((p.lng - grid.west) / dx), r = Math.floor((grid.north - p.lat) / dy);
+        g = c >= 0 && c < grid.cols && r >= 0 && r < grid.rows ? grid.owner[r * grid.cols + c] : -1;
+      }
+      s.g = g;
+    }
+    return s;
+  });
 }
 
 export interface Cuts {
@@ -364,42 +431,4 @@ export function summarizeByOwner(grid: Grid, field: Field, cuts: Cuts) {
     redShare: cnt[o] ? red[o] / cnt[o] : 0,
     coverage: total[o] ? cnt[o] / total[o] : 0,
   }));
-}
-
-/** RGBA pixels (row 0 north). Estimated cells fade with distance to the nearest
- *  sample; cells with nothing within reach get a faint hatch. */
-export function renderRgba(
-  grid: Grid,
-  field: Field,
-  cuts: Cuts,
-  colors: [string, string, string],
-  radiusM = 120,
-  /** Opacity per class (and for a scouted-clean 0): one colour at several strengths, as the open
-   *  field paints a pest in its own colour. Omitted: the original fixed alpha. */
-  alphas?: { low: number; mid: number; high: number; clean: number },
-): Uint8ClampedArray {
-  const rgb = colors.map((h) => [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16)));
-  const classAlpha = alphas ? [alphas.low, alphas.mid, alphas.high] : null;
-  const out = new Uint8ClampedArray(grid.cols * grid.rows * 4);
-  for (let r = 0; r < grid.rows; r++)
-    for (let c = 0; c < grid.cols; c++) {
-      const i = r * grid.cols + c;
-      if (grid.owner[i] < 0) continue;
-      const v = field.value[i];
-      const o = i * 4;
-      if (Number.isNaN(v)) {
-        if ((r + c) % 3 === 0) {
-          out[o] = 90; out[o + 1] = 90; out[o + 2] = 84; out[o + 3] = 70;
-        }
-        continue;
-      }
-      const cls = classOf(v, cuts);
-      const col = rgb[cls];
-      const t = Math.min(1, field.dist[i] / radiusM);
-      out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
-      out[o + 3] = classAlpha && alphas
-        ? Math.round(255 * (v <= 0 ? alphas.clean : classAlpha[cls]) * (1 - 0.6 * t))
-        : Math.round(255 * (0.8 - 0.55 * t));
-    }
-  return out;
 }

@@ -147,6 +147,20 @@ interface Uniforms {
   col: WebGLUniformLocation | null;
 }
 
+/** How the lattice is drawn. The default is the scouting map's (filled triangles, grey outlines);
+ *  `fill: false` draws the outlines only, as an overlay on a heat field (the Application Floor Plan's
+ *  contour bands), in its own ink and from its own zooms. */
+export interface LatticeStyle {
+  fill?: boolean;
+  /** outline colour 0..1 (default: the map's line grey) */
+  lineRgb?: [number, number, number];
+  hexaAlpha?: number;
+  triLineAlpha?: number;
+  /** where the triangle outlines start (default max(TRI_LINE_ZOOM, triZoom)) */
+  triLineZoom?: number;
+}
+const LINE_RGB: [number, number, number] = [0x2a / 255, 0x2a / 255, 0x26 / 255];
+
 export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
   id = LATTICE_LAYER_ID;
   type = "custom" as const;
@@ -176,6 +190,7 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     private triZoom: number,
     private hexaZoom = HEXA_LINE_ZOOM,
     unscoutedAlpha = UNSCOUTED_ALPHA,
+    private style: LatticeStyle = {},
   ) {
     this.unscoutedAlpha = unscoutedAlpha;
   }
@@ -368,10 +383,12 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     const M = a?.defaultProjectionData?.mainMatrix ?? a?.matrix ?? (Array.isArray(args) ? (args as number[]) : null);
     if (!M || M.length !== 16) return;
     const zoom = map.getZoom();
-    const fTri = this.visible.tri ? fade(zoom, this.triZoom) : 0;
-    const fLine = this.visible.tri ? fade(zoom, Math.max(TRI_LINE_ZOOM, this.triZoom)) : 0;
+    const st = this.style;
+    const fTri = this.visible.tri && st.fill !== false ? fade(zoom, this.triZoom) : 0;
+    const fLine = this.visible.tri ? fade(zoom, st.triLineZoom ?? Math.max(TRI_LINE_ZOOM, this.triZoom)) : 0;
     const fHex = this.visible.hexa ? fade(zoom, this.hexaZoom) : 0;
-    if (!fTri && !fHex) return;
+    if (!fTri && !fHex && !fLine) return;
+    const lineRgb = st.lineRgb ?? LINE_RGB;
     // u_m = M · translate(ref), in float64, then float32: offsets stay small and exact.
     const [rx, ry] = this.ref;
     const m = new Float32Array(16);
@@ -413,8 +430,8 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     }
     if (fLine > 0) {
       g.useProgram(this.progTriLine);
-      const al = TRI_LINE_ALPHA * fLine;
-      g.uniform4f(uni.get(this.progTriLine!)!.col, (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
+      const al = Math.min(1, (st.triLineAlpha ?? TRI_LINE_ALPHA) * fLine);
+      g.uniform4f(uni.get(this.progTriLine!)!.col, lineRgb[0] * al, lineRgb[1] * al, lineRgb[2] * al, al);
       for (const b of shown) {
         uniforms(this.progTriLine!, b);
         g.bindVertexArray(b.vaoTriLine!);
@@ -423,8 +440,8 @@ export class FieldLatticeLayer implements maplibregl.CustomLayerInterface {
     }
     if (fHex > 0) {
       g.useProgram(this.progHex);
-      const al = HEXA_ALPHA * fHex;
-      g.uniform4f(uni.get(this.progHex!)!.col, (0x2a / 255) * al, (0x2a / 255) * al, (0x26 / 255) * al, al);
+      const al = Math.min(1, (st.hexaAlpha ?? HEXA_ALPHA) * fHex);
+      g.uniform4f(uni.get(this.progHex!)!.col, lineRgb[0] * al, lineRgb[1] * al, lineRgb[2] * al, al);
       for (const b of shown) {
         uniforms(this.progHex!, b);
         g.bindVertexArray(b.vaoHex!);

@@ -307,14 +307,15 @@ describe("open-field Application Plan", () => {
     expect(within(card).getByText(/On triad 1 of hexa 1/)).toBeInTheDocument();
   });
 
-  it("paints the heat in the pest's own colour, never green / amber / red", async () => {
+  it("keys the contour bands as none / medium / high and the hatched unscouted part, and draws them as contour layers", async () => {
     await renderPage();
     const legend = screen.getByTestId("heat-legend");
-    const tones = Array.from(legend.querySelectorAll<HTMLElement>("[data-tone] span")).map((el) => el.style.background);
-    expect(tones).toHaveLength(3);
-    for (const t of tones) expect(t.replace(/\s/g, "")).toMatch(/^rgba\(51,102,204,/);
-    expect(within(legend).getByText("Low")).toBeInTheDocument();
-    expect(legend.innerHTML).not.toMatch(/#5bb45d|#e9a23b|#dc2626|rgb\(91, 180, 93\)|rgb\(220, 38, 38\)/);
+    const tones = Array.from(legend.querySelectorAll<HTMLElement>("[data-tone] span")).map((el) => el.style.background.replace(/\s/g, ""));
+    expect(tones).toEqual(["rgb(91,180,93)", "rgb(233,162,59)", "rgb(220,38,38)"]);
+    expect(within(legend).getByText("Not scouted")).toBeInTheDocument();
+    expect(MAP.sources.has("heat-bands")).toBe(true);
+    expect(MAP.sources.has("heat-lines")).toBe(true);
+    expect(MAP.sources.has("heat-unscouted")).toBe(true);
   });
 
   it("keeps the pest's own colour when the weekly threshold sets the level (only intensity varies)", async () => {

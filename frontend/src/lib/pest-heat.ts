@@ -2,42 +2,47 @@
 import type { ScoutingEntry } from "./scouting-types";
 import type { TrapLocations } from "./scouting-api";
 import {
-  buildGrid, DEFAULT_CUTS, idwField, makeFrame, polysFromGeojson, polysNear, quantileCuts, renderRgba,
-  samplesToGrid, summarizeByOwner,
+  buildGrid, DEFAULT_CUTS, idwField, makeFrame, polysFromGeojson, polysNear, quantileCuts,
+  samplesToGrid, summarizeByOwner, type Field, type Poly,
 } from "./idw";
 
 export const FIELD_RADIUS_M = 120;
+/** Band colours of the field: none/low, medium, high. */
+export const FIELD_COLORS: [string, string, string] = ["#5bb45d", "#e9a23b", "#dc2626"];
 export type FieldResult =
-  | { kind: "ok"; grid: NonNullable<ReturnType<typeof buildGrid>>; cuts: ReturnType<typeof quantileCuts>;
-      rgba: Uint8ClampedArray; blocks: ReturnType<typeof summarizeByOwner>; samples: number; traps: number; hits: number }
+  | { kind: "ok"; grid: NonNullable<ReturnType<typeof buildGrid>>; polys: Poly[]; cuts: ReturnType<typeof quantileCuts>;
+      field: Field; blocks: ReturnType<typeof summarizeByOwner>; samples: number; traps: number; hits: number }
   | { kind: "no-samples" }   // nothing geo-tagged for this observation/crop
   | { kind: "no-blocks" };   // geo-tagged scouting, but no block polygon within reach
 
-/** The whole field for one observation. Crop-agnostic: the entries and the
- *  traps handed in are already the route crop's; a crop with no block
- *  polygons (coffee before its blocks are keyed in) yields "no-blocks". */
+/** The whole field for one observation, interpolated block by block (a cell only
+ *  takes the samples of its own block). Crop-agnostic: the entries and the traps
+ *  handed in are already the route crop's; a crop with no block polygons (coffee
+ *  before its blocks are keyed in) yields "no-blocks". */
 export function computeField(
   entries: ScoutingEntry[],
   obs: { kind: ObsKind; name: string },
   blocks: { features: Array<{ geometry: any; properties?: any }> },
   fixedTraps: TrapLocations,
   tagOf: (props: any) => string,
-  colors: [string, string, string],
-  /** Opacity per class: the open field paints one pest colour at several strengths. */
-  alphas?: { low: number; mid: number; high: number; clean: number },
+  /** Lay the grid out from these entries instead (the whole window), so fields drawn
+   *  from slices of it (one week each) share one grid.
+   *  With it, a slice with no samples still returns its (unscouted) field. */
+  gridEntries?: ScoutingEntry[],
 ): FieldResult {
   const pts = buildHeatPoints(entries, obs, fixedTraps);
-  if (!pts.length) return { kind: "no-samples" };
-  const lat0 = pts.reduce((s, p) => s + p.lat, 0) / pts.length;
-  const lng0 = pts.reduce((s, p) => s + p.lng, 0) / pts.length;
+  const gpts = gridEntries ? buildHeatPoints(gridEntries, obs, fixedTraps) : pts;
+  if (!gpts.length) return { kind: "no-samples" };
+  const lat0 = gpts.reduce((s, p) => s + p.lat, 0) / gpts.length;
+  const lng0 = gpts.reduce((s, p) => s + p.lng, 0) / gpts.length;
   const frame = makeFrame(lng0, lat0);
-  const polys = polysNear(polysFromGeojson(blocks, tagOf), pts, FIELD_RADIUS_M, frame);
+  const polys = polysNear(polysFromGeojson(blocks, tagOf), gpts, FIELD_RADIUS_M, frame);
   const grid = buildGrid(polys, frame, 10, 40_000);
   if (!grid) return { kind: "no-blocks" };
-  const field = idwField(grid, samplesToGrid(grid, pts), { k: 8, power: 2, radiusM: FIELD_RADIUS_M });
+  const field = idwField(grid, samplesToGrid(grid, pts, true), { k: 8, power: 2, radiusM: FIELD_RADIUS_M });
   const cuts = DEFAULT_CUTS;
   return {
-    kind: "ok", grid, cuts, rgba: renderRgba(grid, field, cuts, colors, FIELD_RADIUS_M, alphas),
+    kind: "ok", grid, polys, cuts, field,
     blocks: summarizeByOwner(grid, field, cuts), samples: pts.length,
     traps: pts.filter((p) => p.trap).length, hits: pts.filter((p) => p.v > 0).length,
   };
@@ -54,6 +59,8 @@ export interface HeatPoint {
   lat: number;
   v: number;
   trap?: boolean;
+  /** the block the entry was scouted in (traps: none, placed by location) */
+  block?: string;
 }
 
 function num(v: unknown): number | null {
@@ -95,7 +102,7 @@ export function buildHeatPoints(
   obs: { kind: ObsKind; name: string },
   fixedTraps: TrapLocations = {},
 ): HeatPoint[] {
-  const loc = new Map<string, { lng: number; lat: number; sum: number; n: number }>();
+  const loc = new Map<string, { lng: number; lat: number; sum: number; n: number; block: string }>();
   const traps = new Map<string, { sum: number; n: number }>();
   for (const e of entries) {
     if (obs.kind === "pest")
@@ -114,14 +121,17 @@ export function buildHeatPoints(
     } else {
       for (const d of e.diseases_scouting_entry || []) if (d.disease === obs.name) v += diseaseValue(d.severity_level);
     }
-    const key = `${(lat as number).toFixed(5)},${(lng as number).toFixed(5)}`;
+    const block = e.block || "";
+    const key = `${block}|${(lat as number).toFixed(5)},${(lng as number).toFixed(5)}`;
     const a = loc.get(key);
     if (a) {
       a.sum += v;
       a.n++;
-    } else loc.set(key, { lng: lng as number, lat: lat as number, sum: v, n: 1 });
+    } else loc.set(key, { lng: lng as number, lat: lat as number, sum: v, n: 1, block });
   }
-  const out: HeatPoint[] = [...loc.values()].map((a) => ({ lng: a.lng, lat: a.lat, v: a.sum / a.n }));
+  const out: HeatPoint[] = [...loc.values()].map((a) => ({
+    lng: a.lng, lat: a.lat, v: a.sum / a.n, ...(a.block ? { block: a.block } : {}),
+  }));
   for (const [trap, a] of traps) {
     const f = fixedTraps[trap];
     out.push({ lng: f.lng, lat: f.lat, v: a.sum / a.n, trap: true });

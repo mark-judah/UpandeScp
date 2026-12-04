@@ -9,7 +9,8 @@
  *      ``observation_colors.PEST_DEFAULTS`` / ``DISEASE_DEFAULTS``) so a
  *      fresh install — or a name we haven't seen before but matches a
  *      synonym — still renders something meaningful.
- *   3. Neutral grey when nothing matches.
+ *   3. Deterministic hash palette colour (stable per name); grey only for a
+ *      blank name.
  *
  * Use the React hook ``useObservationColors`` from a component to get a
  * resolver bound to the live override map; non-React callers can call
@@ -59,6 +60,70 @@ export const DISEASE_PALETTE: Record<string, string> = {
 
 export const OBS_DEFAULT_COLOR = "#9ca3af";
 
+/** Multi-crop (Rose / Avocado / Coffee) canonical colours: mirror of the
+ *  second half of observation_colors.py. Without these a coffee pest whose
+ *  live colour has not arrived (slow or failed fetch) rendered grey. */
+const EXTRA_PESTS: Record<string, string> = {
+  "Scale Insects": "#78716b",
+  Weevils: "#57534e",
+  Caterpillars: "#84cc16",
+  "Coconut Bug": "#b45309",
+  "Fruit fly (Bactocera)": "#0891b2",
+  "Fruit fly (Ceratitis)": "#0e7490",
+  "Leaf Rollers": "#65a30d",
+  Loopers: "#4d7c0f",
+  "Mosquito Bugs": "#be123c",
+  Stinkbug: "#15803d",
+  "Unidentified Insects": "#9ca3af",
+  "Antestia Bug": "#7c3aed",
+  "Capsid Bug": "#db2777",
+  "Lace Bug": "#0d9488",
+  "Leaf Skeletonizer": "#ca8a04",
+  "Leaf Miner": "#a16207",
+  "Tailed Caterpillar": "#22c55e",
+  "Systates Weevil": "#78350f",
+  "Kenya Mealybug": "#facc15",
+  "Brown Scale": "#92400e",
+  "Yellow Termites": "#fde047",
+  "Green Scale": "#4ade80",
+  "Coffee Thrips": "#1d4ed8",
+  "Berry Moth": "#e11d48",
+  "Berry Borer": "#831843",
+  "Sting Caterpillar": "#a3e635",
+};
+
+const EXTRA_DISEASES: Record<string, string> = {
+  "Bacterial Wilt": "#b91c1c",
+  "Coffee Berry Disease": "#7f1d1d",
+  "Coffee Leaf Rust": "#ea580c",
+  "Coffee Wilt (Fusarium)": "#713f12",
+  "Brown Eye Spot": "#a16207",
+  "Bacterial Blight of Coffee": "#1e3a8a",
+  Anthracnose: "#292524",
+  "Cercospora Spot": "#6d28d9",
+  "Phytophthora Root Rot": "#365314",
+  "Avocado Scab": "#9a3412",
+};
+
+/** Distinct hues for names nobody has coloured yet: stable per name. */
+const HASH_PALETTE = [
+  "#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2",
+  "#db2777", "#65a30d", "#ea580c", "#4f46e5", "#0d9488", "#a21caf",
+  "#ca8a04", "#0369a1", "#be123c", "#15803d",
+];
+
+/** Deterministic fallback colour for a known name: same name, same colour,
+ *  every load. Never grey. */
+export function hashColor(name: string, kind: ObsKind): string {
+  const k = `${kind}:${norm(name)}`;
+  let h = 2166136261;
+  for (let i = 0; i < k.length; i++) {
+    h ^= k.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return HASH_PALETTE[(h >>> 0) % HASH_PALETTE.length];
+}
+
 const PEST_LOOKUP: Record<string, string> = (() => {
   const m: Record<string, string> = {};
   const add = (keys: string[], hex: string) =>
@@ -81,6 +146,7 @@ const PEST_LOOKUP: Record<string, string> = (() => {
   add(["White Flies", "White Fly", "Whitefly", "Whiteflies"], "#6b7280");
   add(["Mealybugs", "Mealybug", "Mealy Bug", "Mealy Bugs"], "#d4a017");
   add(["Unidentified Moth", "Unknown Moth"], "#fb923c");
+  for (const [k, hex] of Object.entries(EXTRA_PESTS)) add([k], hex);
   return m;
 })();
 
@@ -95,6 +161,7 @@ const DISEASE_LOOKUP: Record<string, string> = (() => {
   add(["Botrytis", "Botyrtis"], "#a855f7");
   add(["Agrobacteria", "Agrobacterium"], "#eab308");
   add(["Rust"], "#c8a165");
+  for (const [k, hex] of Object.entries(EXTRA_DISEASES)) add([k], hex);
   return m;
 })();
 
@@ -134,7 +201,12 @@ export function loadObservationColors(force = false): Promise<ObsColorMap> {
       emitLive();
       return liveColors;
     })
-    .catch(() => liveColors);
+    .catch(() => {
+      // A failed fetch must not be cached for the session, or every later
+      // caller gets the empty map for good: drop it so the next one retries.
+      liveColorsPromise = null;
+      return liveColors;
+    });
   return liveColorsPromise;
 }
 
@@ -171,7 +243,7 @@ export function pestColor(
     }
   }
   const hit = PEST_LOOKUP[k];
-  return hit || OBS_DEFAULT_COLOR;
+  return hit || hashColor(name, "pest");
 }
 
 export function diseaseColor(
@@ -188,7 +260,7 @@ export function diseaseColor(
     }
   }
   const hit = DISEASE_LOOKUP[k];
-  return hit || OBS_DEFAULT_COLOR;
+  return hit || hashColor(name, "disease");
 }
 
 export function observationColor(
@@ -226,8 +298,12 @@ export function useObservationColors(): {
 } {
   const [map, setMap] = useState<ObsColorMap>(liveColors);
   useEffect(() => {
+    const unsub = subscribeObservationColors(setMap);
+    // The fetch can finish between first render and this effect (App.tsx
+    // starts it at boot): resync, or that update is lost.
+    setMap(liveColors);
     void loadObservationColors();
-    return subscribeObservationColors(setMap);
+    return unsub;
   }, []);
   // Memoised: consumers list these functions in effect deps, and a fresh
   // identity every render re-ran those effects (e.g. refitting a map).

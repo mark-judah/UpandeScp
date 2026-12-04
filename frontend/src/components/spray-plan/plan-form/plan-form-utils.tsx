@@ -11,7 +11,7 @@ import type { ChemicalItem, RateLimit } from "@/lib/scouting-api";
 export function rateLimitError(
   itemCode: string | undefined,
   rate: number | undefined,
-  limits: Record<string, RateLimit>,
+  limits: Record<string, Pick<RateLimit, "lower" | "upper">>,
 ): string | null {
   if (!itemCode || !rate || rate <= 0) return null;
   const lim = limits[itemCode];

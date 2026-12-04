@@ -47,7 +47,7 @@ export function NewTankMixDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  rateLimits: Record<string, RateLimit>;
+  rateLimits: Record<string, Pick<RateLimit, "lower" | "upper">>;
   /** the greenhouse or block the mix is made for (custom_greenhouse) */
   place?: string;
   /** the plan's chemicals so far: each time the dialog opens they are put in the new

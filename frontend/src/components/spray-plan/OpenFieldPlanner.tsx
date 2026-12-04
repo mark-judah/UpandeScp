@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BlockMultiPicker } from "@/components/spray-plan/BlockMultiPicker";
+import { BlockViewlets } from "@/components/spray-plan/BlockViewlets";
 import { BlockPlanPanel } from "@/components/spray-plan/BlockPlanPanel";
 import { CollapseSidebarHint } from "@/components/spray-plan/CollapseSidebarHint";
 import { DraftBatchPanel } from "@/components/spray-plan/DraftBatchPanel";
@@ -43,9 +44,12 @@ export interface OpenFieldPlannerProps {
   hideBlockPicker?: boolean;
   /** A block picked in the panel's Jump to block: the page brings it into view on its map. */
   onFocusBlock?: (block: string) => void;
+  /** Show the blocks as viewlets, each with a heat thumbnail of its recent pests and diseases
+   *  (picking one adds it to the plan). Replaces the plain list when both are asked for. */
+  viewlets?: boolean;
 }
 
-export function OpenFieldPlanner({ crop, selected, onSelect, focus, rowExtra, onBlocks, hideBlockPicker, onFocusBlock }: OpenFieldPlannerProps) {
+export function OpenFieldPlanner({ crop, selected, onSelect, focus, rowExtra, onBlocks, hideBlockPicker, onFocusBlock, viewlets }: OpenFieldPlannerProps) {
   const toast = useToast();
   const [groups, setGroups] = useState<OpenFieldGroup[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(true);
@@ -175,7 +179,23 @@ export function OpenFieldPlanner({ crop, selected, onSelect, focus, rowExtra, on
   return (
     <div className="flex flex-col gap-3" data-testid="open-field-planner">
       <CollapseSidebarHint />
-      {!hideBlockPicker && <section className="rounded-2xl border bg-card p-3">
+      {viewlets && <section className="rounded-2xl border bg-card p-3" data-testid="block-viewlets-section">
+        <div className="mb-2 flex items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold">Blocks</h2>
+          <span className="text-xs text-muted-foreground">
+            {selected.length ? `${selected.length} in the plan` : "Pick a block to plan it"}
+          </span>
+        </div>
+        <BlockViewlets
+          groups={groups}
+          selected={selected}
+          onChange={onSelect}
+          loading={loadingBlocks}
+          focus={focus}
+          targets={Object.fromEntries(selected.map((n) => [n, plans[n]?.targets ?? []]))}
+        />
+      </section>}
+      {!viewlets && !hideBlockPicker && <section className="rounded-2xl border bg-card p-3">
         <div className="mb-2 flex items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Blocks</h2>
           <span className="text-xs text-muted-foreground">

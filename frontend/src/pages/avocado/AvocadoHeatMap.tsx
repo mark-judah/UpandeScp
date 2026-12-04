@@ -30,6 +30,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { HEADER_PILL } from "@/components/header-controls";
 import { OpenFieldPlanner } from "@/components/spray-plan/OpenFieldPlanner";
+import { MAP_COLUMN_CLASS, PLAN_COLUMN_CLASS } from "@/lib/plan-layout";
 import { BlockFilterPill } from "@/components/spray-plan/BlockFilterPill";
 import { fetchRoundPerHa, type RoundPerHa } from "@/lib/cumulative-api";
 import { blockWeekly } from "@/lib/weekly-threshold";
@@ -670,7 +671,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 pt-3 md:px-6 md:pb-6 lg:flex-row">
         <div
-          className="relative min-h-[420px] w-full flex-1 overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)] lg:min-h-0"
+          className={MAP_COLUMN_CLASS}
           data-testid="plan-map"
         >
           <Map3D onReady={onMapReady} initialPitch={0} />
@@ -831,7 +832,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
         </div>
 
         <aside
-          className="w-full shrink-0 lg:w-[min(460px,40%)] lg:min-h-0 lg:overflow-y-auto lg:pr-1"
+          className={PLAN_COLUMN_CLASS}
           data-testid="plan-column"
           aria-label="Plan"
         >
@@ -841,6 +842,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
             onSelect={onListSelect}
             focus={focus}
             hideBlockPicker
+            viewlets
             onFocusBlock={(b) => { setFocus(b); flyToBlock(b); }}
             onBlocks={(gs: OpenFieldGroup[]) => {
               setGroups(gs);

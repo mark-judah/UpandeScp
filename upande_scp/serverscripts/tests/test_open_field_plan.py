@@ -201,3 +201,43 @@ class TestDirectory(unittest.TestCase):
 		self.assertIn("crop", b)
 		self.assertIn("area_ha", b)
 		self.assertEqual(out["groups"][0]["kind"], "Pivot")
+
+
+class TestBlockHeat(unittest.TestCase):
+	VISITS = [
+		{"block": "A", "lat": 1.0, "lng": 36.0, "visits": 3},
+		{"block": "A", "lat": 1.0001, "lng": 36.0, "visits": 5},
+		{"block": "A", "lat": 1.0002, "lng": 36.0, "visits": 1},
+		{"block": "B", "lat": 2.0, "lng": 37.0, "visits": 2},
+		{"block": "X", "lat": 9.0, "lng": 9.0, "visits": 9},
+		{"block": "B", "lat": None, "lng": 37.0, "visits": 4},
+	]
+	HITS = [
+		{"block": "A", "lat": 1.0, "lng": 36.0, "kind": "pest", "name": "Thrips", "count": 4},
+		{"block": "A", "lat": 1.0002, "lng": 36.0, "kind": "pest", "name": "Thrips", "count": 2},
+		{"block": "A", "lat": 1.0002, "lng": 36.0, "kind": "disease", "name": "Rust", "count": 1},
+	]
+
+	def test_blocks_not_asked_for_and_places_without_a_fix_are_dropped(self):
+		out = OF.roll_up_heat(self.VISITS, self.HITS, ["A", "B"])
+		self.assertEqual(set(out), {"A", "B"})
+		self.assertEqual(out["B"]["visits"], 2)
+		self.assertEqual(len(out["B"]["locs"]), 1)
+
+	def test_observations_are_ranked_and_hits_index_into_them(self):
+		a = OF.roll_up_heat(self.VISITS, self.HITS, ["A"])["A"]
+		self.assertEqual([(o["name"], o["count"]) for o in a["obs"]], [("Thrips", 6), ("Rust", 1)])
+		for loc, obs, count in a["hits"]:
+			self.assertLess(loc, len(a["locs"]))
+			self.assertLess(obs, len(a["obs"]))
+		self.assertEqual(sum(c for _, o, c in a["hits"] if o == 0), 6)
+
+	def test_cap_keeps_the_places_with_findings_first(self):
+		a = OF.roll_up_heat(self.VISITS, self.HITS, ["A"], cap=2)["A"]
+		self.assertEqual(len(a["locs"]), 2)
+		lat_lng = {(l[1], l[0]) for l in a["locs"]}
+		self.assertEqual(lat_lng, {(1.0, 36.0), (1.0002, 36.0)})
+
+	def test_a_block_with_nothing_is_empty_not_missing(self):
+		out = OF.roll_up_heat([], [], ["A"])
+		self.assertEqual(out["A"], {"visits": 0, "obs": [], "locs": [], "hits": []})

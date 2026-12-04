@@ -134,6 +134,33 @@ def invalidate_scouting_payload():
     cache.set_value(K_SCOUTING_PAYLOAD_VERSION, int(v) + 1)
 
 
+SCOUTING_DATA_EPOCH_KEY = "scp_scouting_data_epoch"
+
+
+def scouting_data_epoch() -> str:
+    """The stamp of the site's scouting data as a whole. Browsers keep scouting entries in
+    IndexedDB and only re-fetch recent weeks and rows whose ``modified`` moved; a bulk rewrite
+    that leaves ``modified`` alone (a seed, a grid regeneration, a relink) never reaches them.
+    When this stamp differs from the one a browser saved, it drops its copy and loads afresh.
+    Kept in the database (not Redis) so a cache flush does not force every browser to reload."""
+    v = frappe.db.get_default(SCOUTING_DATA_EPOCH_KEY)
+    if not v:
+        v = bump_scouting_data_epoch()
+    return v
+
+
+def bump_scouting_data_epoch() -> str:
+    """Make every browser drop its saved scouting data on its next load, and every cached
+    server-side week slice a miss. Call after any bulk change to Scouting Entries."""
+    v = frappe.utils.now_datetime().strftime("%Y%m%d%H%M%S%f")
+    # set_default clears the site's Redis cache, which also drops the payload version key; set
+    # the version from the stamp afterwards so it can never fall back to a number old week
+    # slices are still stored under.
+    frappe.db.set_default(SCOUTING_DATA_EPOCH_KEY, v)
+    frappe.cache().set_value(K_SCOUTING_PAYLOAD_VERSION, int(v))
+    return v
+
+
 def _resolve_scouting_date(doc):
     """Best-effort ``datetime.date`` of capture for a scouting-related doc.
 

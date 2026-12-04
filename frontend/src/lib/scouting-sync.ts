@@ -23,6 +23,7 @@ import {
   getMeta,
   setMeta,
   evictOldMonths,
+  clearAll,
   type IdbEntry,
 } from "./idb";
 import { isoWeek } from "./iso-week";
@@ -192,6 +193,45 @@ export async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Pr
  * ``(loaded, total, weekKey)`` after each week resolves so callers can drive
  * a progress bar.
  */
+const META_DATA_EPOCH = "data_epoch";
+let epochCheck: Promise<void> | null = null;
+
+/**
+ * Drop the saved scouting data when the server says its data changed wholesale.
+ *
+ * The cache only re-fetches recent weeks and rows whose ``modified`` moved, so a bulk rewrite
+ * on the server (a reseed, a grid regeneration, a relink) never reached a browser that had
+ * already loaded those weeks: old rows stayed on the map. The server keeps a stamp that such
+ * jobs change; a browser whose saved stamp differs (or has none yet) clears its copy and
+ * loads afresh. Checked once per page load; a failed check leaves the cache as it is.
+ */
+export function ensureDataEpoch(): Promise<void> {
+  if (!epochCheck) {
+    epochCheck = (async () => {
+      let server: string | null = null;
+      try {
+        server = await call<string>(
+          "upande_scp.serverscripts.scouting.get_complete_scouting_entries.get_scouting_data_epoch",
+          {},
+        );
+      } catch {
+        return;
+      }
+      if (typeof server !== "string" || !server) return;
+      const local = await getMeta<string>(META_DATA_EPOCH);
+      if (local === server) return;
+      await clearAll();
+      await setMeta(META_DATA_EPOCH, server);
+    })().catch(() => {});
+  }
+  return epochCheck;
+}
+
+/** Tests only: forget the once-per-load check. */
+export function resetDataEpochCheck(): void {
+  epochCheck = null;
+}
+
 export async function hydrateRange(
   from: string,
   to: string,
@@ -199,6 +239,7 @@ export async function hydrateRange(
   crop?: string,
   greenhouse?: string,
 ): Promise<void> {
+  await ensureDataEpoch();
   await clearLegacyMonthsRegistry();
   const missing = await getMissingWeeks(from, to, crop, greenhouse);
 
@@ -238,6 +279,7 @@ export async function hydrateRange(
  * ``has_more`` is true so a long-paused tab catches up in one go.
  */
 export async function runDelta(): Promise<{ added: number; advanced: string }> {
+  await ensureDataEpoch();
   const since = (await getMeta<string>(META_WATERMARK)) || "";
   let watermark = since;
   let added = 0;

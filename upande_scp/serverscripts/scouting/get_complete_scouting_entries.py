@@ -574,3 +574,21 @@ def get_entries_since(since=None, greenhouse=None, farm=None, limit=2000):
         "entries": entries,
         "has_more": has_more,
     }
+
+
+@frappe.whitelist()
+def get_scouting_data_epoch() -> str:
+    """The site's scouting-data stamp (see ``cache_utils.scouting_data_epoch``)."""
+    from upande_scp.serverscripts.common.cache_utils import scouting_data_epoch
+
+    return scouting_data_epoch()
+
+
+@frappe.whitelist(methods=["POST"])
+def refresh_scouting_data() -> str:
+    """For an administrator after a bulk data change: every browser reloads its scouting data
+    on its next visit and the server's week cache starts over."""
+    frappe.only_for(["System Manager", "SCP IT"])
+    from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
+
+    return bump_scouting_data_epoch()

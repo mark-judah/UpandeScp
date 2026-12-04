@@ -442,6 +442,11 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 			summary["status"] = "failed"
 			summary["reason"] = traceback.format_exc(limit=3)
 		results.append(summary)
+	if any(r.get("status") == "applied" for r in results):
+		# entries and traps were remapped onto new triads: browsers must drop their saved copy
+		from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
+
+		bump_scouting_data_epoch()
 	return {"side_m": side, "blocks": results}
 
 

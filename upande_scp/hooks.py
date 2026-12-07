@@ -142,6 +142,9 @@ after_migrate = [
 	# `Work Order.workflow_state` and `Farm.spray_plan_approvers` came to be
 	# missing on a fresh install. Declared in code so every site converges.
 	"upande_scp.serverscripts.common.custom_fields.ensure_scp_custom_fields",
+	# Crop Scouted.production_field_crop (above, only with upande_production): fill the
+	# blank links the items decide unambiguously. Never overwrites a manager's choice.
+	"upande_scp.serverscripts.common.crop_groups.after_migrate",
 	# upande_asset is optional and may be installed after SCP: make sure its
 	# Asset Check Sheet carries the phone's client-id field whenever it is there.
 	"upande_scp.serverscripts.asset_checks.setup.after_migrate",
@@ -533,12 +536,15 @@ permission_query_conditions.update({
 	"Scouting Entry": f"{_SCOPE}.scouting_entry_query_condition",
 	# Only Application Floor Plans are scoped — see `work_order_query_condition`.
 	"Work Order": f"{_SCOPE}.work_order_query_condition",
+	# A crop group is seen through the crops it holds (common/crop_groups).
+	"SCP Crop Group": "upande_scp.serverscripts.common.crop_groups.group_query_condition",
 })
 
 has_permission = {
 	"Crop Scouted": f"{_SCOPE}.crop_has_permission",
 	"Scouting Entry": f"{_SCOPE}.scouting_entry_has_permission",
 	"Work Order": f"{_SCOPE}.work_order_has_permission",
+	"SCP Crop Group": "upande_scp.serverscripts.common.crop_groups.group_has_permission",
 }
 
 # Bare-path aliases for the handset.

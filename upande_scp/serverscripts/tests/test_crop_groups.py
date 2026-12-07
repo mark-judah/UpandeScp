@@ -18,11 +18,15 @@ ALLOWED = "upande_scp.serverscripts.common.crop_scope.allowed_crops"
 PRODUCTION = "upande_scp.serverscripts.common.planting.production_available"
 
 
-def _two_crops():
-	crops = frappe.get_all("Crop Scouted", pluck="name", order_by="name asc", limit=2)
-	if len(crops) < 2:
-		raise unittest.SkipTest("needs two scouted crops")
+def _crops(n):
+	crops = frappe.get_all("Crop Scouted", pluck="name", order_by="name asc", limit=n)
+	if len(crops) < n:
+		raise unittest.SkipTest(f"needs {n} scouted crops")
 	return crops
+
+
+def _two_crops():
+	return _crops(2)
 
 
 def _new_group(name, crops):
@@ -34,9 +38,13 @@ def _new_group(name, crops):
 
 
 class _Rollback(unittest.TestCase):
+	"""Starts from no groups at all (the site's own come back on rollback)."""
+
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("crop_groups_test")
+		frappe.db.delete(G.CHILD, {"parenttype": G.DOCTYPE})
+		frappe.db.delete(G.DOCTYPE)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -65,6 +73,54 @@ class TestOneUnitPerGroup(_Rollback):
 			_new_group("_Test Slug", [a]).insert()
 			with self.assertRaises(frappe.ValidationError):
 				_new_group("_test  slug", [a]).insert()
+
+
+class TestOneGroupPerCrop(_Rollback):
+	def test_a_crop_in_another_group_is_refused_naming_it(self):
+		a, b = _two_crops()
+		with patch(UNITS, return_value={}):
+			_new_group("_Test First", [a]).insert()
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				G.save_crop_group("_Test Second", crops=json.dumps([a, b]))
+		self.assertIn(f"{a} is already in _Test First", str(ctx.exception))
+
+	def test_a_disabled_group_holds_nothing_until_enabled(self):
+		a, _ = _two_crops()
+		with patch(UNITS, return_value={}):
+			off = _new_group("_Test Off", [a])
+			off.enabled = 0
+			off.insert()
+			_new_group("_Test On", [a]).insert()
+			off.reload()
+			off.enabled = 1
+			with self.assertRaises(frappe.ValidationError):
+				off.save()
+
+	def test_resaving_a_group_with_its_own_crops_is_fine(self):
+		a, b = _two_crops()
+		with patch(UNITS, return_value={}):
+			_new_group("_Test Self", [a, b]).insert()
+			G.save_crop_group("_Test Self", crops=json.dumps([b, a]), name="_Test Self")
+
+	def test_duplicates_are_reported_not_changed(self):
+		a, _ = _two_crops()
+		with patch(UNITS, return_value={}):
+			_new_group("_Test One", [a]).insert()
+			other = _new_group("_Test Two", [a])
+			other.flags.ignore_validate = True
+			other.insert()
+		before = G.load_groups()
+		with patch.object(frappe, "log_error"):
+			dups = G.check_duplicate_crops(verbose=False)
+		self.assertEqual(dups, [{"crop": a, "groups": ["_Test One", "_Test Two"]}])
+		self.assertEqual(G.load_groups(), before)
+
+	def test_the_settings_list_names_each_crops_group(self):
+		a, _ = _two_crops()
+		with patch(UNITS, return_value={}):
+			_new_group("_Test Owner", [a]).insert()
+		crops = {c["crop"]: c for c in G.get_crop_groups(with_settings=1)["crops"]}
+		self.assertEqual(crops[a]["group"], "_Test Owner")
 
 
 class TestCopyFromProduction(_Rollback):
@@ -97,6 +153,23 @@ class TestCopyFromProduction(_Rollback):
 		G.copy_from_production(G.SOURCE_SECTION, apply=1)
 		manual = self._groups()["_Test Manual"]
 		self.assertEqual((manual["source"], manual["crops"], manual["enabled"]), ("Manual", [a], 1))
+
+	def test_a_crop_a_manual_group_holds_is_skipped_and_reruns_agree(self):
+		links = G._crop_links()
+		held = next((c for c, fc in sorted(links.items()) if fc), None)
+		if not held:
+			self.skipTest("no crop linked to Production")
+		with patch(UNITS, return_value={}):
+			_new_group("_Test Holder", [held]).insert()
+		plan = G.copy_from_production(G.SOURCE_SECTION, apply=1)
+		self.assertIn(held, [s["crop"] for s in plan["skipped"]])
+		for g in G.load_groups():
+			if g["group_name"] != "_Test Holder" and g["enabled"]:
+				self.assertNotIn(held, g["crops"])
+		again = G.copy_from_production(G.SOURCE_SECTION, apply=0)
+		self.assertEqual({g["action"] for g in again["groups"]} - {"conflict"}, {"unchanged"})
+		self.assertEqual(again["skipped"], plan["skipped"])
+		self.assertEqual(G.check_duplicate_crops(verbose=False), [])
 
 	def test_copied_groups_hold_linked_crops_only(self):
 		plan = G.copy_from_production(G.SOURCE_SECTION, apply=1)
@@ -151,10 +224,10 @@ class TestWithoutProduction(_Rollback):
 
 class TestScope(_Rollback):
 	def test_a_user_sees_groups_through_their_crops_only(self):
-		a, b = _two_crops()
+		a, b, c = _crops(3)
 		with patch(UNITS, return_value={}):
 			_new_group("_Test Scoped", [a, b]).insert()
-			_new_group("_Test Hidden", [b]).insert()
+			_new_group("_Test Hidden", [c]).insert()
 		with patch(ALLOWED, return_value={a}):
 			out = {g["group_name"]: g for g in G.get_crop_groups()["groups"]}
 			self.assertEqual(out["_Test Scoped"]["crops"], [a])

@@ -160,6 +160,54 @@ class TestPlanCopy(unittest.TestCase):
 		self.assertIn("not known yet", plan["groups"][0]["note"])
 
 
+class TestOneGroupPerCrop(unittest.TestCase):
+	GROUPS = [
+		{"name": "Veg", "group_name": "Veg", "enabled": 1, "crops": ["Onion", "Cabbage"]},
+		{"name": "Old", "group_name": "Old", "enabled": 0, "crops": ["Onion"]},
+		{"name": "Roots", "group_name": "Roots", "enabled": 1, "crops": ["Potato", "Onion"]},
+	]
+
+	def test_owners_count_enabled_groups_only_and_skip_the_group_itself(self):
+		self.assertEqual(G.crop_owners(self.GROUPS), {"Onion": "Veg", "Cabbage": "Veg", "Potato": "Roots"})
+		self.assertEqual(G.crop_owners(self.GROUPS, exclude="Veg"), {"Potato": "Roots", "Onion": "Roots"})
+
+	def test_duplicates_are_reported(self):
+		self.assertEqual(G.duplicate_crops(self.GROUPS), [{"crop": "Onion", "groups": ["Veg", "Roots"]}])
+		self.assertEqual(G.duplicate_crops(self.GROUPS[:2]), [])
+
+	def test_message_names_the_other_group(self):
+		msg = G.owned_elsewhere_message({"Onion": "Veg"})
+		self.assertIn("Onion is already in Veg", msg)
+		self.assertIn("only one group", msg)
+
+	def test_copy_leaves_a_crop_another_group_holds_and_says_so(self):
+		manual = [{"name": "Mine", "group_name": "Mine", "source": "Manual", "source_name": "", "enabled": 1, "crops": ["Onion"]}]
+		plan = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, manual)
+		piv = [g for g in plan["groups"] if g["source_name"] == "Pivots"][0]
+		self.assertEqual((piv["action"], piv["crops"]), ("create", ["Cabbage", "Corn"]))
+		self.assertEqual(plan["skipped"], [{"crop": "Onion", "group_name": "Mine", "source_name": "Pivots"}])
+		# Rerun with the copy applied: same plan, nothing changes.
+		again = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, manual + _as_existing(plan))
+		self.assertEqual({g["action"] for g in again["groups"]}, {"unchanged"})
+		self.assertEqual(again["skipped"], plan["skipped"])
+
+	def test_a_disabled_group_does_not_hold_its_crops(self):
+		off = [{"name": "Mine", "group_name": "Mine", "source": "Manual", "source_name": "", "enabled": 0, "crops": ["Onion"]}]
+		plan = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, off)
+		self.assertEqual(plan["skipped"], [])
+
+	def test_a_crop_in_two_sections_goes_to_the_first(self):
+		sections = SECTIONS + [{"name": "Extra", "sort_order": 3, "field_crops": ["Onion"]}]
+		plan = G.plan_copy("Production Section", sections, LINKS, SAME_UNIT, [])
+		self.assertNotIn("Extra", [g["source_name"] for g in plan["groups"]])
+		self.assertEqual(plan["skipped"], [{"crop": "Onion", "group_name": "Pivots", "source_name": "Extra"}])
+
+	def test_other_production_source_holds_its_crops(self):
+		tree = [{"name": "Phases", "group_name": "Phases", "source": "Production Crop Group", "source_name": "Fruit", "enabled": 1, "crops": ["Avocado"]}]
+		plan = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, tree)
+		self.assertIn({"crop": "Avocado", "group_name": "Phases", "source_name": "Phases"}, plan["skipped"])
+
+
 class TestUnitsAndScope(unittest.TestCase):
 	def test_conflict_message_names_crops_and_units(self):
 		by_unit, unknown = G.units_of(["Rose", "Onion", "Fallow"], {"Rose": "Zone", "Onion": "Triad"})

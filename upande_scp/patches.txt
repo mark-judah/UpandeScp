@@ -81,3 +81,5 @@ upande_scp.patches.v1_0.desk_icon_same_tab
 upande_scp.patches.v1_0.scouts_pick_unit_default_on
 # Spray rates are stock UOM per an amount of Water/Area; product types become a list.
 upande_scp.patches.v1_0.spray_rates_per_uom
+# A crop belongs to one crop group: report crops that are in several (nothing is changed).
+upande_scp.patches.v1_0.crop_groups_one_group_per_crop

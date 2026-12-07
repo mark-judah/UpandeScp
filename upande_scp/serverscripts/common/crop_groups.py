@@ -16,6 +16,10 @@ Rules kept here:
 * **One scouting unit per group.** Crops scouted on zones cannot share a group with
   crops scouted on triads or trees (``crop_profile.primary_unit``). A crop whose unit
   is not known yet (no stations) may join any group, with a warning.
+* **One group per crop.** A crop sits in at most one enabled group, as in
+  Production, so an old crop link opens exactly one group. Saving refuses a crop
+  another group holds (naming it); Copy from Production leaves such a crop where
+  it is and says so; ``duplicate_crops`` reports any that slipped in earlier.
 * **Scope.** A user sees a group only through the crops they may see
   (``crop_scope.allowed_crops``), and only those crops of it.
 * **Production is optional.** Everything production-related is a no-op without it.
@@ -117,6 +121,36 @@ def suggest_production_links(crop_items: dict, field_crop_items: dict) -> dict:
 	return out
 
 
+def crop_owners(groups: list, exclude=None) -> dict:
+	"""``{crop: group_name}`` over the enabled groups, leaving out the group named
+	``exclude`` (its ``name``). The first group to list a crop is its owner. Pure."""
+	out: dict = {}
+	for g in groups:
+		if not g.get("enabled") or (exclude and g.get("name") == exclude):
+			continue
+		for c in g.get("crops") or []:
+			out.setdefault(c, g["group_name"])
+	return out
+
+
+def duplicate_crops(groups: list) -> list:
+	"""``[{"crop", "groups": [group_name, ...]}]`` — crops in more than one enabled
+	group, sorted by crop. Pure."""
+	seen: dict = {}
+	for g in groups:
+		if not g.get("enabled"):
+			continue
+		for c in dict.fromkeys(g.get("crops") or []):
+			seen.setdefault(c, []).append(g["group_name"])
+	return [{"crop": c, "groups": gs} for c, gs in sorted(seen.items()) if len(gs) > 1]
+
+
+def owned_elsewhere_message(owned: dict) -> str:
+	"""``{crop: other group}`` -> "Onion is already in Pivots. ..." Pure."""
+	parts = [f"{c} is already in {g}" for c, g in sorted(owned.items())]
+	return "; ".join(parts) + ". A crop can be in only one group: take it out of that group first."
+
+
 def plan_copy(source: str, records: list, crop_links: dict, units: dict, existing: list) -> dict:
 	"""What Copy from Production would do. Pure.
 
@@ -132,6 +166,12 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 	record are updated (a renamed one keeps its name); copied groups the plan no longer
 	produces are ``stale`` (disabled on apply, never deleted). Manual groups are never
 	touched: a plan whose name a manual group already holds is a ``conflict``.
+
+	A crop is in one group only: a crop an enabled group of another source (Manual,
+	or the other Production source) already holds stays there and is listed under
+	``skipped``; so is a crop a record earlier in the plan already took. Groups of
+	this same source don't claim crops — the plan rewrites them — so a rerun gives
+	the same plan.
 	"""
 	by_fc: dict = {}
 	for crop, fc in crop_links.items():
@@ -140,9 +180,12 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 
 	mine = [g for g in existing if g.get("source") == source]
 	taken = {g["group_name"].lower(): g for g in existing}
+	others = crop_owners([g for g in existing if g.get("source") != source])
+	claimed: dict = {}
 	used: set = set()
 	groups: list = []
 	unmapped: list = []
+	skipped: list = []
 
 	for rec in records:
 		crops: list = []
@@ -156,6 +199,15 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 					crops.append(c)
 		if missing:
 			unmapped.append({"source_name": rec["name"], "field_crops": missing})
+		free = []
+		for c in crops:
+			holder = others.get(c) or claimed.get(c)
+			if holder:
+				skipped.append({"crop": c, "group_name": holder, "source_name": rec["name"]})
+			else:
+				free.append(c)
+				claimed[c] = rec["name"]
+		crops = free
 		if not crops:
 			continue
 
@@ -249,7 +301,7 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 		for g in mine
 		if g["name"] not in used and g.get("enabled")
 	]
-	return {"source": source, "groups": groups, "unmapped": unmapped, "stale": stale}
+	return {"source": source, "groups": groups, "unmapped": unmapped, "stale": stale, "skipped": skipped}
 
 
 def visible_groups(groups: list, allowed) -> list:
@@ -453,7 +505,8 @@ def after_migrate():
 
 def validate_group(doc) -> None:
 	"""``SCP Crop Group.validate``: a name, no repeated crop, a slug no other group
-	has, and one scouting unit across the crops."""
+	has, no crop another enabled group holds (when this one is enabled), and one
+	scouting unit across the crops."""
 	doc.group_name = (doc.group_name or "").strip()
 	if not doc.group_name:
 		frappe.throw("A crop group needs a name.")
@@ -476,6 +529,11 @@ def validate_group(doc) -> None:
 	crops = [r.crop for r in rows]
 	if not crops:
 		return
+	if int(doc.enabled or 0):
+		owners = crop_owners(load_groups(), exclude=doc.name)
+		owned = {c: owners[c] for c in crops if c in owners}
+		if owned:
+			frappe.throw(owned_elsewhere_message(owned), title="Crop already in a group")
 	units = crop_profile.primary_units(crops)
 	by_unit, unknown = units_of(crops, units)
 	if len(by_unit) > 1:
@@ -514,6 +572,9 @@ def get_crop_groups(include_disabled=0, with_settings=0) -> dict:
 
 	profiles = [p for p in crop_profile.compute_profiles() if allowed is None or p["crop"] in allowed]
 	links = _crop_links()
+	# The enabled group each crop is in (unscoped: a crop hidden from this user's
+	# view of a group is still taken).
+	owners = crop_owners(load_groups())
 	units = {p["crop"]: p.get("primary_unit") or "" for p in profiles}
 	for g in groups:
 		g["unit"] = group_unit(g["crops"], units)
@@ -525,6 +586,7 @@ def get_crop_groups(include_disabled=0, with_settings=0) -> dict:
 			"primary_unit": p.get("primary_unit") or "",
 			"block_grown": p["block_grown"],
 			"production_field_crop": links.get(p["crop"]) or "",
+			"group": owners.get(p["crop"]) or "",
 		}
 		for p in profiles
 	]
@@ -644,6 +706,7 @@ def copy_from_production(source=SOURCE_SECTION, apply=0) -> dict:
 			"groups": [],
 			"unmapped": [],
 			"stale": [],
+			"skipped": [],
 			"autolinked": {},
 			"applied": False,
 		}
@@ -682,6 +745,26 @@ def copy_from_production(source=SOURCE_SECTION, apply=0) -> dict:
 		frappe.db.set_value(DOCTYPE, s["name"], "enabled", 0)
 	plan["applied"] = True
 	return plan
+
+
+def check_duplicate_crops(verbose: bool = True) -> list:
+	"""Crops in more than one enabled group (``duplicate_crops``). Reports only —
+	nothing is changed; a manager decides which group keeps each crop. Run by the
+	``crop_groups_one_group_per_crop`` patch and by
+	``bench --site <site> execute upande_scp.serverscripts.common.crop_groups.check_duplicate_crops``."""
+	dups = duplicate_crops(load_groups())
+	if verbose:
+		if dups:
+			for d in dups:
+				print(f"SCP Crop Group: {d['crop']} is in {', '.join(d['groups'])} — keep it in one.")
+		else:
+			print("SCP Crop Group: every crop is in at most one group.")
+	if dups:
+		frappe.log_error(
+			title="SCP Crop Group: crops in more than one group",
+			message="\n".join(f"{d['crop']}: {', '.join(d['groups'])}" for d in dups),
+		)
+	return dups
 
 
 # ─────────────────────────────── permission hooks ────────────────────────────

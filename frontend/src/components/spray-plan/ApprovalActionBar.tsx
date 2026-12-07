@@ -62,7 +62,7 @@ export function ApprovalActionBar({
   const btn =
     "flex min-w-[9.5rem] flex-col items-start gap-0.5 rounded-2xl border px-3.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30";
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[var(--z-header)] flex justify-center px-4">
       <div
         role="toolbar"
         aria-label="Selected plans"

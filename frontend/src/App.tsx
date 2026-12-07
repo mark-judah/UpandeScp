@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { useRoute, cropDisplayName, type View } from "@/lib/router";
+import { useRoute, cropDisplayName, routeHash, type View } from "@/lib/router";
 import { AppSidebar, canOpenView, viewNavMeta } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import {
@@ -19,6 +19,14 @@ import {
 import { loadObservationColors } from "@/lib/observation-colors";
 import { bootstrap, usesBedLayout } from "@/lib/frappe";
 import { isBlockGrown, useCropProfiles } from "@/lib/crop-profile";
+import {
+  canonicalGroupRoute,
+  resolveScope,
+  useCropGroups,
+  type RouteScope,
+} from "@/lib/crop-groups";
+import { CropScopePicker } from "@/components/CropScopePicker";
+import { GroupScopeProvider } from "@/components/group-scope";
 
 const STORE_KEEPER_ROLE = "SCP Chemical Store Keeper";
 
@@ -257,7 +265,9 @@ function NotPermitted({ view }: { view: View }) {
   );
 }
 
-function renderView(crop: string, view: View): ReactNode {
+/** `groupCrops`: the crop names a crop group's multi-crop view shows (lib/crop-groups
+ *  MULTI_CROP_VIEWS); `crop` is then the group's representative crop. */
+function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode {
   const cropName = cropDisplayName(crop);
   // Greenhouse or block, from the crop's stations (lib/crop-profile) — not its name.
   const blockGrown = isBlockGrown(crop);
@@ -273,7 +283,7 @@ function renderView(crop: string, view: View): ReactNode {
 
   switch (view) {
     case "trends":
-      return <Trends initialCrop={cropName} />;
+      return <Trends initialCrop={cropName} crops={groupCrops} />;
     case "observations":
       return !blockGrown ? (
         <Observations initialCrop={cropName} />
@@ -282,9 +292,9 @@ function renderView(crop: string, view: View): ReactNode {
       );
     case "traps":
       return !blockGrown ? (
-        <TrapsMap initialCrop={cropName} />
+        <TrapsMap initialCrop={cropName} crops={groupCrops} />
       ) : (
-        <AvocadoTraps crop={cropName} />
+        <AvocadoTraps crop={cropName} crops={groupCrops} />
       );
     case "heatmaps":
       return !blockGrown ? (
@@ -382,7 +392,7 @@ function renderView(crop: string, view: View): ReactNode {
     case "notifications":
       return <Notifications />;
     default:
-      return <Dashboard initialCrop={cropName} />;
+      return <Dashboard initialCrop={cropName} crops={groupCrops} />;
   }
 }
 
@@ -492,22 +502,81 @@ function usePocHashMatch(): boolean {
   return match;
 }
 
+/** One mounted page (keep-alive). A crop group's single-crop page is one entry per
+ *  crop shown, so switching the crop mounts that crop's page; a multi-crop page is
+ *  one entry per group, and its selection travels as a prop. */
+interface PageEntry {
+  key: string;
+  /** the crop slug the page is rendered for */
+  crop: string;
+  view: View;
+  /** a crop group's multi-crop view: the crop names it shows */
+  groupCrops?: string[];
+}
+
+export function pageEntry(segment: string, view: View, scope: RouteScope): PageEntry {
+  if (scope.kind !== "group") return { key: `${segment}/${view}`, crop: segment, view };
+  if (scope.multi) {
+    const names = scope.crops.filter((c) => scope.selected.includes(c.slug)).map((c) => c.name);
+    return { key: `${segment}/${view}`, crop: scope.navCrop, view, groupCrops: names };
+  }
+  return { key: `${segment}/${view}@${scope.navCrop}`, crop: scope.navCrop, view };
+}
+
 export function App() {
-  const [{ crop, view }, navigate] = useRoute();
+  const [route, navigate] = useRoute();
+  const { crop: segment, view } = route;
   const isPoc = usePocHashMatch();
   // The block/greenhouse split comes from the data; hold the section's first paint
   // until it is known (instant on a return visit — the last copy is stored).
   const profilesReady = useCropProfiles();
+  // Crop groups (lib/crop-groups): the first segment may be a group's slug.
+  const groups = useCropGroups();
+  const scope = resolveScope(segment, route.crops ?? [], view, groups);
+  // The crop whose nav, pages and caches apply: the crop itself, or the group's.
+  const crop = scope.kind === "group" ? scope.navCrop : segment;
+
+  // An old crop link to a crop that now sits in a group lands on the group, with
+  // that crop selected (`#/onion/dashboard` -> `#/pivots/dashboard?crops=onion`).
+  const redirect = canonicalGroupRoute(segment, groups);
+  useEffect(() => {
+    if (!redirect) return;
+    const h = routeHash({ crop: redirect.group, view, crops: redirect.crops });
+    window.location.replace(`${window.location.pathname}${window.location.search}${h}`);
+  }, [redirect?.group, redirect?.crops.join(","), view]);
 
   // Sections mount once and stay mounted (keep-alive), so revisiting is instant
-  // and only data reloads. Track which crop/view pairs have been opened.
-  const activeKey = `${crop}/${view}`;
-  const [mountedKeys, setMountedKeys] = useState<string[]>([activeKey]);
+  // and only data reloads. Track which pages have been opened.
+  const active = pageEntry(segment, view, scope);
+  const activeKey = active.key;
+  const [entries, setEntries] = useState<PageEntry[]>(redirect ? [] : [active]);
   useEffect(() => {
-    setMountedKeys((keys) =>
-      keys.includes(activeKey) ? keys : [...keys, activeKey],
-    );
-  }, [activeKey]);
+    if (redirect) return;
+    setEntries((list) => {
+      const i = list.findIndex((e) => e.key === active.key);
+      if (i < 0) return [...list, active];
+      const same =
+        list[i].crop === active.crop &&
+        (list[i].groupCrops ?? []).join("|") === (active.groupCrops ?? []).join("|");
+      if (same) return list;
+      const next = list.slice();
+      next[i] = active;
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey, active.crop, (active.groupCrops ?? []).join("|"), !!redirect]);
+
+  // The crop dropdown of a group's pages, drawn in the page toolbar (group-scope).
+  const picker =
+    scope.kind === "group" ? (
+      <CropScopePicker
+        groupLabel={scope.group.group_name}
+        crops={scope.crops}
+        selected={scope.multi ? (scope.all ? [] : scope.selected) : scope.selected}
+        multi={scope.multi}
+        onChange={(next) => navigate({ crops: next.length ? next : undefined })}
+      />
+    ) : null;
 
   // Prefetch route chunks on idle so the Suspense chunk loader never shows on
   // navigation (see PREFETCH above). By the time anybody clicks, the code is in
@@ -597,6 +666,8 @@ export function App() {
     <SidebarProvider>
       <AppSidebar
         crop={crop}
+        routeSegment={segment}
+        label={scope.kind === "group" ? scope.group.group_name : undefined}
         view={view}
         onNavigate={(v) => navigate({ view: v })}
       />
@@ -606,22 +677,22 @@ export function App() {
             <HeatmapPoc />
           </Suspense>
         ) : (
-          mountedKeys.map((k) => {
-            const sep = k.indexOf("/");
-            const kCrop = k.slice(0, sep);
-            const kView = k.slice(sep + 1) as View;
-            const active = k === activeKey;
+          entries.map((e) => {
+            const isActive = e.key === activeKey;
             const fallback =
-              kView === "application-plan" && usesBedLayout(kCrop) ? (
+              e.view === "application-plan" && usesBedLayout(e.crop) ? (
                 <ApplicationPlanSkeleton />
               ) : (
-                <PageFallback crop={kCrop} view={kView} />
+                <PageFallback crop={e.crop} view={e.view} />
               );
+            const page = (
+              <Suspense fallback={isActive ? fallback : null}>
+                {profilesReady ? renderView(e.crop, e.view, e.groupCrops) : isActive ? fallback : null}
+              </Suspense>
+            );
             return (
-              <KeepAlive key={k} active={active}>
-                <Suspense fallback={active ? fallback : null}>
-                  {profilesReady ? renderView(kCrop, kView) : active ? fallback : null}
-                </Suspense>
+              <KeepAlive key={e.key} active={isActive}>
+                <GroupScopeProvider node={isActive ? picker : null}>{page}</GroupScopeProvider>
               </KeepAlive>
             );
           })

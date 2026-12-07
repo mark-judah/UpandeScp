@@ -56,29 +56,3 @@ export function weekLabel(monday: string): string {
   return `Wk ${isoWeekNo(monday)} · ${f(a)} – ${f(b)}`;
 }
 
-/** Ease in and out (cubic). */
-export const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-
-/** Blend two same-size RGBA frames into `out` at t (0 = a, 1 = b). A cell that is
- *  clear in one frame keeps the other's colour and only fades its opacity, so a
- *  patch appearing or leaving fades in place instead of darkening at the edges. */
-export function blendFrames(a: Uint8ClampedArray, b: Uint8ClampedArray, t: number, out: Uint8ClampedArray): void {
-  const u = 1 - t;
-  for (let i = 0; i < out.length; i += 4) {
-    const aa = a[i + 3], ba = b[i + 3];
-    if (aa === 0 && ba === 0) {
-      out[i + 3] = 0;
-      continue;
-    }
-    if (aa === 0) {
-      out[i] = b[i]; out[i + 1] = b[i + 1]; out[i + 2] = b[i + 2];
-    } else if (ba === 0) {
-      out[i] = a[i]; out[i + 1] = a[i + 1]; out[i + 2] = a[i + 2];
-    } else {
-      out[i] = a[i] * u + b[i] * t;
-      out[i + 1] = a[i + 1] * u + b[i + 1] * t;
-      out[i + 2] = a[i + 2] * u + b[i + 2] * t;
-    }
-    out[i + 3] = aa * u + ba * t;
-  }
-}

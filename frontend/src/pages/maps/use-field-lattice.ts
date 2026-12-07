@@ -27,15 +27,17 @@ import {
 } from "@/lib/field-geo";
 import type { GeoJsonFC } from "@/lib/scouting-api";
 import type { ScoutingEntry } from "@/lib/scouting-types";
-import { FieldLatticeLayer, LATTICE_LAYER_ID } from "./FieldLatticeLayer";
+import { FieldLatticeLayer, LATTICE_LAYER_ID, type LatticeStyle } from "./FieldLatticeLayer";
 import {
   BIG_TRI_ZOOM,
   CHUNK_PREFIX,
   FADE_DZ,
   HEXA_LINE_ZOOM,
+  fadeIn,
   TRI_ZOOM,
   addFieldChunk,
   addFieldLayers,
+  chunkLayerIds,
   paintFieldColors,
   paintLatticeColors,
   pointFeatures,
@@ -71,6 +73,27 @@ export interface FieldLatticeOptions {
   showHexa: boolean;
   /** false: a triangle with no finding is not filled at all (only findings show) */
   unscoutedFill?: boolean;
+  /** Outlines only, over a heat field (the Application Floor Plan's contour bands): no fills, the
+   *  Hexas from `hexaZoom`, the triangles from `triLineZoom`, in the style's ink. */
+  outline?: LatticeStyle & { hexaZoom: number; triLineZoom: number; lineRgb: [number, number, number] };
+}
+
+const cssRgb = (rgb: [number, number, number]) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(",")})`;
+
+/** Turn a chunk's GeoJSON layers into the outline overlay: fills off, outlines in the ink, from
+ *  the overlay's zooms. */
+function outlineChunk(map: maplibregl.Map, id: string, o: NonNullable<FieldLatticeOptions["outline"]>): void {
+  if (map.getLayer(`${id}-fill`)) map.setLayoutProperty(`${id}-fill`, "visibility", "none");
+  if (map.getLayer(`${id}-tline`)) {
+    map.setLayerZoomRange(`${id}-tline`, o.triLineZoom - FADE_DZ, 24);
+    map.setPaintProperty(`${id}-tline`, "line-color", cssRgb(o.lineRgb));
+    map.setPaintProperty(`${id}-tline`, "line-opacity", fadeIn(o.triLineZoom, o.triLineAlpha ?? 0.2) as never);
+  }
+  if (map.getLayer(`${id}-hexa`)) {
+    map.setLayerZoomRange(`${id}-hexa`, o.hexaZoom - FADE_DZ, 24);
+    map.setPaintProperty(`${id}-hexa`, "line-color", cssRgb(o.lineRgb));
+    map.setPaintProperty(`${id}-hexa`, "line-opacity", fadeIn(o.hexaZoom, o.hexaAlpha ?? 0.34) as never);
+  }
 }
 
 export interface FieldLattice {
@@ -127,6 +150,8 @@ export function useFieldLattice(o: FieldLatticeOptions): FieldLattice {
   visRef.current = { tri: showTri, hexa: showHexa };
   const colorsRef = useRef(colors);
   colorsRef.current = colors;
+  const outlineRef = useRef(o.outline);
+  outlineRef.current = o.outline;
 
   const big = (index?.triads ?? 0) > FULL_LOAD_MAX_TRIADS;
   const triZoom = big ? BIG_TRI_ZOOM : TRI_ZOOM;
@@ -157,7 +182,8 @@ export function useFieldLattice(o: FieldLatticeOptions): FieldLattice {
     removeFieldChunks(map);
     if (map.getLayer(LATTICE_LAYER_ID)) map.removeLayer(LATTICE_LAYER_ID);
     const field = (latticeRef.current = new FarmLattice());
-    const layer = (layerRef.current = new FieldLatticeLayer(triZoom, undefined, unscouted));
+    const outline = outlineRef.current;
+    const layer = (layerRef.current = new FieldLatticeLayer(triZoom, outline?.hexaZoom, unscouted, outline ?? {}));
     layer.setVisible(visRef.current);
     map.addLayer(layer, map.getLayer("blocks-line") ? "blocks-line" : undefined);
     paintedRef.current = { units: null, blocks: null };
@@ -211,6 +237,7 @@ export function useFieldLattice(o: FieldLatticeOptions): FieldLattice {
           const url = URL.createObjectURL(new Blob([edgePiecesGeojsonText(held)], { type: "application/json" }));
           pending.set(source, url);
           addFieldChunk(map, source.slice(CHUNK_PREFIX.length), url, triZoom, visRef.current, unscouted);
+          if (outline) outlineChunk(map, source, outline);
           // Colour this chunk's visited triangles (the rest were coloured as their chunks came).
           const mine = new Set(held);
           const here = new Map(
@@ -261,6 +288,8 @@ export function useFieldLattice(o: FieldLatticeOptions): FieldLattice {
     if (!map || !mapReady) return;
     setFieldVisibility(map, { tri: showTri, hexa: showHexa });
     setChunkVisibility(map, { tri: showTri, hexa: showHexa });
+    // the outline overlay never shows the chunks' fills
+    if (outlineRef.current) for (const id of chunkLayerIds(map).fill) map.setLayoutProperty(id, "visibility", "none");
     layerRef.current?.setVisible({ tri: showTri, hexa: showHexa });
   }, [showTri, showHexa, mapReady, index]);
 

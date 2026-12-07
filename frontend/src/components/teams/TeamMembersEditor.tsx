@@ -192,9 +192,12 @@ export function TeamMembersEditor({
   farm,
   crop,
   onDate,
+  newMemberRole,
 }: {
   members: TeamMember[];
   onChange: (next: TeamMember[]) => void;
+  /** the role a person added now starts with (default Sprayer) */
+  newMemberRole?: (current: TeamMember[]) => TeamRole;
   /** the team's farm — Employee search is limited to its company */
   farm: string | null;
   crop?: string;
@@ -300,7 +303,7 @@ export function TeamMembersEditor({
               employee_name: h.employee_name,
               designation: h.designation,
               image: h.image,
-              role: "Sprayer",
+              role: newMemberRole ? newMemberRole(members) : "Sprayer",
             },
           ])
         }

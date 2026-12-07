@@ -436,12 +436,21 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 			_write_block(block, payload)
 			frappe.db.commit()
 			bump_geo_version()
+			# Its triads are its prevalence stations (bulk-inserted, so no doc_events).
+			from upande_scp.serverscripts.common import cache_utils
+
+			cache_utils.invalidate_station_grid_for_doc(frappe._dict(doctype="Triad", block=block))
 			summary["status"] = "applied"
 		except Exception:
 			frappe.db.rollback()
 			summary["status"] = "failed"
 			summary["reason"] = traceback.format_exc(limit=3)
 		results.append(summary)
+	if any(r.get("status") == "applied" for r in results):
+		# entries and traps were remapped onto new triads: browsers must drop their saved copy
+		from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
+
+		bump_scouting_data_epoch()
 	return {"side_m": side, "blocks": results}
 
 

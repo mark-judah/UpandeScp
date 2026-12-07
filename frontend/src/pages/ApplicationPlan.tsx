@@ -1570,6 +1570,8 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
           <SprayPlanForm
             state={form}
             kits={kitList}
+            farm={greenhouseFarm || undefined}
+            farms={bootstrap?.scope.farms}
             teamSlot={
               <SprayTeamEditor
                 teams={bootstrap?.spray_teams || []}

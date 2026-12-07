@@ -75,7 +75,7 @@ K_CROPS_SCOUTED = "scp:crops_scouted_v1"
 # What belongs to each crop — pests, diseases, farms, greenhouses, farm→crop.
 # One site-wide entry (see common/crop_catalog.py); built with raw SQL so no
 # user's permission scope is ever stored in it.
-K_CROP_CATALOG = "scp:crop_catalog_v1"
+K_CROP_CATALOG = "scp:crop_catalog_v2"
 #: Stage roles (Life stage / Form / Sign), master weights and per-crop weight
 #: overrides — common/stage_roles.py (stage & variety spec S1–S6).
 K_STAGE_ROLES = "scp:stage_roles_v1"
@@ -105,12 +105,12 @@ K_ZONE_CENTROIDS = "scp:zone_centroids_v1"
 # _prevalence_rows.py). Suffix is the greenhouse/block name. Dropped by
 # invalidate_station_grid_for_doc whenever a Zone, Bed or Orchard Tree of that
 # house is saved or deleted.
-K_STATION_GRID_PREFIX = "scp:station_grid_v1"
+K_STATION_GRID_PREFIX = "scp:station_grid_v2"
 # Per-house fine ranks for spread patches (_prevalence_rows.station_ranks):
 # (bed rank, zone rank within the bed) or (row rank, tree rank within the row).
 # Suffix is the greenhouse/block name; dropped with the grid by
 # invalidate_station_grid_for_doc.
-K_STATION_RANKS_PREFIX = "scp:station_ranks_v1"
+K_STATION_RANKS_PREFIX = "scp:station_ranks_v2"
 
 
 def scouting_payload_version():
@@ -132,6 +132,33 @@ def invalidate_scouting_payload():
     cache = frappe.cache()
     v = cache.get_value(K_SCOUTING_PAYLOAD_VERSION) or 1
     cache.set_value(K_SCOUTING_PAYLOAD_VERSION, int(v) + 1)
+
+
+SCOUTING_DATA_EPOCH_KEY = "scp_scouting_data_epoch"
+
+
+def scouting_data_epoch() -> str:
+    """The stamp of the site's scouting data as a whole. Browsers keep scouting entries in
+    IndexedDB and only re-fetch recent weeks and rows whose ``modified`` moved; a bulk rewrite
+    that leaves ``modified`` alone (a seed, a grid regeneration, a relink) never reaches them.
+    When this stamp differs from the one a browser saved, it drops its copy and loads afresh.
+    Kept in the database (not Redis) so a cache flush does not force every browser to reload."""
+    v = frappe.db.get_default(SCOUTING_DATA_EPOCH_KEY)
+    if not v:
+        v = bump_scouting_data_epoch()
+    return v
+
+
+def bump_scouting_data_epoch() -> str:
+    """Make every browser drop its saved scouting data on its next load, and every cached
+    server-side week slice a miss. Call after any bulk change to Scouting Entries."""
+    v = frappe.utils.now_datetime().strftime("%Y%m%d%H%M%S%f")
+    # set_default clears the site's Redis cache, which also drops the payload version key; set
+    # the version from the stamp afterwards so it can never fall back to a number old week
+    # slices are still stored under.
+    frappe.db.set_default(SCOUTING_DATA_EPOCH_KEY, v)
+    frappe.cache().set_value(K_SCOUTING_PAYLOAD_VERSION, int(v))
+    return v
 
 
 def _resolve_scouting_date(doc):
@@ -429,7 +456,7 @@ def invalidate_station_grid_for_doc(doc):
     dt = getattr(doc, "doctype", None)
     if dt in ("Zone", "Bed"):
         wh = getattr(doc, "greenhouse", None)
-    elif dt == "Orchard Tree":
+    elif dt in ("Orchard Tree", "Triad"):
         wh = getattr(doc, "block", None)
         row = getattr(doc, "row", None)
         if not wh and row:
@@ -705,7 +732,7 @@ _DOC_INVALIDATIONS = {
     "Stage": (K_STAGE_ROLES,),
     "Zone": (K_ZONES_GEOJSON, K_ZONE_COUNT_BY_BED, K_BEDS_AND_ZONES, K_BEDS_AND_ZONES_V2, K_SM_ZONES_BY_GH, K_SM_ZONE_COUNTS_BY_GH, K_SM_UNITS_BY_WH, K_ZONE_CENTROIDS),
     "Bed": (K_ZONE_COUNT_BY_BED, K_BED_COUNT_BY_GH, K_BEDS_AND_ZONES, K_BEDS_AND_ZONES_V2, K_SM_BEDS_BY_GH, K_ZONE_CENTROIDS),
-    "Warehouse": (K_GREENHOUSES_GEOJSON, K_BLOCKS_GEOJSON, K_FARMS_AND_GREENHOUSES, K_AFP_WAREHOUSES, K_SM_FARMS_AND_GHS, K_SM_FARMS_AND_WHS, K_SM_UNITS_BY_WH, K_FARM_HIERARCHY, K_ZONE_CENTROIDS, K_CROP_CATALOG),
+    "Warehouse": (K_GREENHOUSES_GEOJSON, K_BLOCKS_GEOJSON, K_FARMS_AND_GREENHOUSES, K_AFP_WAREHOUSES, K_SM_FARMS_AND_GHS, K_SM_FARMS_AND_WHS, K_SM_UNITS_BY_WH, K_FARM_HIERARCHY, K_ZONE_CENTROIDS, K_CROP_CATALOG, K_MAP_SETTINGS),
     "Farm": (K_FARMS_AND_GREENHOUSES, K_SM_FARMS_AND_GHS, K_SM_FARMS_AND_WHS, K_FARM_HIERARCHY, K_CROP_CATALOG),
     "Orchard Tree": (K_SM_UNITS_BY_WH,),
     "Trap": (K_SM_TRAPS_BY_GH,),
@@ -728,6 +755,11 @@ _DOC_INVALIDATIONS = {
     "Cost Center": (K_AFP_WAREHOUSES, "scp:afp_cost_centers_v1"),
     "Map Settings": (K_MAP_SETTINGS,),
     "Farm Map Coordinate": (K_MAP_SETTINGS,),
+    # On a farm several crops share, a block belongs to the crop planted on it
+    # (crop_catalog): a new or ended Production cycle moves it. Only fired when
+    # upande_production is installed — the doctypes don't exist otherwise.
+    "Production Crop Cycle": (K_CROP_CATALOG,),
+    "Production Unit": (K_CROP_CATALOG,),
 }
 
 
@@ -774,7 +806,7 @@ def invalidate_on_change(doc, method=None):
         invalidate_orchard_trees_for_doc(doc)
 
     # Drop the house's 3 × 3 station grid when its stations or beds change.
-    if doc.doctype in ("Zone", "Bed", "Orchard Tree"):
+    if doc.doctype in ("Zone", "Bed", "Orchard Tree", "Triad"):
         invalidate_station_grid_for_doc(doc)
     # Drop the per-farm Tank & Valve bundle when assets move or get edited.
     if doc.doctype == "Tank And Valve":

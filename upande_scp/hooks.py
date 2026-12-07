@@ -142,6 +142,9 @@ after_migrate = [
 	# `Work Order.workflow_state` and `Farm.spray_plan_approvers` came to be
 	# missing on a fresh install. Declared in code so every site converges.
 	"upande_scp.serverscripts.common.custom_fields.ensure_scp_custom_fields",
+	# Crop Scouted.production_field_crop (above, only with upande_production): fill the
+	# blank links the items decide unambiguously. Never overwrites a manager's choice.
+	"upande_scp.serverscripts.common.crop_groups.after_migrate",
 	# upande_asset is optional and may be installed after SCP: make sure its
 	# Asset Check Sheet carries the phone's client-id field whenever it is there.
 	"upande_scp.serverscripts.asset_checks.setup.after_migrate",
@@ -337,8 +340,15 @@ doc_events = {
     },
     "Orchard Tree": _SCP_CACHE_EVENTS,
     "Triad": {
-        "on_update": "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
-        "on_trash": "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+        # Triads are a Hexa block's prevalence stations too: drop its grid.
+        "on_update": [
+            "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+            _SCP_CACHE_INVALIDATOR,
+        ],
+        "on_trash": [
+            "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+            _SCP_CACHE_INVALIDATOR,
+        ],
     },
     # These four were declared in cache_utils' invalidation map but never
     # hooked, so their entries were dead code and the cache never flushed for
@@ -350,6 +360,10 @@ doc_events = {
     "Cost Center": _SCP_CACHE_EVENTS,
     "Disease Filter": _SCP_CACHE_EVENTS,
     "Crop Scouted": _SCP_CACHE_EVENTS,
+    # A shared farm's blocks follow what is planted on them (crop_catalog). These
+    # are upande_production's; without it they never fire.
+    "Production Crop Cycle": _SCP_CACHE_EVENTS,
+    "Production Unit": _SCP_CACHE_EVENTS,
     "Tank And Valve": _SCP_CACHE_EVENTS,
     "Scouting and Crop Protection Settings": _SCP_CACHE_EVENTS,
     "Spray Plan Allowed Farm": _SCP_CACHE_EVENTS,
@@ -524,17 +538,22 @@ scheduler_events = {
 # docs/superpowers/specs/2026-08-28-crop-access-gate-design.md.
 _SCOPE = "upande_scp.serverscripts.common.crop_scope"
 
-permission_query_conditions = {
+# Added to the dict above (Chemical Transfer Request), not replacing it: a second plain
+# assignment here used to drop the chemical-loan farm filter silently.
+permission_query_conditions.update({
 	"Crop Scouted": f"{_SCOPE}.crop_query_condition",
 	"Scouting Entry": f"{_SCOPE}.scouting_entry_query_condition",
 	# Only Application Floor Plans are scoped — see `work_order_query_condition`.
 	"Work Order": f"{_SCOPE}.work_order_query_condition",
-}
+	# A crop group is seen through the crops it holds (common/crop_groups).
+	"SCP Crop Group": "upande_scp.serverscripts.common.crop_groups.group_query_condition",
+})
 
 has_permission = {
 	"Crop Scouted": f"{_SCOPE}.crop_has_permission",
 	"Scouting Entry": f"{_SCOPE}.scouting_entry_has_permission",
 	"Work Order": f"{_SCOPE}.work_order_has_permission",
+	"SCP Crop Group": "upande_scp.serverscripts.common.crop_groups.group_has_permission",
 }
 
 # Bare-path aliases for the handset.

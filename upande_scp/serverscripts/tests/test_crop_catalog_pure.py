@@ -96,3 +96,61 @@ def test_a_crop_with_nothing_linked_matches_nothing():
 def test_entry_condition_falls_back_to_block_for_avocado_entries():
     assert "COALESCE(NULLIF(se.greenhouse, ''), se.block)" in CC.entry_crop_condition("se")
     assert "COALESCE(NULLIF(x.greenhouse, ''), x.block)" in CC.entry_crop_condition("x")
+
+
+# ── a farm several crops share: blocks follow what is planted on them ───────────
+
+SHARED = CC.build_index(
+    ["Avocado", "Cabbage", "Maize"],
+    [], [],
+    [
+        {"parent": "Avocado", "farm": "Mutara"},
+        {"parent": "Cabbage", "farm": "Mutara"},
+        {"parent": "Maize", "farm": "Mutara"},
+        {"parent": "Avocado", "farm": "Solo"},
+    ],
+    [
+        {"name": "AV1", "custom_farm": "Mutara", "warehouse_type": "Block"},
+        {"name": "P1", "custom_farm": "Mutara", "warehouse_type": "Block"},
+        {"name": "P2", "custom_farm": "Mutara", "warehouse_type": "Block"},
+        {"name": "Fallow", "custom_farm": "Mutara", "warehouse_type": "Block"},
+        {"name": "Odd", "custom_farm": "Mutara", "warehouse_type": "Block"},
+        {"name": "Pen", "custom_farm": "Mutara", "warehouse_type": "Pen"},
+        {"name": "S1", "custom_farm": "Solo", "warehouse_type": "Block"},
+    ],
+    {"AV1": "Avocado", "P1": "Cabbage", "P2": "Maize", "Fallow": None, "Odd": "Not A Crop",
+     "S1": "Cabbage"},
+)
+
+
+def test_shared_farm_blocks_go_to_the_crop_planted_on_them():
+    assert SHARED["houses"]["Avocado"] == ["AV1", "Pen", "S1"]
+    assert SHARED["houses"]["Cabbage"] == ["P1"]
+    assert SHARED["houses"]["Maize"] == ["P2"]
+
+
+def test_unplanted_or_unknown_shared_blocks_belong_to_no_crop():
+    owned = {h for hs in SHARED["houses"].values() for h in hs}
+    assert "Fallow" not in owned and "Odd" not in owned
+
+
+def test_a_single_crop_farm_keeps_the_first_crop_rule():
+    # S1 says Cabbage is planted, but Solo is Avocado's alone: unchanged.
+    assert "S1" in SHARED["houses"]["Avocado"]
+
+
+def test_without_a_planted_map_shared_blocks_belong_to_no_crop():
+    idx = CC.build_index(["A", "B"], [], [], [{"parent": "A", "farm": "F"}, {"parent": "B", "farm": "F"}],
+                         [{"name": "X", "custom_farm": "F", "warehouse_type": "Block"},
+                          {"name": "G", "custom_farm": "F", "warehouse_type": "Greenhouse"}])
+    assert idx["houses"] == {"A": ["G"]}
+
+
+def test_shared_farm_blocks_lists_only_blocks_of_shared_farms():
+    farms = [{"parent": "A", "farm": "F"}, {"parent": "B", "farm": "F"}, {"parent": "A", "farm": "G"}]
+    houses = [
+        {"name": "x", "custom_farm": "F", "warehouse_type": "Block"},
+        {"name": "y", "custom_farm": "F", "warehouse_type": "Greenhouse"},
+        {"name": "z", "custom_farm": "G", "warehouse_type": "Block"},
+    ]
+    assert CC._shared_farm_blocks(farms, houses) == ["x"]

@@ -89,3 +89,5 @@ upande_scp.patches.v1_0.seed_predator_impacts
 upande_scp.patches.v1_0.seed_report_email_schedule
 # Spray rates are stock UOM per an amount of Water/Area; product types become a list.
 upande_scp.patches.v1_0.spray_rates_per_uom
+# A crop belongs to one crop group: report crops that are in several (nothing is changed).
+upande_scp.patches.v1_0.crop_groups_one_group_per_crop

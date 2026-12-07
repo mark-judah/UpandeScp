@@ -121,7 +121,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         // Bottom right on a desktop, across the bottom on a phone.
-        className="pointer-events-none fixed inset-x-3 bottom-3 z-[60] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[min(24rem,calc(100vw-2.5rem))]"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-[var(--z-toast)] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[min(24rem,calc(100vw-2.5rem))]"
       >
         {toasts.map((t) => (
           <ToastCard key={t.id} toast={t} onDismiss={() => dismiss(t.id)} />

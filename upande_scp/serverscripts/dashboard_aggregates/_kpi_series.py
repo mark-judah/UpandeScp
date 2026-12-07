@@ -50,6 +50,18 @@ def kpi_series(args: dict, force: bool = False) -> dict:
     )
 
 
+#: The series that count distinct things: a crop group unions their members.
+DISTINCT_KEYS = ("scouts", "units", "pestKinds", "diseaseKinds", "trapZones", "activeTraps")
+
+#: Unit separator: never part of a scout, warehouse, pest or trap name.
+_SEP = "\x1f"
+
+
+def _members(expr: str) -> str:
+    # SEPARATOR takes a string literal only; the unit separator itself is one.
+    return f"GROUP_CONCAT(DISTINCT {expr} SEPARATOR '{_SEP}')"
+
+
 def _monday(d: datetime.date) -> datetime.date:
     return d - datetime.timedelta(days=d.weekday())
 
@@ -83,21 +95,27 @@ def _build(filters: dict, scope) -> dict:
     def run(sql):
         return {int(r.wk): r for r in frappe.db.sql(sql, params, as_dict=True)}
 
+    # The distinct counts come back as their members too (GROUP_CONCAT, unit
+    # separator), so a crop group can union its crops' weeks (_multi_crop).
     entries = run(f"""
         SELECT YEARWEEK(se.date_of_capture, 3) AS wk,
                COUNT(DISTINCT se.scouts_name) AS scouts,
                COUNT(DISTINCT se.name) AS zones,
-               COUNT(DISTINCT COALESCE(NULLIF(se.greenhouse, ''), NULLIF(se.block, ''))) AS units
+               COUNT(DISTINCT COALESCE(NULLIF(se.greenhouse, ''), NULLIF(se.block, ''))) AS units,
+               {_members("se.scouts_name")} AS m_scouts,
+               {_members("COALESCE(NULLIF(se.greenhouse, ''), NULLIF(se.block, ''))")} AS m_units
         FROM `tabScouting Entry` se WHERE {where} GROUP BY wk""")
     pests = run(f"""
         SELECT YEARWEEK(se.date_of_capture, 3) AS wk,
-               COUNT(*) AS n, COUNT(DISTINCT p.pest) AS kinds
+               COUNT(*) AS n, COUNT(DISTINCT p.pest) AS kinds,
+               {_members("p.pest")} AS m_kinds
         FROM `tabScouting Entry` se
         JOIN `tabPests Scouting Entry` p ON p.parent = se.name
         WHERE {where}{pest_obs} GROUP BY wk""")
     diseases = run(f"""
         SELECT YEARWEEK(se.date_of_capture, 3) AS wk,
-               COUNT(*) AS n, COUNT(DISTINCT d.disease) AS kinds
+               COUNT(*) AS n, COUNT(DISTINCT d.disease) AS kinds,
+               {_members("d.disease")} AS m_kinds
         FROM `tabScouting Entry` se
         JOIN `tabDiseases Scouting Entry` d ON d.parent = se.name
         WHERE {where}{disease_obs} GROUP BY wk""")
@@ -105,6 +123,8 @@ def _build(filters: dict, scope) -> dict:
         SELECT YEARWEEK(se.date_of_capture, 3) AS wk,
                COUNT(DISTINCT COALESCE(NULLIF(se.greenhouse, ''), NULLIF(se.block, ''))) AS zones,
                COUNT(DISTINCT t.trap) AS traps,
+               {_members("COALESCE(NULLIF(se.greenhouse, ''), NULLIF(se.block, ''))")} AS m_zones,
+               {_members("t.trap")} AS m_traps,
                COALESCE(SUM(t.count), 0) AS catches,
                COALESCE(SUM(CASE WHEN t.pest REGEXP 'fcm|moth' THEN t.count ELSE 0 END), 0) AS fcm
         FROM `tabScouting Entry` se
@@ -115,7 +135,13 @@ def _build(filters: dict, scope) -> dict:
         r = src.get(wk)
         return int((r.get(col) if r else 0) or 0)
 
+    def members(src, wk, col):
+        r = src.get(wk)
+        raw = (r.get(col) if r else None) or ""
+        return sorted(v for v in raw.split(_SEP) if v)
+
     series = {k: [] for k in KEYS}
+    sets = {k: {} for k in DISTINCT_KEYS}
     for m in mondays:
         wk, date = _wk_key(m), m.isoformat()
         week = f"{wk // 100}-W{wk % 100:02d}"
@@ -131,4 +157,11 @@ def _build(filters: dict, scope) -> dict:
         series["activeTraps"].append(point(val(traps, wk, "traps")))
         series["catches"].append(point(val(traps, wk, "catches")))
         series["fcm"].append(point(val(traps, wk, "fcm")))
-    return {"series": series}
+        for key, src, col in (
+            ("scouts", entries, "m_scouts"), ("units", entries, "m_units"),
+            ("pestKinds", pests, "m_kinds"), ("diseaseKinds", diseases, "m_kinds"),
+            ("trapZones", traps, "m_zones"), ("activeTraps", traps, "m_traps"),
+        ):
+            sets[key][week] = members(src, wk, col)
+    # Members of the distinct-count series, for _multi_crop. Stripped from responses.
+    return {"series": series, "_sets": sets}

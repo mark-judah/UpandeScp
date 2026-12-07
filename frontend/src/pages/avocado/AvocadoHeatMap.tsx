@@ -1,18 +1,21 @@
 /**
  * Open-field Application Plan (block-grown crops: avocado, pivot crops, coffee) — spec 2026-10-29.
  *
- * One page to observe and prescribe: the **map on the left** shows ONE pest or disease at a time
- * (searchable pill) in that observation's own colour, intensity as opacity (lib/pest-tone, the
- * roses heat-style levels); the **docked column on the right** is the open-field planner
+ * One page to observe and prescribe: the **map on the left** shows the picked pests and diseases
+ * (multi-select pill) as a heat field: every located scouting entry is a sample (zero where scouted
+ * and not found, fixed-trap catches count for pests), interpolated block by block (lib/idw.ts: a
+ * block only takes its own samples) and drawn as filled contour bands with thin white contour lines
+ * (lib/heat-contours, lib/contours, worked out in a Web Worker), clipped to each block's outline;
+ * the unscouted part of a block is hatched. One observation is green / amber / red; several take,
+ * per patch, the colour of the worst of them. The farm's Hexa / triangle grid sits on top as thin
+ * outlines only (no fills): Hexas from z15.5, triangles from z17. The **docked column on the right** is the open-field planner
  * (OpenFieldPlanner: block list → one plan per selected block → drafts in one batch → the draft
  * list). The map and the list pick the same blocks. Clicking a block, a hexagon or a trap opens an
  * undocked card over the map with its details.
  *
- * Each block paints its heat by its Heat Style (Warehouse.custom_heat_style; blank = by kind):
- * Smear blocks get the inverse-distance field (lib/idw.ts) across their polygons, faded with the
- * distance to the nearest scout; Solid blocks fill each hexagon (and wash the block when zoomed
- * out). Traps sit on the unit they hang on (outlined, numbered, pulsing by catch). The 3D switch
- * tilts the map and raises a sphere per scouting value (SpheresLayer).
+ * Traps sit on the unit they hang on (outlined, numbered, pulsing by catch). The 3D switch tilts
+ * the map and raises a sphere per scouting value (SpheresLayer). "Play week by week" steps through
+ * one contour frame per scouted ISO week.
  *
  * The plans it creates are ordinary draft Work Orders, one per block (create_draft_plans_batch).
  */
@@ -31,6 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { HEADER_PILL } from "@/components/header-controls";
 import { OpenFieldPlanner } from "@/components/spray-plan/OpenFieldPlanner";
+import { MAP_COLUMN_CLASS, PLAN_COLUMN_CLASS } from "@/lib/plan-layout";
 import { BlockFilterPill } from "@/components/spray-plan/BlockFilterPill";
 import { fetchRoundPerHa, type RoundPerHa } from "@/lib/cumulative-api";
 import { blockWeekly } from "@/lib/weekly-threshold";
@@ -50,17 +54,21 @@ import {
 } from "@/lib/scouting-api";
 import { BLOCK_MAP_MONTHS, lastMonthsRange } from "@/lib/utils";
 import { useObservationColors } from "@/lib/observation-colors";
-import { observationOptions, type ObsOption } from "@/lib/pest-heat";
-import { rgbOf, toneBands, toneOf } from "@/lib/pest-tone";
+import { computeField, FIELD_COLORS, FIELD_RADIUS_M, observationOptions, type ObsOption } from "@/lib/pest-heat";
+import { computeMultiField, rankBlocks, type MultiField } from "@/lib/pest-heat-multi";
+import { classOf, inPoly, polysFromGeojson } from "@/lib/idw";
+import { BAND_OPACITY_EXPR, bandColors, EMPTY_CONTOURS, type BandPalette, type HeatContourInput, type HeatContours } from "@/lib/heat-contours";
+import { contoursAsync, useHeatContours } from "@/lib/heat-contours-client";
+import { sliceByWeek, weekLabel } from "@/lib/heat-weeks";
+import { isDarkTheme } from "@/lib/heat-style";
+import { HeatTimeline, HeatTimelineOpener, useHeatPlayback } from "@/components/maps/HeatTimeline";
+import { rgbOf, toneOf } from "@/lib/pest-tone";
 import { trapPlacement, trapUnitLayers } from "@/lib/trap-units";
 import { TRAP_FOCUS_ZOOM } from "@/lib/trap-pulse";
-import { entryPoint, unitKey } from "@/lib/unit-key";
-import type { ScoutingEntry } from "@/lib/scouting-types";
-import { triadObsColors } from "@/lib/triad-colors";
 import { ObservationMultiPicker, obsOptionKey as obsKey } from "@/components/ObservationMultiPicker";
-import { multiUnitColors } from "@/lib/triad-multi";
-import { blockColors } from "../maps/field-layers";
-import { triangleClickable, useFieldIndex, useFieldLattice } from "../maps/use-field-lattice";
+import { LATTICE_LAYER_ID } from "../maps/FieldLatticeLayer";
+import { CHUNK_PREFIX } from "../maps/field-layers";
+import { triangleClickable, useFieldIndex, useFieldLattice, type FieldLatticeOptions } from "../maps/use-field-lattice";
 import { addTrapMarkers, drawTrapUnits, flyToTrap } from "../maps/trap-layers";
 import { SpheresLayer } from "../maps/SpheresLayer";
 import { spherePoints } from "../maps/sphere-data";
@@ -80,6 +88,41 @@ const hexOf = (c: string) => {
   const rgb = rgbOf(c);
   return rgb ? `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}` : NO_OBS;
 };
+
+/** What the contours need of a field result (one observation, or several with their channels). */
+const contourInputOf = (f: Extract<ReturnType<typeof computeField>, { kind: "ok" }>): HeatContourInput => ({
+  grid: f.grid, polys: f.polys, cuts: f.cuts, field: f.field, radiusM: FIELD_RADIUS_M,
+  channels: (f as { channels?: HeatContourInput["channels"] }).channels,
+});
+
+/** Contour layers sit under these (the tree dots, the Hexa outlines, the block outlines). */
+function contourBefore(map: maplibregl.Map): string | undefined {
+  for (const l of map.getStyle?.()?.layers ?? [])
+    if (l.id === "tree-dots" || l.id === LATTICE_LAYER_ID || l.id.startsWith(CHUNK_PREFIX) || l.id === "blocks-fill") return l.id;
+  return undefined;
+}
+/** A diagonal hatch on the paper, for the unscouted part of a block. */
+function hatchImage(dark: boolean): ImageData {
+  const n = 8;
+  const img = new ImageData(n, n);
+  const bg = dark ? [40, 40, 36, 235] : [246, 243, 236, 235];
+  const fg = dark ? [150, 148, 140, 235] : [150, 147, 138, 235];
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const on = (x + y) % n === 0 || (x + y) % n === 1;
+      img.data.set(on ? fg : bg, (y * n + x) * 4);
+    }
+  return img;
+}
+
+/** The Hexa / triangle grid over the bands: outlines only, a dark ink on the light map, a light one
+ *  on the dark map; Hexas from z15.5, triangles from z17 (main's maps/lattice-overlay). */
+const OUTLINE_LIGHT: NonNullable<FieldLatticeOptions["outline"]> = {
+  fill: false, lineRgb: [0.13, 0.13, 0.11], hexaAlpha: 0.34, triLineAlpha: 0.2, hexaZoom: 15.5, triLineZoom: 17,
+};
+const OUTLINE_DARK: NonNullable<FieldLatticeOptions["outline"]> = { ...OUTLINE_LIGHT, lineRgb: [0.92, 0.91, 0.87] };
+const NO_COLORS = new Map<string, string>();
+const NO_ENTRIES: never[] = [];
 
 type Ring = [number, number][];
 function ringsOf(g: any): Ring[] {
@@ -152,6 +195,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const { pest: pestColor, disease: diseaseColor } = useObservationColors();
+  const [timeline, setTimeline] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,13 +280,12 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
   const onPick = (next: Set<string>) =>
     setPickedObs(obsOptions.length > 0 && obsOptions.every((o) => next.has(obsKey(o))) ? null : next);
   const colorOfObs = (o: { kind: string; name: string }) => hexOf(o.kind === "pest" ? pestColor(o.name) : diseaseColor(o.name));
-  // The observation's own colour; its tones (low, medium, high, clean) paint every unit. With
-  // several selected there is no single colour: the neutral stands in for the clean wash.
+  // The observation's own colour (the 3D spheres, the weekly-threshold tone). With several
+  // selected there is no single colour: the neutral stands in.
   const obsColor = obs ? colorOfObs(obs) : NO_OBS;
-  const tones = useMemo(() => toneBands(obsColor), [obsColor]);
 
-  // A block with a configured weekly threshold is coloured by the alerts' own figure (this
-  // ISO week's cumulative count per hectare against the threshold), so colour and alert agree.
+  // A block with a configured weekly threshold carries the alerts' own figure (this ISO week's
+  // cumulative count per hectare against the threshold) in the block list, so list and alert agree.
   const weekly = useMemo(() => blockWeekly(round, selected), [round, selected]);
   const weeklyTones = useMemo(() => {
     const m = new Map<string, string>();
@@ -254,35 +297,80 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekly, multi, obsColor, pestColor, diseaseColor]);
 
-  // Every finding is tied to its triad (the Scouting Entry's own, else the nearest one by the
-  // lattice maths once the farm's lattice is in) and the triad is filled solid in its pest's
-  // colour, in three strength steps; no triad without a finding is filled.
-  const hasObs = (e: ScoutingEntry, o: ObsOption) =>
-    o.kind === "pest"
-      ? (e.pests_scouting_entry || []).some((p) => p.pest === o.name)
-      : (e.diseases_scouting_entry || []).some((d) => d.disease === o.name);
-  const hitEntries = useMemo(
-    () => (data ? data.entries.filter((e) => e.block && selected.some((o) => hasObs(e, o))) : []),
-    [data, selected],
+  // The heat field: every located entry a sample, interpolated block by block.
+  const fieldResult: MultiField | ReturnType<typeof computeField> | null = useMemo(() => {
+    if (!data || !blocks || !selected.length) return null;
+    if (selected.length === 1) return computeField(data.entries, selected[0], blocks, traps, blockTag);
+    return computeMultiField(data.entries, selected, blocks, traps, blockTag);
+  }, [data, selected, blocks, traps]);
+  const heat = fieldResult?.kind === "ok" ? fieldResult : null;
+
+  // Band colours: one observation in the field's green / amber / red; several, from medium up, in
+  // the colour of the observation that is worst there (lighter for medium, deeper for high).
+  // Keyed on the colours themselves, so a colour hook that hands out new functions each render
+  // does not restart the contours.
+  const obsColorsKey = multi ? selected.map((o) => colorOfObs(o)).join(",") : "";
+  const palette: BandPalette = useMemo(
+    () => ({ single: bandColors(FIELD_COLORS), obs: obsColorsKey ? obsColorsKey.split(",") : undefined }),
+    [obsColorsKey],
   );
-  const [nearest, setNearest] = useState<Map<string, string>>(new Map());
-  const solidEntries = useMemo(
-    () => hitEntries.map((e) => (!e.triad && !e.tree && nearest.has(e.name) ? { ...e, triad: nearest.get(e.name) } : e)),
-    [hitEntries, nearest],
-  );
-  const unitTones = useMemo(
-    () =>
-      multi
-        ? multiUnitColors(solidEntries, selected, colorOfObs, unitKey, NO_OBS)
-        : triadObsColors(solidEntries, obs, tones, unitKey),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solidEntries, obs, tones, multi, selected, pestColor, diseaseColor],
-  );
-  const solidBlockTones = useMemo(() => {
-    const m = blockColors(solidEntries, unitTones);
-    for (const [b, tone] of weeklyTones) m.set(b, tone);
-    return m;
-  }, [solidEntries, unitTones, weeklyTones]);
+  // The contours: worked out once per field (not per frame or pan), off the main thread.
+  const contourInput = useMemo(() => (heat ? contourInputOf(heat) : null), [heat]);
+  const contours = useHeatContours(contourInput, palette);
+
+  // Week-by-week playback: one field per scouted week, all on the window's grid, contoured week
+  // by week. Worked out only once it is opened, one week at a time (the contours in the worker).
+  const [weekFrames, setWeekFrames] = useState<{
+    labels: string[];
+    frames: HeatContours[];
+    stats: Array<{ samples: number; hits: number }>;
+  } | null>(null);
+  const [weekProgress, setWeekProgress] = useState<string | null>(null);
+  useEffect(() => {
+    setWeekFrames(null);
+    if (!timeline || !data || !blocks || !heat || !selected.length) return;
+    const weeks = sliceByWeek(data.entries);
+    const out = { labels: [] as string[], frames: [] as HeatContours[], stats: [] as Array<{ samples: number; hits: number }> };
+    let cancelled = false;
+    let timer = 0;
+    const step = async () => {
+      for (let i = 0; i < weeks.length; i++) {
+        if (cancelled) return;
+        setWeekProgress(`Preparing weeks ${i} / ${weeks.length}`);
+        await new Promise((r) => (timer = window.setTimeout(r, 0)));
+        if (cancelled) return;
+        const w = weeks[i];
+        const f =
+          selected.length === 1
+            ? computeField(w.entries, selected[0], blocks, traps, blockTag, data.entries)
+            : computeMultiField(w.entries, selected, blocks, traps, blockTag, data.entries);
+        const ok = f.kind === "ok";
+        out.labels.push(weekLabel(w.start));
+        out.frames.push(ok ? await contoursAsync(contourInputOf(f), palette) : EMPTY_CONTOURS);
+        out.stats.push(ok ? { samples: f.samples, hits: f.hits } : { samples: 0, hits: 0 });
+      }
+      if (cancelled) return;
+      setWeekProgress(null);
+      setWeekFrames(out);
+    };
+    void step();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setWeekProgress(null);
+    };
+  }, [timeline, data, blocks, heat, selected, traps, palette]);
+  const playback = useHeatPlayback(timeline ? (weekFrames?.frames.length ?? 0) : 0);
+  const weekStat = timeline && weekFrames ? weekFrames.stats[playback.idx] : null;
+  const shownContours = timeline && weekFrames ? (weekFrames.frames[playback.idx] ?? EMPTY_CONTOURS) : contours;
+
+  // Blocks ranked by the picked observation: mean of the filled field, and the share of the
+  // filled area in the red band (not by total observations).
+  const ranked = useMemo(() => rankBlocks(heat?.blocks ?? []), [heat]);
+  const multiHeat = heat && "share" in heat ? (heat as Extract<MultiField, { kind: "ok" }>) : null;
+
+  // The farm's Hexas and triangles, outlines only over the bands (the lattice still names the
+  // triangle under a click, and places the 3D spheres).
   const fieldLattice = useFieldLattice({
     mapRef,
     mapReady,
@@ -290,25 +378,14 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     farmKey,
     index: fieldIndex,
     onStale: refreshFieldIndex,
-    colors: unitTones,
-    perBlock: solidBlockTones,
-    pointEntries: solidEntries,
+    colors: NO_COLORS,
+    perBlock: NO_COLORS,
+    pointEntries: NO_ENTRIES,
     showTri: showHex,
     showHexa: showHex,
     unscoutedFill: false,
+    outline: isDarkTheme() ? OUTLINE_DARK : OUTLINE_LIGHT,
   });
-  useEffect(() => {
-    if (!fieldLattice.ready) return;
-    const m = new Map<string, string>();
-    for (const e of hitEntries) {
-      if (e.triad || e.tree) continue;
-      const pt = entryPoint(e);
-      const t = pt && fieldLattice.pick(pt[0], pt[1], e.block);
-      if (t) m.set(e.name, t);
-    }
-    setNearest(m);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fieldLattice.ready, hitEntries]);
 
   // Why the map is blank, said plainly.
   const emptyMsg =
@@ -316,21 +393,28 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
       ? null
       : blocks.features.length === 0
         ? "No blocks mapped for this crop yet"
-        : !selected.length
-          ? "Pick at least one pest or disease"
-          : !obsOptions.length
-          ? "No geo-tagged scouting for this crop in this window"
-          : null;
+        : fieldResult?.kind === "no-blocks"
+          ? "No blocks mapped near this crop's scouting"
+          : !selected.length
+            ? "Pick at least one pest or disease"
+            : !obsOptions.length || fieldResult?.kind === "no-samples"
+              ? "No geo-tagged scouting for this crop in this window"
+              : null;
 
-  // Faint tree dots for orientation under the heat field.
+  // Tree dots over the contours. A block surveyed into Hexas shows its Hexas instead, never dots.
   const treeFC = useMemo(() => {
     const features: any[] = [];
     const p = treePoints;
+    const surveyed = hexBlocks.size && blocks
+      ? polysFromGeojson({ features: blocks.features.filter((f) => hexBlocks.has(blockTag(f.properties))) }, blockTag)
+      : [];
     if (p)
-      for (let i = 0; i < p.names.length; i++)
+      for (let i = 0; i < p.names.length; i++) {
+        if (surveyed.length && surveyed.some((poly) => inPoly(p.coords[i * 2], p.coords[i * 2 + 1], poly))) continue;
         features.push({ type: "Feature", geometry: { type: "Point", coordinates: [p.coords[i * 2], p.coords[i * 2 + 1]] }, properties: {} });
+      }
     return { type: "FeatureCollection", features } as const;
-  }, [treePoints]);
+  }, [treePoints, hexBlocks, blocks]);
 
   // Per-block findings, for the block card.
   const blockAggs = useMemo(() => {
@@ -355,14 +439,31 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     return m;
   }, [data]);
 
-  // Each block's heat for the list: the solid wash, or the weekly threshold's own figure.
+  // Each block's heat for the list: the field's mean in its band colour (several picked: the worst
+  // one's colour and name), or, where a weekly threshold is configured, the alerts' own figure.
   const blockHeat = useMemo(() => {
-    const m = new Map<string, { tone: string; label: string; name?: string }>();
-    for (const [b, tone] of solidBlockTones) m.set(b, { tone, label: "" });
-    for (const [b, w] of weekly) m.set(b, { tone: weeklyTones.get(b) || "", label: `${fmt(w.perHa)}/ha`, name: multi ? w.observation : undefined });
+    const m = new Map<string, { tone: string; label: string; name?: string; title: string }>();
+    if (heat)
+      for (const r of ranked) {
+        const domKey = multiHeat?.dominant.get(r.tag);
+        const dom = domKey ? selected.find((o) => obsKey(o) === domKey) : undefined;
+        m.set(r.tag, {
+          tone: dom ? colorOfObs(dom) : FIELD_COLORS[classOf(r.mean, heat.cuts)],
+          label: fmt(r.mean),
+          name: dom?.name,
+          title: `${dom ? `${dom.name} is the worst of ${obsLabel} on this block: ` : `${obs?.name ?? ""} on this block: `}mean of the filled field, ${Math.round(r.redShare * 100)}% in the red band`,
+        });
+      }
+    for (const [b, w] of weekly)
+      m.set(b, {
+        tone: weeklyTones.get(b) || "",
+        label: `${fmt(w.perHa)}/ha`,
+        name: multi ? w.observation : undefined,
+        title: `${w.observation}: this week's count per hectare against its threshold`,
+      });
     return m;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [solidBlockTones, weekly, weeklyTones, multi]);
+  }, [heat, ranked, multiHeat, selected, weekly, weeklyTones, multi, obsLabel, obs]);
 
   // Traps: one pulsing marker per trap (size by catch, the pest's colour), on its unit.
   const trapMarkers = useMemo(() => deriveTrapMarkers(data, traps, pestColor), [data, traps, pestColor]);
@@ -452,11 +553,54 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
         source: "tree-dots",
         paint: {
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 0.8, 17, 2, 20, 3.5],
-          "circle-color": "rgba(58,58,52,0.35)",
+          "circle-color": isDarkTheme() ? "rgba(214,211,200,0.34)" : "rgba(58,58,52,0.35)",
         },
       });
     } else (map.getSource("tree-dots") as maplibregl.GeoJSONSource).setData(treeFC as never);
   }, [treeFC, mapReady]);
+
+  // The heat field as filled contour bands, white contour lines and the hatched unscouted part
+  // (under the tree dots, the Hexa outlines and the block outlines). While the week-by-week
+  // playback is open, the week on screen is drawn in their place.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const c = shownContours ?? EMPTY_CONTOURS;
+    const set = (id: string, d: unknown) => (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(d as never);
+    if (!map.getSource("heat-bands")) {
+      const before = contourBefore(map);
+      // tolerance 0: neighbouring band pieces share their edges exactly, no slivers between them
+      for (const [id, d] of [["heat-bands", c.bands], ["heat-lines", c.lines], ["heat-unscouted", c.unscouted]] as const)
+        map.addSource(id, { type: "geojson", data: d as never, tolerance: 0, buffer: 16, maxzoom: 22 } as never);
+      if (!map.hasImage?.("heat-hatch")) map.addImage?.("heat-hatch", hatchImage(isDarkTheme()), { pixelRatio: 2 } as never);
+      map.addLayer(
+        { id: "heat-bands", type: "fill", source: "heat-bands", paint: { "fill-color": ["get", "c"] as never, "fill-opacity": BAND_OPACITY_EXPR as never, "fill-antialias": false } },
+        before,
+      );
+      map.addLayer(
+        {
+          id: "heat-lines",
+          type: "line",
+          source: "heat-lines",
+          layout: { "line-join": "round", "line-cap": "round" },
+          paint: {
+            "line-color": "#ffffff",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 13, 0.6, 16, 0.9, 19, 1.3] as never,
+            "line-opacity": 0.75,
+          },
+        },
+        before,
+      );
+      map.addLayer(
+        { id: "heat-unscouted", type: "fill", source: "heat-unscouted", paint: { "fill-pattern": "heat-hatch", "fill-antialias": false } },
+        before,
+      );
+    } else {
+      set("heat-bands", c.bands);
+      set("heat-lines", c.lines);
+      set("heat-unscouted", c.unscouted);
+    }
+  }, [shownContours, mapReady]);
 
   // Block outlines (+ an invisible fill as the click target) and the picks' highlight.
   useEffect(() => {
@@ -486,14 +630,15 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     } as never);
   }, [picked, blocks, mapReady]);
 
-  // The weekly-threshold wash on blocks that have no triangles (blocks with triangles take it
-  // through their own wash, see solidBlockTones). Feature-state "w", the pest's colour at the
-  // level's intensity.
+  // The weekly-threshold wash, only on blocks the heat field does not cover (no located samples)
+  // and that have no triangles: elsewhere the contour bands are the signal. Feature-state "w", the
+  // pest's colour at the level's intensity.
   const weeklyPaintedRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !blocks || !map.getSource("blocks")) return;
-    const plain = ["!", ["in", ["get", "block"], ["literal", [...hexBlocks]]]] as never;
+    const covered = [...hexBlocks, ...ranked.map((r) => r.tag)];
+    const plain = ["!", ["in", ["get", "block"], ["literal", covered]]] as never;
     if (!map.getLayer("blocks-weekly")) {
       map.addLayer(
         {
@@ -510,7 +655,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     for (const b of prev.keys()) if (!weeklyTones.has(b)) map.removeFeatureState({ source: "blocks", id: b }, "w");
     for (const [b, w] of weeklyTones) if (prev.get(b) !== w) map.setFeatureState({ source: "blocks", id: b }, { w });
     weeklyPaintedRef.current = new Map(weeklyTones);
-  }, [weeklyTones, hexBlocks, blocks, mapReady]);
+  }, [weeklyTones, hexBlocks, ranked, blocks, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -641,7 +786,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
               rowExtra={(b) => {
                 const h = blockHeat.get(b.name);
                 return h ? (
-                  <span className="flex items-center gap-1 text-[0.65rem] tabular-nums text-muted-foreground">
+                  <span className="flex items-center gap-1 text-[0.65rem] tabular-nums text-muted-foreground" title={h.title}>
                     <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: h.tone }} aria-hidden />
                     {h.name && <span className="max-w-[5rem] truncate">{h.name}</span>}
                     {h.label}
@@ -677,7 +822,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 pt-3 md:px-6 md:pb-6 lg:flex-row">
         <div
-          className="relative min-h-[420px] w-full flex-1 overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)] lg:min-h-0"
+          className={MAP_COLUMN_CLASS}
           data-testid="plan-map"
         >
           <Map3D onReady={onMapReady} initialPitch={0} />
@@ -692,7 +837,11 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
             {first ? (
               <TextSkeleton width="24ch" />
             ) : (
-              `${unitTones.size} triangles with ${obsLabel || "findings"}${view3d ? ` · ${spheres.length} spheres` : ""}`
+              (weekStat
+                ? `${weekFrames!.labels[playback.idx]} · ${weekStat.samples} samples (${weekStat.hits} with ${obsLabel || "it"})`
+                : heat
+                  ? `${ranked.length} blocks · ${heat.samples} samples (${heat.hits} with ${obsLabel || "it"}${heat.traps ? `, ${heat.traps} traps` : ""})`
+                  : "No located samples") + (view3d ? ` · ${spheres.length} spheres` : "")
             )}
           </MapKpiPill>
 
@@ -704,7 +853,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
                 aria-label="Layers"
                 title="Layers"
                 data-testid="map-layers-button"
-                className="absolute right-[10px] top-[112px] z-[1000] flex h-[29px] w-[29px] items-center justify-center rounded bg-white text-neutral-800 shadow-[0_0_0_2px_rgba(0,0,0,0.1)] hover:bg-neutral-100"
+                className="absolute right-[10px] top-[112px] z-[var(--z-map-panel)] flex h-[29px] w-[29px] items-center justify-center rounded bg-white text-neutral-800 shadow-[0_0_0_2px_rgba(0,0,0,0.1)] hover:bg-neutral-100"
               >
                 <Layers className="h-4 w-4" />
               </button>
@@ -728,28 +877,54 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
 
           {/* The key: a small floating card at the bottom-left of the map. */}
           <div
-            className="pointer-events-none absolute bottom-10 left-3 z-[1000] flex max-w-[min(18rem,calc(100%-1.5rem))] flex-col gap-1 rounded-2xl border bg-card/95 px-3 py-2 text-[0.7rem] text-muted-foreground shadow-[var(--sd-shadow-1)] backdrop-blur"
+            className="pointer-events-none absolute bottom-10 left-3 z-[var(--z-map-panel)] flex max-w-[min(18rem,calc(100%-1.5rem))] flex-col gap-1 rounded-2xl border bg-card/95 px-3 py-2 text-[0.7rem] text-muted-foreground shadow-[var(--sd-shadow-1)] backdrop-blur"
             data-testid="heat-legend"
-            title="Each triangle is filled in the colour of the pest or disease found there; stronger fill = more found"
+            title={
+              (multi ? "Each patch takes the colour of the worst selected observation there; stronger means higher. " : "") +
+              `Each block is filled from its own scouting only. Hatched: no scout within ${FIELD_RADIUS_M} m.` +
+              (heat ? ` No action threshold yet: default bands on finds per scouted tree, medium from ${fmt(heat.cuts.mid)}, high from ${fmt(heat.cuts.high)}.` : "")
+            }
           >
-            <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-3 rounded-[2px] border border-dashed border-foreground/40" />
-              No observations
-            </span>
-            {selected.slice(0, 5).map((o) => (
-              <span key={obsKey(o)} className="flex items-center gap-1.5" data-testid="legend-obs">
-                <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: colorOfObs(o) }} /> {o.name}
-              </span>
-            ))}
-            <span className="flex items-center gap-1.5">
-              {(["Low", "Medium", "High"] as const).map((label, i) => (
+            {multi && multiHeat &&
+              selected
+                .filter((o) => multiHeat.share.has(obsKey(o)))
+                .sort((a, b) => (multiHeat.share.get(obsKey(b)) || 0) - (multiHeat.share.get(obsKey(a)) || 0))
+                .slice(0, 4)
+                .map((o) => (
+                  <span key={obsKey(o)} className="flex items-center gap-1.5" data-testid="legend-obs">
+                    <span className="h-2 w-2 rounded-full" style={{ background: colorOfObs(o) }} />
+                    <span className="truncate">{o.name}</span>
+                  </span>
+                ))}
+            <span className="flex items-center gap-2">
+              {([["None", FIELD_COLORS[0]], ["Medium", FIELD_COLORS[1]], ["High", FIELD_COLORS[2]]] as const).map(([label, c]) => (
                 <span key={label} className="flex items-center gap-1" data-tone={label}>
-                  <span className="h-2.5 w-3 rounded-[2px] border border-black/10" style={{ background: tones[i] }} />
-                  {label}
+                  <span className="h-2 w-2 rounded-full" style={{ background: c }} /> {label}
                 </span>
               ))}
             </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm" style={{ background: "repeating-linear-gradient(135deg, rgba(90,90,84,0.5) 0 1px, transparent 1px 3px)" }} />
+              Not scouted
+            </span>
           </div>
+
+          {heat && !timeline && <HeatTimelineOpener onOpen={() => setTimeline(true)} />}
+          {timeline && (
+            <HeatTimeline
+              labels={weekFrames?.labels ?? []}
+              idx={playback.idx}
+              playing={playback.playing}
+              onPlay={playback.play}
+              onPause={playback.pause}
+              onSeek={playback.seek}
+              onClose={() => {
+                playback.pause();
+                setTimeline(false);
+              }}
+              note={weekProgress ?? (weekFrames && !weekFrames.labels.length ? "No scouted weeks" : undefined)}
+            />
+          )}
 
           {detail?.kind === "trap" ? (
             <TrapReadingCard
@@ -838,7 +1013,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
         </div>
 
         <aside
-          className="w-full shrink-0 lg:w-[min(460px,40%)] lg:min-h-0 lg:overflow-y-auto lg:pr-1"
+          className={PLAN_COLUMN_CLASS}
           data-testid="plan-column"
           aria-label="Plan"
         >
@@ -856,7 +1031,7 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
             rowExtra={(b) => {
               const h = blockHeat.get(b.name);
               return h ? (
-                <span className="flex items-center gap-1 text-[0.65rem] tabular-nums text-muted-foreground" title={`${h.name ? `${h.name} is the worst of ${obsLabel}` : obs?.name ?? ""} on this block`}>
+                <span className="flex items-center gap-1 text-[0.65rem] tabular-nums text-muted-foreground" title={h.title}>
                   <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ background: h.tone }} aria-hidden />
                   {h.name && <span className="max-w-[5rem] truncate">{h.name}</span>}
                   {h.label}

@@ -267,7 +267,11 @@ function MultiPicker({
   );
 }
 
-export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
+/** `crops`: a crop group's selection (several crops): their traps on one map. */
+export function TrapsMap({ initialCrop, crops }: { initialCrop?: string; crops?: string[] } = {}) {
+  const several = crops && crops.length ? crops : undefined;
+  // The farms of every crop shown (the server reads a JSON list as several crops).
+  const farmsCrop = several ? JSON.stringify(several) : undefined;
   const [filters, setFilters] = useState<RangeFilterValue>(() => ({
     crop: initialCrop ?? DEFAULT_CROP,
     farm: ALL,
@@ -286,7 +290,7 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
   // first scouting page in the session.
   useEffect(() => {
     let cancelled = false;
-    fetchFarmsAndWarehouses(filters.crop)
+    fetchFarmsAndWarehouses(farmsCrop ?? filters.crop)
       .then((farms) => {
         if (cancelled) return;
         const out: Record<string, string> = {};
@@ -304,7 +308,7 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
     return () => {
       cancelled = true;
     };
-  }, [filters.crop]);
+  }, [filters.crop, farmsCrop]);
 
   const ghList = useMemo(() => parseNames(filters.greenhouse), [filters.greenhouse]);
   const { data, loading, progress, error } = useScouting({
@@ -312,6 +316,7 @@ export function TrapsMap({ initialCrop }: { initialCrop?: string } = {}) {
     to: filters.to,
     greenhouses: ghList.length ? ghList : undefined,
     crop: filters.crop,
+    crops: several,
   });
 
   // Fixed trap locations (Trap.geojson). A trap without one is drawn at the

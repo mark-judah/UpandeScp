@@ -10,7 +10,7 @@ describe("MapFloatingCard", () => {
       </MapFloatingCard>,
     );
     const card = screen.getByRole("dialog", { name: "GH 1 Z2" });
-    for (const c of ["absolute", "bottom-4", "right-4", "z-[1000]", "rounded-2xl", "scp-card-in", "extra"]) {
+    for (const c of ["absolute", "bottom-4", "right-4", "z-[var(--z-map-panel)]", "rounded-2xl", "scp-card-in", "extra"]) {
       expect(card.className).toContain(c);
     }
     expect(card.className).not.toContain("left-4");

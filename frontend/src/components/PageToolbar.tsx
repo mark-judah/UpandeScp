@@ -1,5 +1,6 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useGroupScopeSlot } from "@/components/group-scope";
 
 /** One toolbar control, optionally scoped to the tabs it applies to. */
 export type ToolbarFilter = {
@@ -37,7 +38,9 @@ export function PageToolbar({
   className?: string;
 }) {
   const scoped = (filters ?? []).filter((f) => f.node);
-  if (!left && !children && !scoped.length) return null;
+  // Inside a crop group, the group's crop dropdown leads the controls (group-scope).
+  const groupPicker = useGroupScopeSlot();
+  if (!left && !children && !scoped.length && !groupPicker) return null;
   return (
     <div
       data-testid="page-toolbar"
@@ -48,8 +51,13 @@ export function PageToolbar({
           {left}
         </div>
       ) : null}
-      {children || scoped.length ? (
+      {children || scoped.length || groupPicker ? (
         <div data-slot="right" className="ml-auto flex min-w-0 flex-wrap items-center justify-end">
+          {groupPicker ? (
+            <div data-filter="crops" className="flex items-center pl-2">
+              {groupPicker}
+            </div>
+          ) : null}
           {scoped.map((f) => {
             const shown = !f.tabs || tab === undefined || f.tabs.includes(tab);
             return (

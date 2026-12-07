@@ -7,10 +7,19 @@ import frappe
 from upande_scp.serverscripts.scouting import crop_navigation as CN
 
 
+def _per_crop_navigation():
+	"""The navigation as a site with no crop groups sees it: one section per crop."""
+	from upande_scp.serverscripts.common import crop_profile
+
+	crops = frappe.get_all("Crop Scouted", fields=["name", "crop_name"], order_by="crop_name asc")
+	profiles = {p["crop"]: p for p in crop_profile.compute_profiles()}
+	return CN.build_navigation(crops, profiles, [])
+
+
 class TestCropNavigation(unittest.TestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		self.nav = {c["crop"]: c for c in CN.get_crop_navigation()}
+		self.nav = {c["crop"]: c for c in _per_crop_navigation()}
 
 	def test_every_scouted_crop_gets_a_section(self):
 		crops = {
@@ -18,6 +27,20 @@ class TestCropNavigation(unittest.TestCase):
 			for r in frappe.get_all("Crop Scouted", fields=["name", "crop_name"])
 		}
 		self.assertEqual(set(self.nav), crops)
+
+	def test_every_scouted_crop_is_reachable_with_groups_too(self):
+		"""Crop groups replace their crops' sections; a crop in no group keeps its
+		own, so nothing disappears from the desk."""
+		crops = {
+			(r.get("crop_name") or r["name"]).strip()
+			for r in frappe.get_all("Crop Scouted", fields=["name", "crop_name"])
+		}
+		live = CN.get_crop_navigation()
+		reached = {c for entry in live for c in entry["crops"]}
+		self.assertEqual(reached, crops)
+		for entry in live:
+			for tile in entry["tiles"]:
+				self.assertTrue(tile["href"].startswith(f"/scp_app#/{entry['slug']}/"))
 
 	def test_a_crop_links_to_its_own_pages(self):
 		"""The bug this replaces: seven tiles, all `#/rose/...`, shown to everyone."""
@@ -66,7 +89,7 @@ class TestCropNavigation(unittest.TestCase):
 class TestTileIcons(unittest.TestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		self.nav = CN.get_crop_navigation()
+		self.nav = CN.get_crop_navigation() + _per_crop_navigation()
 
 	def test_every_tile_carries_a_mark_and_a_tint(self):
 		"""A tile with no icon renders an empty chip — a hole in the grid rather

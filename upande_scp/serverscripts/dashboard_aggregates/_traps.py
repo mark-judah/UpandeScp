@@ -58,9 +58,33 @@ def _build(filters: dict, scope, job_id: str = "") -> dict:
         "ranking":       _ranking(rows),
         "pestBreakdown": _pest_breakdown(rows),
         "trendSeries":   _trend_series(rows),
+        # Members of the distinct counts and the full figures behind the top-N
+        # lists, so a crop group's payload can be put together from its crops'
+        # (_multi_crop). Stripped from every response.
+        "_sets":         _private_sets(rows),
     }
     publish_progress(job_id, 100, "")
     return payload
+
+
+def _private_sets(rows: list) -> dict:
+    zones, traps, counts, daily = set(), set(), {}, {}
+    for r in rows:
+        if r.greenhouse or r.block:
+            zones.add(r.greenhouse or r.block)
+        if r.trap:
+            traps.add(r.trap)
+        k = f"{r.trap}-{r.pest}"
+        counts[k] = counts.get(k, 0) + 1
+        d = str(r.date_of_capture)[:10]
+        day = daily.setdefault(r.pest, {})
+        day[d] = day.get(d, 0) + int(r.count or 0)
+    return {
+        "trapZones": sorted(zones),
+        "activeTraps": sorted(traps),
+        "rankingCounts": counts,
+        "trend": daily,
+    }
 
 
 def _ranking(rows: list) -> list:

@@ -4,9 +4,12 @@ export interface ItemPercent { name: string; pct: number; zones: number }
 /** Distribution / pressure row: `pct` is the adjusted prevalence (null when no
  *  house in scope has stations set up), `zones` the infested stations. */
 export interface PrevalenceItem extends PrevalenceFigures {
+  /** a crop group's dashboard: the crop this row is */
+  crop?: string;
   name: string; pct: number | null; zones: number;
 }
 export interface RankingRow extends PrevalenceFigures {
+  crop?: string;
   name: string; total: number; high: number; moderate: number; low: number;
 }
 /** One ISO week of the trend line, dated on the week's Monday. */
@@ -68,6 +71,7 @@ export function stagesFor(
  *  the ISO week holding today (`round`). Absent for a greenhouse crop (roses),
  *  whose tabs keep their station-prevalence figures. */
 export interface PerHaRankingRow {
+  crop?: string;
   name: string;
   perHa: number | null;
   cumulative: number;
@@ -81,6 +85,7 @@ export interface PerHaRankingRow {
   over: boolean;
 }
 export interface PerHaBlockRow {
+  crop?: string;
   name: string;
   perHa: number | null;
   cumulative: number;

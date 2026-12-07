@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BucketIndex, buildGrid, classOf, idwField, inPoly, makeFrame, polysFromGeojson, polysNear,
-  DEFAULT_CUTS, quantileCuts, renderRgba, samplesToGrid, summarizeByOwner,
+  DEFAULT_CUTS, quantileCuts, samplesToGrid, summarizeByOwner,
 } from "./idw";
 import { buildHeatPoints, computeField, observationOptions } from "./pest-heat";
 
@@ -120,13 +120,11 @@ describe("bands and rendering", () => {
     expect(classOf(0.3, DEFAULT_CUTS)).toBe(1);
     expect(classOf(0.5, DEFAULT_CUTS)).toBe(2);
   });
-  it("fades with distance, hatches unfilled, leaves outside transparent; summarises per block", () => {
+  it("summarises per block", () => {
     const polys = polysFromGeojson(fc([{ geometry: { type: "Polygon", coordinates: [sq(0, 0, 100, 100)] }, properties: {} }]), () => "A");
     const grid = buildGrid(polys, frame, 10)!;
     const f = idwField(grid, samplesToGrid(grid, [{ lng: 36 + 5 * D, lat: 95 * D, v: 5 }]));
     const cuts = { mid: 1, high: 3 };
-    const px = renderRgba(grid, f, cuts, ["#00ff00", "#ffff00", "#ff0000"]);
-    expect(px[3]).toBeGreaterThan(px[(0 * grid.cols + 9) * 4 + 3] || 0); // near cell is more opaque than farther one
     const s = summarizeByOwner(grid, f, cuts)[0];
     expect(s.tag).toBe("A");
     expect(s.redShare).toBe(1);
@@ -182,9 +180,8 @@ describe("perf on a Lokitela-size extent", () => {
     const t1 = performance.now();
     const f = idwField(grid, samplesToGrid(grid, pts));
     const t2 = performance.now();
-    renderRgba(grid, f, quantileCuts(pts.map((p) => p.v)), ["#00ff00", "#ffff00", "#ff0000"]);
     const t3 = performance.now();
-    console.log(`cells=${grid.cols * grid.rows} cell=${grid.cellM.toFixed(1)}m grid=${(t1 - t0).toFixed(1)}ms idw=${(t2 - t1).toFixed(1)}ms render=${(t3 - t2).toFixed(1)}ms`);
+    console.log(`cells=${grid.cols * grid.rows} cell=${grid.cellM.toFixed(1)}m grid=${(t1 - t0).toFixed(1)}ms idw=${(t2 - t1).toFixed(1)}ms `);
     expect(t3 - t0).toBeLessThan(1500);
   });
 });
@@ -193,13 +190,12 @@ describe("coffee with no blocks keyed in", () => {
   const entries: any[] = [
     { latitude: 0.001, longitude: 36.001, pests_scouting_entry: [{ pest: "Antestia", count: 2 }], diseases_scouting_entry: [], trap_scouting_entry: [] },
   ];
-  const colors: [string, string, string] = ["#00ff00", "#ffff00", "#ff0000"];
   it("reports no-blocks (no crash) when the block layer is empty or far away", () => {
-    expect(computeField(entries, { kind: "pest", name: "Antestia" }, { features: [] }, {}, () => "", colors).kind).toBe("no-blocks");
+    expect(computeField(entries, { kind: "pest", name: "Antestia" }, { features: [] }, {}, () => "").kind).toBe("no-blocks");
     const far = { features: [{ geometry: { type: "Polygon", coordinates: [sq(9000, 0, 100, 100)] }, properties: {} }] };
-    expect(computeField(entries, { kind: "pest", name: "Antestia" }, far, {}, () => "", colors).kind).toBe("no-blocks");
+    expect(computeField(entries, { kind: "pest", name: "Antestia" }, far, {}, () => "").kind).toBe("no-blocks");
   });
   it("reports no-samples when nothing is geo-tagged", () => {
-    expect(computeField([{ ...entries[0], latitude: 0, longitude: 0 }], { kind: "pest", name: "Antestia" }, { features: [] }, {}, () => "", colors).kind).toBe("no-samples");
+    expect(computeField([{ ...entries[0], latitude: 0, longitude: 0 }], { kind: "pest", name: "Antestia" }, { features: [] }, {}, () => "").kind).toBe("no-samples");
   });
 });

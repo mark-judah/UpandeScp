@@ -17,6 +17,8 @@ export interface OverviewDailyRow {
 
 export interface GhHealthRow {
   name: string;
+  /** a crop group's dashboard: the crop this house's figures are */
+  crop?: string;
   pests: number;
   diseases: number;
   traps: number;
@@ -29,6 +31,7 @@ export interface TopScout    { scoutId: string; entries: number }
 export interface ScoutPerf   { scoutId: string; zones: number; pests: number; diseases: number }
 export interface ScoutsDay   { date: string; scouts: number }
 export interface RecentRow   {
+  crop?: string;
   name: string; date: string; time: string;
   greenhouse: string; zone: string; scoutId: string;
   kind: "pest" | "disease" | "trap" | "other";
@@ -36,6 +39,7 @@ export interface RecentRow   {
 /** One flagged (greenhouse, observation, stage) cell. The figures are the
  *  house's station prevalence in its latest scouted ISO week. */
 export interface ActiveAlert extends PrevalenceFigures {
+  crop?: string;
   name: string; kind: "pest" | "disease";
   severity: "high" | "moderate";
   count: number; greenhouse: string; zone: string; date: string;

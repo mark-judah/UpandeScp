@@ -148,6 +148,9 @@ def run(farm=None, block=None, max_m=60, dry_run=1, backup_path=None):
 	_apply(moves, "tree", "row")
 	frappe.db.commit()
 	_clear(set(m["block"] for m in moves))
+	from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
+
+	bump_scouting_data_epoch()  # rows changed without a modified bump
 	return {"entries": len(moves), "backup": backup_path}
 
 

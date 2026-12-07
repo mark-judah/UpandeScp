@@ -115,6 +115,22 @@ export interface CreatorBootstrap {
   alerts?: Record<string, CreatorAlert[]>;
 }
 
+const KITS = "upande_scp.serverscripts.spray_plan_creator.kits";
+
+export interface KitWarehouseOptions {
+  warehouses: string[];
+  /** the warehouse the farm's existing kits use most; null when it has none */
+  default: string | null;
+}
+
+/** The farm's warehouses a new spray kit can issue to. */
+export const fetchKitWarehouseOptions = (farm: string, crop?: string) =>
+  call<KitWarehouseOptions>(`${KITS}.kit_warehouse_options`, { farm, ...(crop ? { crop } : {}) });
+
+/** Add a kit (name + warehouse) to the farm's spray equipment. */
+export const createSprayKit = (kit_name: string, warehouse: string, farm: string, crop?: string) =>
+  call<CreatorKit>(`${KITS}.create_spray_kit`, { kit_name, warehouse, farm, ...(crop ? { crop } : {}) });
+
 /** `crop` is the route crop: the server narrows farms, greenhouses, blocks and
  *  the target catalogs to it (spec §2). Omitted → the old unscoped bootstrap. */
 export async function fetchCreatorBootstrap(crop?: string): Promise<CreatorBootstrap> {

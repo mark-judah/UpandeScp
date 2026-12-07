@@ -63,7 +63,7 @@ export function SearchSelect({
           <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="z-[1000] w-[var(--radix-popover-trigger-width)] min-w-64 p-2">
+      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-64 p-2">
         <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Type to search…" className="mb-2 h-8 text-xs" />
         <div className="max-h-64 overflow-auto" role="listbox">
           {noneLabel !== null && !query && (

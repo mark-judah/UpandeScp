@@ -33,6 +33,10 @@ import { cn } from "@/lib/utils";
 import { AddChemicalDialog } from "./AddChemicalDialog";
 import { ChemicalTable } from "./ChemicalTable";
 import { NewTankMixDialog } from "./NewTankMixDialog";
+import { NewSprayKitDialog } from "./NewSprayKitDialog";
+import { NewSprayTeamDialog } from "./NewSprayTeamDialog";
+import { QuickAddButton } from "./QuickAddButton";
+import { addCreatedKit, addCreatedTeam, mergeKits, mergeTeams, useCreatedResources } from "./created-resources";
 import { NumInput } from "./plan-form-utils";
 import { SprayTeamEditor, rowsOf, type TeamMemberRow } from "@/components/spray-plan/SprayTeamEditor";
 import type { CreatorSprayTeam } from "@/lib/spray-plan-creator-api";
@@ -48,7 +52,12 @@ export interface SprayPlanFormProps {
   /** crop for the team editor (which master teams the user may edit) */
   crop?: string;
   teamSlot?: ReactNode;
-  kits: { kit: string; warehouse?: string | null }[];
+  kits: { kit: string; warehouse?: string | null; custom_farm?: string }[];
+  /** the plan's farm: with it the Spray team and Kit pickers get a "+" to make one
+   *  (a team or kit belongs to a farm) */
+  farm?: string;
+  /** farms the user may put a new team on (defaults to the plan's) */
+  farms?: string[];
   /** show the MOA (method of application) pill */
   showMethod?: boolean;
   boms: BomOption[];
@@ -81,6 +90,15 @@ export interface SprayPlanFormProps {
 export function SprayPlanForm(props: SprayPlanFormProps) {
   const { state, compact } = props;
   const [bomDialogOpen, setBomDialogOpen] = useState(false);
+  const [teamDialogOpen, setTeamDialogOpen] = useState(false);
+  const [kitDialogOpen, setKitDialogOpen] = useState(false);
+  // Teams and kits made with the "+" (any block's form) join the pickers at once.
+  const created = useCreatedResources();
+  const teams = props.teams ? mergeTeams(props.teams, created.teams, props.farm) : undefined;
+  const kits = mergeKits(props.kits, created.kits, props.farm);
+  // A tank mix made here stays pickable even when the page's list leaves it out.
+  const [madeBoms, setMadeBoms] = useState<BomOption[]>([]);
+  const boms = [...props.boms, ...madeBoms.filter((m) => !props.boms.some((b) => b.name === m.name))];
   const block = state.placeKind === "block";
   const mixItems = state.chemicals.map((c) => c.item_code);
 
@@ -139,11 +157,40 @@ export function SprayPlanForm(props: SprayPlanFormProps) {
         onOpenChange={setBomDialogOpen}
         rateLimits={state.rateLimits}
         place={state.place}
-        onCreated={async (name) => {
+        seed={state.chemicals}
+        onCreated={async (name, label) => {
+          setMadeBoms((cur) => [...cur.filter((m) => m.name !== name), { name, item_name: label, custom_farm: props.farm }]);
           await props.onTankMixCreated?.(name);
           state.setBom(name);
         }}
       />
+      {props.farm && (
+        <>
+          <NewSprayTeamDialog
+            open={teamDialogOpen}
+            onOpenChange={setTeamDialogOpen}
+            farm={props.farm}
+            farms={props.farms}
+            crop={props.crop}
+            onDate={(state.scheduledAt || "").slice(0, 10) || undefined}
+            onCreated={(t) => {
+              addCreatedTeam({ name: t.name, custom_farm: t.farm || props.farm || "", members: t.members });
+              state.setTeam(t.name);
+              state.setMembers(rowsOf(t));
+            }}
+          />
+          <NewSprayKitDialog
+            open={kitDialogOpen}
+            onOpenChange={setKitDialogOpen}
+            farm={props.farm}
+            crop={props.crop}
+            onCreated={(k) => {
+              addCreatedKit(k);
+              state.setKit(k.kit);
+            }}
+          />
+        </>
+      )}
     </>
   );
 
@@ -208,35 +255,51 @@ export function SprayPlanForm(props: SprayPlanFormProps) {
       className={cn("flex flex-wrap items-end gap-3", !compact && "col-span-2")}
       data-testid="team-kit-moa"
     >
-      {props.teams && guard(["team"],
+      {teams && guard(["team"],
         <div className="flex flex-col gap-1">
           <Label className="text-xs">Spray team{req}</Label>
-          <FilterSelect
-            label="Spray team"
-            value={state.team}
-            onChange={(v) => {
-              // As the roses editor does: picking a team copies its members into
-              // this plan's crew, which can then be changed for this plan alone.
-              const t = props.teams?.find((x) => x.name === v);
-              state.setTeam(v);
-              state.setMembers(t ? rowsOf(t) : []);
-            }}
-            options={props.teams.map((t) => t.name)}
-          />
+          <div className="flex items-center gap-1.5">
+            <FilterSelect
+              label="Spray team"
+              value={state.team}
+              onChange={(v) => {
+                // As the roses editor does: picking a team copies its members into
+                // this plan's crew, which can then be changed for this plan alone.
+                const t = teams.find((x) => x.name === v);
+                state.setTeam(v);
+                state.setMembers(t ? rowsOf(t) : []);
+              }}
+              options={teams.map((t) => t.name)}
+            />
+            {props.farm && <QuickAddButton label="spray team" onClick={() => setTeamDialogOpen(true)} />}
+          </div>
+          {teams.length === 0 && (
+            <span className="text-[0.7rem] text-muted-foreground" data-testid="no-teams">
+              No spray team on this farm yet. Make one with +.
+            </span>
+          )}
         </div>,
       )}
       <div className="flex flex-col gap-1">
         <Label className="text-xs">Kit</Label>
-        <FilterSelect
-          label="Kit"
-          value={state.kit}
-          onChange={(v) => state.setKit(v)}
-          options={props.kits.map((k) => k.kit)}
-          format={(k) => {
-            const wh = props.kits.find((x) => x.kit === k)?.warehouse;
-            return wh ? `${k} · ${wh}` : k;
-          }}
-        />
+        <div className="flex items-center gap-1.5">
+          <FilterSelect
+            label="Kit"
+            value={state.kit}
+            onChange={(v) => state.setKit(v)}
+            options={kits.map((k) => k.kit)}
+            format={(k) => {
+              const wh = kits.find((x) => x.kit === k)?.warehouse;
+              return wh ? `${k} · ${wh}` : k;
+            }}
+          />
+          {props.farm && <QuickAddButton label="spray kit" onClick={() => setKitDialogOpen(true)} />}
+        </div>
+        {props.farm && kits.length === 0 && (
+          <span className="text-[0.7rem] text-muted-foreground" data-testid="no-kits">
+            No spray kit on this farm yet. Make one with +.
+          </span>
+        )}
       </div>
       {props.showMethod && guard(["method"],
         <div className="flex flex-col gap-1" title="Method of application">
@@ -254,11 +317,11 @@ export function SprayPlanForm(props: SprayPlanFormProps) {
 
   // The picked team's crew, names and roles, under the pill row (roses' roster).
   const crew =
-    props.teams && state.team ? (
+    teams && state.team ? (
       <div className={cn(!compact && "col-span-2")} data-testid="plan-crew">
         <SprayTeamEditor
           hidePicker
-          teams={props.teams}
+          teams={teams}
           team={state.team}
           onTeamChange={state.setTeam}
           members={state.members as TeamMemberRow[]}
@@ -274,7 +337,7 @@ export function SprayPlanForm(props: SprayPlanFormProps) {
       <div className="flex-1 flex flex-col gap-1">
         <Label className={compact ? "text-xs" : undefined}>Tank Mix{req}</Label>
         <BomPicker
-          boms={props.boms}
+          boms={boms}
           value={state.bom}
           onValueChange={state.setBom}
           disabled={props.bomDisabled}
@@ -430,7 +493,7 @@ export function SprayPlanForm(props: SprayPlanFormProps) {
       <Card className="p-4">
         <CardHeader className="p-0 pb-2">
           <CardTitle className="text-sm">Tank Mix</CardTitle>
-          <CardDescription>{props.boms.length} active tank mixes (bills of materials)</CardDescription>
+          <CardDescription>{boms.length} active tank mixes (bills of materials)</CardDescription>
         </CardHeader>
         <CardContent className="p-0 flex flex-col gap-3">
           {bomPicker}

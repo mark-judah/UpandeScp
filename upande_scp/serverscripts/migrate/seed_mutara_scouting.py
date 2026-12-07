@@ -413,6 +413,9 @@ def run(total: int = TOTAL, seed: int = 2026, clear_first: bool = False, dry_run
 	names = _insert(plan)
 	summary["photos"] = _photos(plan, names, rng)
 	refresh_caches(plan)
+	from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
+
+	bump_scouting_data_epoch()  # a reseed replaces rows browsers may hold
 	return summary
 
 

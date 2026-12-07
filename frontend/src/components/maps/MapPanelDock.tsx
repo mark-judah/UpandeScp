@@ -16,7 +16,7 @@ const DockContext = createContext(false);
 export const useInMapPanelDock = () => useContext(DockContext);
 
 export const MAP_PANEL_DOCK_CLASS = [
-  "pointer-events-none absolute bottom-4 right-4 z-[1000] flex flex-col items-end gap-2",
+  "pointer-events-none absolute bottom-4 right-4 z-[var(--z-map-panel)] flex flex-col items-end gap-2",
   "max-h-[calc(100%-5rem)] min-h-0",
   "[&>*]:pointer-events-auto [&>*]:shrink-0",
   // phone: full-width bottom stack

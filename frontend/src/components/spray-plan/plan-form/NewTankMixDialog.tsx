@@ -42,6 +42,7 @@ export function NewTankMixDialog({
   onOpenChange,
   rateLimits,
   place,
+  seed,
   onCreated,
 }: {
   open: boolean;
@@ -49,9 +50,16 @@ export function NewTankMixDialog({
   rateLimits: Record<string, RateLimit>;
   /** the greenhouse or block the mix is made for (custom_greenhouse) */
   place?: string;
-  /** after the server made it: refresh the list; the form then selects it */
-  onCreated: (bomName: string) => Promise<void> | void;
+  /** the plan's chemicals so far: each time the dialog opens they are put in the new
+   *  mix, so chemicals added by hand become a tank mix instead of being re-searched. A
+   *  dose per 1000 L carries over; an area-based rate does not (it is per hectare). */
+  seed?: { item_code: string; item_name?: string; stock_uom?: string; uoms?: ChemicalItem["uoms"]; item_group?: string; is_fertilizer?: boolean; rate?: number; basis?: string }[];
+  /** after the server made it (or found the identical one): refresh the list; the form
+   *  then selects it. `label` is the name the user gave it. */
+  onCreated: (bomName: string, label: string) => Promise<void> | void;
 }) {
+  const rateLimitsRef = useRef(rateLimits);
+  rateLimitsRef.current = rateLimits;
   const { pushToast, pushError, dismissToast } = usePlanToasts(useToast());
   const [newBomItem, setNewBomItem] = useState<string>("");
   const [newBomPh, setNewBomPh] = useState<string>("7");
@@ -62,6 +70,30 @@ export function NewTankMixDialog({
   const [newBomSearchResults, setNewBomSearchResults] = useState<ChemicalItem[]>([]);
   const [creatingBom, setCreatingBom] = useState(false);
   const newBomSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const seedRef = useRef(seed);
+  seedRef.current = seed;
+  useEffect(() => {
+    if (!open) return;
+    setNewBomChems(
+      (seedRef.current || [])
+        .filter((r) => r.item_code)
+        .map((r) => ({
+          item_code: r.item_code,
+          item_name: r.item_name,
+          stock_uom: r.stock_uom,
+          uoms: r.uoms,
+          item_group: r.item_group,
+          is_fertilizer: r.is_fertilizer,
+          rate:
+            r.rate && r.rate > 0 && (!r.basis || r.basis === "Water")
+              ? String(r.rate)
+              : rateLimitsRef.current[r.item_code]?.lower
+                ? String(rateLimitsRef.current[r.item_code]?.lower)
+                : "",
+        })),
+    );
+  }, [open]);
 
   // BOM-creation chemical search debounce.
   useEffect(() => {
@@ -135,7 +167,15 @@ export function NewTankMixDialog({
         pushToast("ok", `Created tank mix ${r.bom_name}.`);
         // Refresh the list so the new BOM appears in the picker; the form then
         // selects it.
-        await onCreated(r.bom_name);
+        await onCreated(r.bom_name, newBomItem.trim());
+        onOpenChange(false);
+        setNewBomItem("");
+        setNewBomChems([]);
+        setNewBomSearch("");
+      } else if (r.status === "duplicate" && r.bom_name) {
+        // The identical mix already exists: that is the one to use, not an error.
+        pushToast("ok", `The same tank mix already exists as ${r.bom_name}; selected it.`);
+        await onCreated(r.bom_name, newBomItem.trim());
         onOpenChange(false);
         setNewBomItem("");
         setNewBomChems([]);

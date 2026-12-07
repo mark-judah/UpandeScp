@@ -89,14 +89,14 @@ export function FindingViewer({
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogPortal>
-        <DialogOverlay className="z-[70] bg-black/75 backdrop-blur-sm" />
+        <DialogOverlay className="z-[var(--z-viewer)] bg-black/75 backdrop-blur-sm" />
         <DialogPrimitive.Content
           data-testid="finding-viewer"
           aria-describedby={undefined}
           // The panel's window listener owns Esc (it closes the viewer first).
           onEscapeKeyDown={(e) => e.preventDefault()}
           className={cn(
-            "fixed left-1/2 top-1/2 z-[71] flex h-[88vh] w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#101010] text-white shadow-2xl outline-none",
+            "fixed left-1/2 top-1/2 z-[var(--z-viewer-body)] flex h-[88vh] w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#101010] text-white shadow-2xl outline-none",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95 duration-200 motion-reduce:animate-none",
           )}
         >

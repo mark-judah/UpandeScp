@@ -49,7 +49,12 @@ def _weights_key(weights):
     return tuple(sorted(dict(weights).items())) if weights else None
 
 _WH = "COALESCE(NULLIF(se.block, ''), se.greenhouse)"
-_STATION = "CASE WHEN COALESCE(se.block, '') <> '' THEN se.tree ELSE se.zone END"
+#: A block's station is its tree, or its triad on a Hexa → Triad block (Mutara);
+#: a greenhouse's is its zone. Same precedence as Trends' unit key.
+_STATION = (
+    "CASE WHEN COALESCE(se.block, '') <> '' "
+    "THEN COALESCE(NULLIF(se.tree, ''), se.triad) ELSE se.zone END"
+)
 _WEEK = "YEARWEEK(se.date_of_capture, 3)"
 
 
@@ -59,8 +64,8 @@ def grid_key(warehouse: str) -> str:
 
 def _station_rows(warehouses) -> dict:
     """``{house: [{"name", "group", "group_no", "no"}]}`` for several houses in
-    one scan each of Zone (rose) and, for the houses with no zones, Orchard Tree
-    (avocado). ``tabZone`` has no index on ``greenhouse``, so one batched scan
+    one scan each of Zone (rose), for the houses with no zones Orchard Tree
+    (avocado), and for blocks with no trees Triad (Hexa → Triad blocks). ``tabZone`` has no index on ``greenhouse``, so one batched scan
     replaces one full scan per house. Bed numbers come from ``Bed.bed``; zone
     numbers from ``Zone.zone``; tree numbers from the tree's name (``Orchard
     Tree.tree`` is 0 on every tree). A house with neither keeps ``[]``."""
@@ -85,6 +90,22 @@ def _station_rows(warehouses) -> dict:
             """
             SELECT t.block AS wh, t.name, t.`row` AS grp, b.bed AS grp_no, t.tree AS no
             FROM `tabOrchard Tree` t
+            LEFT JOIN `tabBed` b ON b.name = t.`row`
+            WHERE t.block IN %(whs)s
+            """,
+            {"whs": blocks},
+            as_dict=True,
+        ):
+            rows_by.setdefault(r.wh, []).append(r)
+    # A block with no trees may be laid out in Hexa rows of Triads (Mutara): the
+    # triads are its stations, numbered within their hexa. Triad is
+    # upande_core's, so a site without it keeps the tree-or-nothing rule.
+    blocks = tuple(wh for wh in houses if wh not in rows_by)
+    if blocks and frappe.db.table_exists("Triad"):
+        for r in frappe.db.sql(
+            """
+            SELECT t.block AS wh, t.name, t.`row` AS grp, b.bed AS grp_no, t.triad AS no
+            FROM `tabTriad` t
             LEFT JOIN `tabBed` b ON b.name = t.`row`
             WHERE t.block IN %(whs)s
             """,

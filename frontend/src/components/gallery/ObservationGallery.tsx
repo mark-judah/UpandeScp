@@ -137,7 +137,9 @@ export function ObservationGalleryDialog({
 
   const ref = data?.reference;
   const names = parseNames(scope.greenhouse || scope.farm);
-  const where = names.length > 1 ? `${names.length} places` : names[0] || (scope.crop ? `All ${scope.crop} houses` : "All houses");
+  // A crop group's dashboard scopes by several crops (a JSON list): name them.
+  const cropWords = scopeCropWords(scope.crop);
+  const where = names.length > 1 ? `${names.length} places` : names[0] || (cropWords ? `All ${cropWords} houses` : "All houses");
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -277,4 +279,16 @@ export function ObservationGalleryDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** "Rose", or "Onion, Potato" for a crop group's JSON list. */
+export function scopeCropWords(crop?: string): string {
+  const c = (crop || "").trim();
+  if (!c.startsWith("[")) return c;
+  try {
+    const list = JSON.parse(c);
+    return Array.isArray(list) ? list.join(", ") : c;
+  } catch {
+    return c;
+  }
 }

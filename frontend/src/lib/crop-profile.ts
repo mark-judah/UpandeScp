@@ -21,6 +21,10 @@ export interface CropProfile {
   block_grown: boolean;
   /** Group levels above the stations, top first: ["Phase", "Section"] or ["Pivot"]. */
   level_labels: string[];
+  /** What a scout records against inside a station: "Triad", "Tree" or "Zone"; ""
+   *  while none of the crop's stations has a unit. Crops on different units never
+   *  share a crop group. */
+  primary_unit?: string;
 }
 
 const STORE_KEY = "scp.cropProfiles.v1";

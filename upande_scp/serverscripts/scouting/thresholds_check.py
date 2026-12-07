@@ -793,8 +793,16 @@ def _margin(row):
 @frappe.whitelist()
 def open_alerts(crop: str, farm: str | None = None, greenhouse: str | None = None) -> list:
     """Open + Acknowledged alerts of one crop on the farms the user may see,
-    worst action first, a house before its hot spots. Uncached: Acknowledge must show at once."""
-    crop = crop_catalog.resolve_crop(crop)
+    worst action first, a house before its hot spots. Uncached: Acknowledge must show at once.
+
+    ``crop`` may name several crops (a crop group's dashboard): each crop's alerts are read
+    as its own and the lists sorted together; every row carries its ``crop``."""
+    crops = crop_catalog.resolve_crops(crop)
+    if len(crops) > 1:
+        rows = [r for c in crops for r in open_alerts(c, farm, greenhouse)]
+        rows.sort(key=_alert_order)
+        return rows
+    crop = crops[0] if crops else ""
     if not crop or not frappe.db.table_exists(DOCTYPE):
         return []
     crop_scope.assert_crop(crop)
@@ -830,11 +838,16 @@ def open_alerts(crop: str, farm: str | None = None, greenhouse: str | None = Non
         if r.measure == B.PER_HA:
             # The block line this figure is judged on, so the card can say "(line 4)".
             r["threshold"] = limits.get(((r.kind or "").lower(), r.observation)) or None
-    rows.sort(key=lambda r: (
+    rows.sort(key=_alert_order)
+    return rows
+
+
+def _alert_order(r) -> tuple:
+    return (
         -B.ALERT_RANK.get(r.action, 0), r.alert_type in B.SPOT_TYPES, r.status != "Open", -(r.value or 0),
         r.warehouse or "", r.observation or "", r.stage or "", r.section_row or 0, r.section_col or 0,
-    ))
-    return rows
+        r.get("crop") or "",
+    )
 
 
 # ── figures for the block report and the Application Plan (D8) ────────────────────

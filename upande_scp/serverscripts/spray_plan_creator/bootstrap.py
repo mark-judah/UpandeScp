@@ -96,10 +96,12 @@ def fetch_creator_bootstrap(crop: str | None = None) -> dict:
     if farms:
         name_clauses = " OR ".join(["LOWER(name) LIKE %s"] * len(farms))
         like_params = [f"%{(f or '').lower()}%" for f in farms]
+        # A team made from the plan form carries its farm but not necessarily
+        # the farm's name, so a team whose own farm is one of these is included too.
         rows = frappe.db.sql(
             f"""SELECT name, custom_farm FROM `tabSpray Team`
-                WHERE enabled = 1 AND ({name_clauses})""",
-            like_params,
+                WHERE enabled = 1 AND (({name_clauses}) OR custom_farm IN %s)""",
+            [*like_params, tuple(farms)],
             as_dict=True,
         )
         # De-dupe in case a team name matches multiple allowed farms.

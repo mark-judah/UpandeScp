@@ -109,6 +109,9 @@ def _build(kind: str, filters: dict, scope, job_id: str = "") -> dict:
         "greenhousePressure": _gh_pressure(kind, filters, weeks),
         "dailyPercent":       _daily_percent(kind, filters, weeks),
         "trendSeries":        _trend_series(rows, kind),
+        # Every observation's daily figures (trendSeries keeps the top five), so a
+        # crop group's trend can be ranked over all its crops (_multi_crop).
+        "_sets":              {"trend": _trend_daily(rows, kind)},
         # S7: the selected pest by rose variety (each house's latest scouted week).
         "varieties": (
             _variety.variety_breakdown(weeks, filters["crop"], filters["observation"])
@@ -324,7 +327,22 @@ def _daily_percent(kind: str, filters, weeks) -> list:
             "value": fig["prevalence"],
             "margin": fig["margin"],
             "reliability": fig["reliability"],
+            # The week's weight when a crop group combines its crops' lines.
+            "stations": fig.get("stations") or 0,
         })
+    return out
+
+
+def _trend_daily(rows, kind: str) -> dict:
+    """``{obs: {date: value}}`` — every observation, before the top-N cut."""
+    out: dict = {}
+    for r in rows:
+        if not r.obs_name:
+            continue
+        date = str(r.date_of_capture)[:10]
+        v = int(r.count or 0) if kind == "pest" else 1
+        day = out.setdefault(r.obs_name, {})
+        day[date] = day.get(date, 0) + v
     return out
 
 

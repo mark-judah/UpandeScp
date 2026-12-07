@@ -105,12 +105,12 @@ K_ZONE_CENTROIDS = "scp:zone_centroids_v1"
 # _prevalence_rows.py). Suffix is the greenhouse/block name. Dropped by
 # invalidate_station_grid_for_doc whenever a Zone, Bed or Orchard Tree of that
 # house is saved or deleted.
-K_STATION_GRID_PREFIX = "scp:station_grid_v1"
+K_STATION_GRID_PREFIX = "scp:station_grid_v2"
 # Per-house fine ranks for spread patches (_prevalence_rows.station_ranks):
 # (bed rank, zone rank within the bed) or (row rank, tree rank within the row).
 # Suffix is the greenhouse/block name; dropped with the grid by
 # invalidate_station_grid_for_doc.
-K_STATION_RANKS_PREFIX = "scp:station_ranks_v1"
+K_STATION_RANKS_PREFIX = "scp:station_ranks_v2"
 
 
 def scouting_payload_version():
@@ -456,7 +456,7 @@ def invalidate_station_grid_for_doc(doc):
     dt = getattr(doc, "doctype", None)
     if dt in ("Zone", "Bed"):
         wh = getattr(doc, "greenhouse", None)
-    elif dt == "Orchard Tree":
+    elif dt in ("Orchard Tree", "Triad"):
         wh = getattr(doc, "block", None)
         row = getattr(doc, "row", None)
         if not wh and row:
@@ -806,7 +806,7 @@ def invalidate_on_change(doc, method=None):
         invalidate_orchard_trees_for_doc(doc)
 
     # Drop the house's 3 × 3 station grid when its stations or beds change.
-    if doc.doctype in ("Zone", "Bed", "Orchard Tree"):
+    if doc.doctype in ("Zone", "Bed", "Orchard Tree", "Triad"):
         invalidate_station_grid_for_doc(doc)
     # Drop the per-farm Tank & Valve bundle when assets move or get edited.
     if doc.doctype == "Tank And Valve":

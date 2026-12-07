@@ -338,8 +338,15 @@ doc_events = {
     },
     "Orchard Tree": _SCP_CACHE_EVENTS,
     "Triad": {
-        "on_update": "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
-        "on_trash": "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+        # Triads are a Hexa block's prevalence stations too: drop its grid.
+        "on_update": [
+            "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+            _SCP_CACHE_INVALIDATOR,
+        ],
+        "on_trash": [
+            "upande_scp.serverscripts.mobile.geo_utils.clear_triad_cache_on_event",
+            _SCP_CACHE_INVALIDATOR,
+        ],
     },
     # These four were declared in cache_utils' invalidation map but never
     # hooked, so their entries were dead code and the cache never flushed for

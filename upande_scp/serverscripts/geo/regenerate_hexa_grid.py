@@ -436,6 +436,10 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 			_write_block(block, payload)
 			frappe.db.commit()
 			bump_geo_version()
+			# Its triads are its prevalence stations (bulk-inserted, so no doc_events).
+			from upande_scp.serverscripts.common import cache_utils
+
+			cache_utils.invalidate_station_grid_for_doc(frappe._dict(doctype="Triad", block=block))
 			summary["status"] = "applied"
 		except Exception:
 			frappe.db.rollback()

@@ -276,5 +276,6 @@ class TestGroupDashboard(unittest.TestCase):
 		crops = frappe.get_all("Crop Scouted", pluck="name", limit=2)
 		if len(crops) < 2:
 			self.skipTest("needs two scouted crops")
+		# Heatmaps still show one crop at a time (Trends and Traps take a group).
 		with self.assertRaises(frappe.ValidationError):
-			D.trends(from_date="2026-01-01", to_date="2026-01-31", crop=json.dumps(crops))
+			D.heatmaps_grid(from_date="2026-01-01", to_date="2026-01-31", crop=json.dumps(crops))

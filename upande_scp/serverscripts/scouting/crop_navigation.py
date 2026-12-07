@@ -290,7 +290,7 @@ def get_crop_navigation() -> list:
 	]
 	profiles = {p["crop"]: p for p in crop_profile.compute_profiles()}
 	groups = crop_groups.visible_groups(
-		[g for g in crop_groups.load_groups() if g["enabled"]], allowed
+		[g for g in crop_groups.load_groups() if g["enabled"]], crop_groups.run_scope(allowed)
 	)
 	return build_navigation(crops, profiles, groups, view_ok=site_capabilities.view_enabled)
 

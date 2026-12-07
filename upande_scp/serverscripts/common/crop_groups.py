@@ -304,6 +304,14 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 	return {"source": source, "groups": groups, "unmapped": unmapped, "stale": stale, "skipped": skipped}
 
 
+def run_scope(allowed):
+	"""The crops a user may see AND the site runs (``allowed`` ``None`` = unrestricted)."""
+	from upande_scp.serverscripts.common import site_capabilities
+
+	on = set(site_capabilities.enabled_crops())
+	return on if allowed is None else {c for c in allowed if c in on}
+
+
 def visible_groups(groups: list, allowed) -> list:
 	"""The groups a user sees and, in each, only the crops they may see. ``allowed``
 	``None`` is unrestricted. A group left with no crop is dropped. Pure."""
@@ -561,7 +569,14 @@ def get_crop_groups(include_disabled=0, with_settings=0) -> dict:
 	groups = load_groups()
 	if not int(include_disabled or 0):
 		groups = [g for g in groups if g["enabled"]]
-	groups = visible_groups(groups, allowed)
+	if int(with_settings or 0):
+		# The Settings card edits the groups: it sees every crop in them, a crop the site
+		# has switched off included, so saving a group never drops one.
+		groups = visible_groups(groups, allowed)
+	else:
+		# Navigation: only the crops this site runs. A group keeps its other crops when one
+		# is switched off; a group left with none is dropped.
+		groups = visible_groups(groups, run_scope(allowed))
 	out = {
 		"groups": groups,
 		"production_available": planting.production_available(),

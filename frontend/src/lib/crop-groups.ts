@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { call } from "@/lib/frappe";
+import { call, cropEnabled } from "@/lib/frappe";
 import { cropSlug, setRouteCropResolver, type View } from "@/lib/router";
 import { cropProfile, type CropProfile } from "@/lib/crop-profile";
 
@@ -149,7 +149,9 @@ export type RouteScope =
 type ProfileOf = (slug: string) => CropProfile | null;
 
 export function groupCrops(group: CropGroup, profileOf: ProfileOf = cropProfile): GroupCrop[] {
-  return group.crops.map((name) => {
+  // Only the crops this site runs: the server sends no other (get_crop_groups), and a list
+  // cached before a crop was switched off must not make it the group's nav crop.
+  return group.crops.filter((name) => cropEnabled(cropSlug(name))).map((name) => {
     const slug = cropSlug(name);
     const p = profileOf(slug);
     return { name, slug, label: p?.label || name, unit: p?.primary_unit || "" };

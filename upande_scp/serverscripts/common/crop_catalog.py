@@ -189,12 +189,30 @@ def resolve_crop(crop, user: str | None = None) -> str:
 def resolve_crops(crop_or_crops, user: str | None = None) -> list[str]:
 	"""``resolve_crop`` for one crop or several (``crop_scope.crop_list``): the
 	canonical names in the order given, each refused when unknown or not allowed.
-	``[]`` for no crop."""
+	``[]`` for no crop.
+
+	Several crops (a crop group's page): a crop the site has switched off is left out
+	rather than refusing the whole group; only when none of them is on is the request
+	refused, as for one crop. Unknown crops and the user's own crop scope still refuse."""
+	from upande_scp.serverscripts.common import site_capabilities
+
+	names = crop_scope.crop_list(crop_or_crops)
+	if len(names) <= 1:
+		canon = resolve_crop(names[0], user) if names else ""
+		return [canon] if canon else []
 	out: list[str] = []
-	for name in crop_scope.crop_list(crop_or_crops):
+	off: list[str] = []
+	for name in names:
+		canon = canonical(name)
+		if canon and not site_capabilities.crop_enabled(canon):
+			crop_scope.assert_crop(canon, user)
+			off.append(name)
+			continue
 		canon = resolve_crop(name, user)
 		if canon and canon not in out:
 			out.append(canon)
+	if not out and off:
+		resolve_crop(off[0], user)  # every crop is off: refused as one crop would be
 	return out
 
 

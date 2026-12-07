@@ -237,6 +237,8 @@ export interface SettingsCrop {
   primary_unit: string;
   block_grown: boolean;
   production_field_crop: string;
+  /** The enabled group this crop is in ("" for none): a crop is in one group only. */
+  group?: string;
 }
 
 export interface CropGroupSettings {
@@ -267,6 +269,8 @@ export interface CopyPlan {
   groups: CopyPlanGroup[];
   unmapped: Array<{ source_name: string; field_crops: string[] }>;
   stale: Array<{ name: string; group_name: string; source_name: string }>;
+  /** Crops left where they are: another group already holds them. */
+  skipped?: Array<{ crop: string; group_name: string; source_name: string }>;
   autolinked: Record<string, string>;
   applied: boolean;
 }
@@ -307,4 +311,22 @@ export function unitBlockReason(crop: SettingsCrop, chosen: SettingsCrop[]): str
   const groupUnit = chosen.find((c) => c.primary_unit)?.primary_unit;
   if (!groupUnit || groupUnit === crop.primary_unit) return null;
   return `${crop.label} is scouted by ${unitWord(crop.primary_unit).slice(0, -1)}; this group's crops are scouted by ${unitWord(groupUnit).slice(0, -1)}. Crops on different units cannot share a group.`;
+}
+
+/**
+ * Why a crop cannot join the group called `groupName` (null for a new group):
+ * it is already in another enabled group. A crop is in one group only. Pure.
+ */
+export function groupBlockReason(crop: SettingsCrop, groupName: string | null, chosen: string[]): string | null {
+  if (!crop.group || crop.group === groupName || chosen.includes(crop.crop)) return null;
+  return `${crop.label} is already in ${crop.group}. A crop can be in only one group: take it out of ${crop.group} first.`;
+}
+
+/** The first reason a crop cannot join: another group holds it, or its unit differs. Pure. */
+export function cropBlockReason(
+  crop: SettingsCrop,
+  chosen: SettingsCrop[],
+  groupName: string | null,
+): string | null {
+  return groupBlockReason(crop, groupName, chosen.map((c) => c.crop)) ?? unitBlockReason(crop, chosen);
 }

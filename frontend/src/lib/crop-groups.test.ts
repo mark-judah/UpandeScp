@@ -6,6 +6,8 @@ import {
   parseCropsParam,
   resolveScope,
   supportsMultiCrop,
+  cropBlockReason,
+  groupBlockReason,
   unitBlockReason,
   type CropGroup,
   type SettingsCrop,
@@ -135,5 +137,35 @@ describe("one scouting unit per group", () => {
     expect(unitBlockReason(c("New", ""), [c("Onion", "Triad")])).toBeNull();
     expect(unitBlockReason(c("Rose", "Zone"), [c("New", "")])).toBeNull();
     expect(unitBlockReason(c("Rose", "Zone"), [])).toBeNull();
+  });
+});
+
+describe("one group per crop", () => {
+  const c = (crop: string, group = "", unit = "Triad"): SettingsCrop => ({
+    crop,
+    label: crop,
+    slug: crop.toLowerCase(),
+    primary_unit: unit,
+    block_grown: true,
+    production_field_crop: "",
+    group,
+  });
+
+  it("a crop another group holds is refused, naming that group", () => {
+    const reason = groupBlockReason(c("Onion", "Pivots"), "Veg", []);
+    expect(reason).toContain("Onion is already in Pivots");
+    expect(reason).toContain("only one group");
+    expect(groupBlockReason(c("Onion", "Pivots"), null, [])).toContain("Pivots");
+  });
+
+  it("its own group, no group, or a crop already picked stay open", () => {
+    expect(groupBlockReason(c("Onion", "Pivots"), "Pivots", [])).toBeNull();
+    expect(groupBlockReason(c("Onion"), "Veg", [])).toBeNull();
+    expect(groupBlockReason(c("Onion", "Pivots"), "Veg", ["Onion"])).toBeNull();
+  });
+
+  it("the group rule is checked before the unit rule", () => {
+    expect(cropBlockReason(c("Rose", "Roses", "Zone"), [c("Onion")], "Veg")).toContain("already in Roses");
+    expect(cropBlockReason(c("Rose", "", "Zone"), [c("Onion")], "Veg")).toContain("scouted by zone");
   });
 });

@@ -10,9 +10,9 @@ vi.mock("@/lib/frappe", async (orig) => ({
 import { CropGroupsTab, CopyPreview } from "@/components/settings/CropGroupsTab";
 import type { CopyPlan, CropGroupSettings } from "@/lib/crop-groups";
 
-const crop = (c: string, unit: string, link = "") => ({
+const crop = (c: string, unit: string, link = "", group = "") => ({
   crop: c, label: c, slug: c.toLowerCase(), primary_unit: unit, block_grown: unit !== "Zone",
-  production_field_crop: link,
+  production_field_crop: link, group,
 });
 
 const SETTINGS = (production: boolean): CropGroupSettings => ({
@@ -24,7 +24,10 @@ const SETTINGS = (production: boolean): CropGroupSettings => ({
   ],
   production_available: production,
   can_manage: true,
-  crops: [crop("Onion", "Triad", "Onion"), crop("Potato", "Triad"), crop("Rose", "Zone"), crop("New", "")],
+  crops: [
+    crop("Onion", "Triad", "Onion", "Pivots"), crop("Potato", "Triad"), crop("Rose", "Zone"), crop("New", ""),
+    crop("Cabbage", "Triad", "", "Veg"),
+  ],
   field_crops: production ? ["Onion", "Maize"] : [],
 });
 
@@ -43,6 +46,18 @@ describe("Settings ▸ Crop groups", () => {
     expect(screen.getByTestId("group-crop-potato").getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("a crop in another group is disabled, naming the group; the group's own crops stay open", async () => {
+    call.mockResolvedValue(SETTINGS(true));
+    render(<CropGroupsTab />);
+    await waitFor(() => screen.getByTestId("crop-group-row"));
+    fireEvent.click(screen.getByRole("button", { name: "Crops in this group" }));
+    const cabbage = screen.getByTestId("group-crop-cabbage");
+    expect(cabbage.getAttribute("aria-disabled")).toBe("true");
+    expect(cabbage.getAttribute("title")).toContain("already in Veg");
+    expect(cabbage.textContent).toContain("in Veg");
+    expect(screen.getByTestId("group-crop-onion").getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("Copy from Production only shows where production is installed", async () => {
     call.mockResolvedValue(SETTINGS(false));
     const { unmount } = render(<CropGroupsTab />);
@@ -58,6 +73,7 @@ describe("Settings ▸ Crop groups", () => {
     const plan: CopyPlan = {
       source: "Production Section", production_available: true, applied: false, autolinked: { Corn: "Maize" },
       stale: [],
+      skipped: [{ crop: "Potato", group_name: "Roots", source_name: "Pivots" }],
       unmapped: [{ source_name: "Pivots", field_crops: ["Lettuce"] }],
       groups: [
         { action: "create", name: null, group_name: "Pivots · Triads", source_name: "Pivots", crops: ["Onion"], unit: "Triad", added: ["Onion"], removed: [], note: "Pivots mixes scouting units; these are its triads crops." },
@@ -70,5 +86,6 @@ describe("Settings ▸ Crop groups", () => {
     expect(screen.getByText(/Pivots: Lettuce/)).toBeTruthy();
     expect(screen.getByText("Skipped")).toBeTruthy();
     expect(screen.getByText(/Corn → Maize/)).toBeTruthy();
+    expect(screen.getByTestId("copy-skipped").textContent).toContain("Potato in Roots");
   });
 });

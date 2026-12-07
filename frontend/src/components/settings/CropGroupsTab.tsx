@@ -3,8 +3,9 @@
  * (server: common/crop_groups.py, doctype SCP Crop Group).
  *
  * * The groups: rename, switch on/off, reorder, pick crops, delete a manual one.
- *   Each crop shows its scouting unit; once a group has a unit, crops on another
- *   unit are disabled, saying why (the server refuses them too).
+ *   Each crop shows its scouting unit and the group it is in; a crop already in
+ *   another group, or (once a group has a unit) on another unit, is disabled,
+ *   saying why (the server refuses both too).
  * * Copy from Production (only where upande_production is installed): pick
  *   Production Sections or Production Crop Groups, preview what would change,
  *   then apply. Rerunnable; manual groups are never touched.
@@ -37,8 +38,8 @@ import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import {
   cropGroupsApi,
+  cropBlockReason,
   refreshCropGroups,
-  unitBlockReason,
   unitWord,
   type CopyPlan,
   type CopySource,
@@ -55,11 +56,14 @@ export function GroupCropPicker({
   value,
   onChange,
   disabled,
+  groupName = null,
 }: {
   crops: SettingsCrop[];
   value: string[];
   onChange: (next: string[]) => void;
   disabled?: boolean;
+  /** The group being edited (null for a new one): its own crops stay pickable. */
+  groupName?: string | null;
 }) {
   const chosen = crops.filter((c) => value.includes(c.crop));
   const text = chosen.length ? chosen.map((c) => c.label).join(", ") : "Pick crops";
@@ -80,7 +84,8 @@ export function GroupCropPicker({
         <div role="listbox" aria-multiselectable aria-label="Crops" className="max-h-72 overflow-y-auto">
           {crops.map((c) => {
             const on = value.includes(c.crop);
-            const reason = unitBlockReason(c, chosen);
+            const reason = cropBlockReason(c, chosen, groupName);
+            const elsewhere = c.group && c.group !== groupName ? c.group : "";
             return (
               <div
                 key={c.crop}
@@ -101,6 +106,7 @@ export function GroupCropPicker({
                 <Checkbox checked={on} disabled={!!reason} tabIndex={-1} aria-hidden className="pointer-events-none" />
                 <span className="min-w-0 flex-1 truncate">{c.label}</span>
                 <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {elsewhere ? `in ${elsewhere} · ` : ""}
                   {c.primary_unit ? unitWord(c.primary_unit) : "unit not known yet"}
                 </span>
               </div>
@@ -191,7 +197,12 @@ function GroupRow({
           {unit ? <span className="text-[11px] text-muted-foreground">scouted by {unitWord(unit).slice(0, -1)}</span> : null}
         </div>
       </div>
-      <GroupCropPicker crops={crops} value={draft.crops} onChange={(next) => setDraft({ ...draft, crops: next })} />
+      <GroupCropPicker
+        crops={crops}
+        value={draft.crops}
+        groupName={group.group_name}
+        onChange={(next) => setDraft({ ...draft, crops: next })}
+      />
       <div className="flex items-center justify-end gap-1.5">
         <Button size="sm" disabled={!dirty || busy || !draft.group_name.trim()} onClick={() => onSave(draft)}>
           Save
@@ -245,6 +256,13 @@ export function CopyPreview({ plan, labelOf }: { plan: CopyPlan; labelOf: (crop:
           <span className="font-medium text-foreground">Unmapped Production crops</span> (no scouted crop is
           linked to them, so they are left out):{" "}
           {plan.unmapped.map((u) => `${u.source_name}: ${u.field_crops.join(", ")}`).join(" · ")}
+        </div>
+      ) : null}
+      {plan.skipped?.length ? (
+        <div className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground" data-testid="copy-skipped">
+          <span className="font-medium text-foreground">Already in another group</span> (a crop is in one group
+          only, so these stay where they are):{" "}
+          {plan.skipped.map((s) => `${labelOf(s.crop)} in ${s.group_name}`).join(" · ")}
         </div>
       ) : null}
       {plan.stale.length ? (

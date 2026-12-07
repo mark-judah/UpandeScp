@@ -481,6 +481,9 @@ def _rebuild_manufacture_from_transfer(
             when = f" as of {get_datetime(moment):%Y-%m-%d %H:%M}" if moment else ""
             blocked = plan.get("blocked_by_total") or {}
             why = f" {TB.negative_total_note(ic, blocked)}, then confirm the mix again." if blocked else ""
+            reserved = plan.get("reserved_by_others") or {}
+            if reserved:
+                why += f" {TB.reserved_note(ic, reserved)} — other plans' stock is not used for this mix."
             frappe.throw(
                 f"Cannot manufacture {wo_name}: {ic} needs {qty:g} from the CSU "
                 f"{wip!r} but its usable batches there hold only "

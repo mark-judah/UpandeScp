@@ -1,39 +1,49 @@
-/** Week fetches run a few at a time, so a big range does not queue every other request on the
- *  server behind it. */
-import { describe, expect, it } from "vitest";
-import { WEEK_FETCH_CONCURRENCY, mapLimit } from "@/lib/scouting-sync";
+import { describe, expect, it, vi } from "vitest";
+import { FARM_PAN_LIMIT_M, bufferBounds, limitToFarm } from "../map-bounds";
 
-const tick = () => new Promise((r) => setTimeout(r, 1));
+function fakeMap() {
+  const handlers: Array<() => void> = [];
+  const m = {
+    maxBounds: undefined as unknown,
+    minZoom: undefined as unknown,
+    setMaxBounds: vi.fn((b: unknown) => void (m.maxBounds = b)),
+    setMinZoom: vi.fn((z: unknown) => void (m.minZoom = z)),
+    canvas: { clientWidth: 800, clientHeight: 600 },
+    getCanvas: () => m.canvas,
+    on: vi.fn((_t: "resize", fn: () => void) => void handlers.push(fn)),
+    off: vi.fn((_t: "resize", fn: () => void) => void handlers.splice(handlers.indexOf(fn), 1)),
+    resize: () => handlers.slice().forEach((h) => h()),
+    handlers,
+  };
+  return m;
+}
+const farm: [[number, number], [number, number]] = [[36.7, -1.4], [36.72, -1.38]];
 
-describe("mapLimit", () => {
-  it("runs every item, never more than the limit at once, starting in order", async () => {
-    let running = 0;
-    let peak = 0;
-    const started: number[] = [];
-    await mapLimit(Array.from({ length: 13 }, (_, i) => i), 4, async (i) => {
-      started.push(i);
-      peak = Math.max(peak, ++running);
-      await tick();
-      running--;
-    });
-    expect(started).toEqual(Array.from({ length: 13 }, (_, i) => i));
-    expect(peak).toBe(4);
+describe("limitToFarm", () => {
+  it("is 2 km", () => expect(FARM_PAN_LIMIT_M).toBe(2000));
+  it("sets the buffered box and a positive min zoom", () => {
+    const m = fakeMap();
+    const lim = limitToFarm(m, farm);
+    expect(lim).toEqual(bufferBounds(farm));
+    expect(m.maxBounds).toEqual(lim);
+    expect(m.minZoom as number).toBeGreaterThan(5);
   });
-  it("an empty list is done at once", async () => {
-    await expect(mapLimit([], 4, async () => undefined)).resolves.toBeUndefined();
+  it("lifts the limit for no farm", () => {
+    const m = fakeMap();
+    limitToFarm(m, farm);
+    expect(limitToFarm(m, null)).toBeNull();
+    expect(m.maxBounds).toBeNull();
+    expect(m.minZoom).toBeNull();
+    expect(m.handlers).toHaveLength(0);
   });
-  it("rejects with the first failure and starts nothing after it", async () => {
-    const started: number[] = [];
-    await expect(
-      mapLimit([0, 1, 2, 3, 4, 5], 1, async (i) => {
-        started.push(i);
-        if (i === 2) throw new Error("week 2");
-      }),
-    ).rejects.toThrow("week 2");
-    expect(started).toEqual([0, 1, 2]);
-  });
-  it("keeps a handful in flight", () => {
-    expect(WEEK_FETCH_CONCURRENCY).toBeGreaterThanOrEqual(2);
-    expect(WEEK_FETCH_CONCURRENCY).toBeLessThanOrEqual(6);
+  it("recomputes min zoom on resize and never stacks listeners", () => {
+    const m = fakeMap();
+    limitToFarm(m, farm);
+    limitToFarm(m, farm);
+    expect(m.handlers).toHaveLength(1);
+    const z = m.minZoom as number;
+    m.canvas = { clientWidth: 1600, clientHeight: 1200 };
+    m.resize();
+    expect(m.minZoom as number).toBeGreaterThan(z);
   });
 });

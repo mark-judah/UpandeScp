@@ -169,12 +169,6 @@ export function Dashboard({
                 disabled={farmsLoading}
               />
 
-              <DateRangePicker
-                label="Dashboard date range"
-                value={{ from, to }}
-                onChange={setRange}
-              />
-
               <HeaderIconButton
                 onClick={reloadActive}
                 title="Reload (force cache refresh)"
@@ -187,6 +181,12 @@ export function Dashboard({
                   <FileText className="h-4 w-4" />
                 </a>
               </HeaderIconButton>
+
+              <DateRangePicker
+                label="Dashboard date range"
+                value={{ from, to }}
+                onChange={setRange}
+              />
           </PageToolbar>
 
           {(() => {

@@ -2,7 +2,9 @@ import frappe
 
 from upande_scp.serverscripts.mobile import greenhouse_alias
 from datetime import datetime, timedelta
+from upande_scp.serverscripts.scouting import confirmation, zone_source
 from .geo_utils import (
+    get_distance_to_zone,
     get_zone_from_coordinates,
     get_tree_from_coordinates,
     nearest_unit_in_block,
@@ -13,6 +15,44 @@ from .geo_utils import (
 
 
 FUTURE_TOLERANCE_MINUTES = 5
+
+#: Seconds an insert may wait for a row another sync holds. MariaDB's default is
+#: 50: one blocked entry then outlives the phone's 60 s request timeout, the phone
+#: sends the batch again while this one still runs, and the two block each other.
+#: Failing fast returns the entry as "retry" and the phone sends it next cycle.
+LOCK_WAIT_SECONDS = 5
+
+_log = frappe.logger("scouting")
+
+_BUSY = {
+    "status": "error",
+    "retry": True,
+    "message": "Server busy, this entry will be sent again.",
+}
+
+
+def _is_lock_timeout(exc):
+    return isinstance(exc, frappe.QueryTimeoutError) or (
+        bool(getattr(exc, "args", None)) and exc.args[0] in (1205, 1213)
+    )
+
+
+def _undo_entry():
+    """Drop this entry's writes. A deadlock has already rolled the whole
+    transaction back and taken the savepoint with it; since every saved entry is
+    committed on its own, a full rollback then loses nothing."""
+    try:
+        frappe.db.rollback(save_point="scouting_entry")
+    except Exception:
+        frappe.db.rollback()
+
+
+def _set_lock_wait(seconds):
+    try:
+        frappe.db.sql(f"SET SESSION innodb_lock_wait_timeout = {int(seconds)}")
+        return True
+    except Exception:
+        return False
 
 
 def clamp_future_capture(date_of_capture, time_of_capture, now=None, tolerance_minutes=FUTURE_TOLERANCE_MINUTES):
@@ -222,7 +262,6 @@ GPS_FIX_STATUSES = ("good", "coarse", "none", "clock-skew", "stale")
 def createScoutingEntry():
     try:
         data = frappe.request.get_json()
-        frappe.log_error("Scouting Payload", data)
 
         if not data:
             frappe.response.http_status_code = 400
@@ -254,8 +293,36 @@ def createScoutingEntry():
 
         results = []
         has_errors = False
+        # Each entry is committed on its own, below. A batch-wide transaction held
+        # the naming-series rows (SCE-/SEM-) from the first insert to the end of
+        # the batch, so every other scout's sync queued behind it.
+        lock_wait_set = _set_lock_wait(LOCK_WAIT_SECONDS)
+        _log.info(
+            "sync from %s: %s entries",
+            frappe.session.user,
+            len(data_list),
+        )
+
+        # Set once an entry has waited out the lock: the rest of the batch needs
+        # the same naming-series rows, so it goes back to the phone at once
+        # instead of each entry waiting its own timeout.
+        busy = False
+
+        # Per-site settings, read once per batch (a never-saved Check reads 0).
+        _settings = "Scouting and Crop Protection Settings"
+        save_without_fix = bool(
+            frappe.db.get_single_value(_settings, "save_without_gps_fix", cache=True)
+        )
+        map_greenhouse_zone = bool(
+            frappe.db.get_single_value(_settings, "map_greenhouse_entries_from_gps", cache=True)
+        )
 
         for entry_data in data_list:
+            if busy:
+                has_errors = True
+                results.append(dict(_BUSY))
+                continue
+            frappe.db.savepoint("scouting_entry")
             try:
                 client_id       = entry_data.get('client_id')
                 app             = entry_data.get('app')
@@ -311,20 +378,39 @@ def createScoutingEntry():
                     })
                     continue
 
-                # With the per-site setting on, a record may arrive with no
-                # coordinates (no usable GPS fix); the zone/tree matching below is
-                # guarded on coordinates + accuracy and is skipped, and a missing
-                # coordinate is stored as null, never coerced to 0. With it off the
-                # original requirement stands.
-                if (not latitude or not longitude) and not frappe.db.get_single_value(
-                    "Scouting and Crop Protection Settings", "save_without_gps_fix", cache=True
-                ):
-                    has_errors = True
-                    results.append({
-                        "status": "error",
-                        "message": "Latitude and longitude are required."
-                    })
-                    continue
+                # Zone-from setting. "GPS only" (default) changes nothing below.
+                # "Scout's pick": the zone the scout chose in the greenhouse
+                # flow is authoritative and GPS only checks it, so a missing fix
+                # no longer costs the scout their work.
+                scout_picks = zone_source.scout_picks_zone() and not is_block_flow
+                selected_zone = (entry_data.get('zone') or "").strip() if scout_picks else ""
+
+                # A trap count is tied to the trap, which has its own fixed
+                # position: the scout's GPS adds nothing and must not cost the count.
+                # A trap submission may carry only predator rows (an empty
+                # trap_scouting_entry beside them): still a trap, still no GPS.
+                is_trap_only = (
+                    bool(entry_data.get("trap_scouting_entry"))
+                    or ("trap_scouting_entry" in entry_data and bool(entry_data.get("predators_scouting_entry")))
+                ) and not bed and not is_block_flow
+
+                # Coordinates are required unless one of these stands in for them:
+                # a zone the scout picked (Scout's pick mode), a trap count, or the
+                # per-site "save without a good GPS fix" setting. A missing
+                # coordinate is then stored as null, never coerced to 0, and the
+                # zone/tree matching below (guarded on coordinates) is skipped.
+                # This is the only place the requirement lives: the doctype no
+                # longer makes latitude/longitude mandatory.
+                if not latitude or not longitude:
+                    if not (selected_zone or is_trap_only or save_without_fix):
+                        has_errors = True
+                        results.append({
+                            "status": "error",
+                            "message": "Latitude and longitude are required."
+                                       if not scout_picks else
+                                       "Latitude and longitude are required when no zone is selected."
+                        })
+                        continue
 
                 # --- Zone / Tree determination ---
                 determined_zone = None
@@ -342,7 +428,10 @@ def createScoutingEntry():
                     )
 
                 # No row/bed sent: map the point to the nearest unit of the station
-                # (block -> tree/row, greenhouse -> zone/bed), within the GPS buffer.
+                # within the GPS buffer. Blocks always: a Hexa block's triangle (row
+                # holds the Hexa), else the nearest tree/row. Greenhouses only with
+                # the "map greenhouse entries with no bed" setting on (off by
+                # default, so a greenhouse entry keeps the GPS zone as before).
                 mapped_tree = mapped_row = mapped_zone = mapped_bed = mapped_triad = None
                 if latitude and longitude and accuracy:
                     if is_block_flow and block and not row and not tree:
@@ -354,7 +443,7 @@ def createScoutingEntry():
                             mapped_tree, mapped_row = nearest_unit_in_block(
                                 latitude, longitude, accuracy, block
                             )
-                    elif not is_block_flow and greenhouse and not bed:
+                    elif not is_block_flow and greenhouse and not bed and map_greenhouse_zone:
                         mapped_zone = nearest_zone_in_greenhouse(
                             latitude, longitude, accuracy, greenhouse
                         )
@@ -365,12 +454,44 @@ def createScoutingEntry():
                 if not isinstance(zone_message, dict):
                     zone_message = {"distance": "0.0", "buffer": "0.0", "fallback": False}
 
+                # --- Whose zone wins (Scout's pick mode only) ---------------
+                zone_source_value = "GPS"
+                final_zone = determined_zone
+                selected_distance = None
+                zone_verification = None
+                if selected_zone:
+                    # A name we cannot resolve, or one that is not in this bed,
+                    # would file the entry against nothing or the wrong column:
+                    # fall back to GPS and say so.
+                    zone_bed = frappe.db.get_value("Zone", selected_zone, "bed")
+                    if not zone_bed or (bed_for_zone and zone_bed != bed_for_zone):
+                        zone_message["selected_zone_unknown"] = selected_zone
+                        selected_zone = ""
+                if selected_zone:
+                    zone_source_value = "Manual"
+                    final_zone = selected_zone
+                    # None when unmeasurable (no fix, no geometry), never 0.0.
+                    selected_distance = get_distance_to_zone(
+                        latitude, longitude, selected_zone
+                    )
+                    zone_verification = zone_source.verdict(
+                        selected_distance,
+                        bool(latitude and longitude),
+                        accuracy,
+                    )
+
+                # Greenhouse entry with no bed, mapped to its nearest zone above
+                # (setting on): that zone stands when nothing else decided one.
+                if not final_zone and mapped_zone:
+                    final_zone = mapped_zone
+
                 # Zone is required when a bed is provided (Greenhouse flow).
-                if bed_for_zone and not determined_zone:
+                if bed_for_zone and not final_zone:
                     has_errors = True
                     results.append({
                         "status": "error",
-                        "message": f"Could not determine zone for bed: {bed_for_zone}. No zone geometry found.",
+                        "message": f"Could not determine zone for bed: {bed_for_zone}. No zone geometry found."
+                                   + (" No zone was selected." if scout_picks else ""),
                         "coordinates": f"({latitude}, {longitude})",
                         "accuracy": accuracy,
                         "bed": bed_for_zone
@@ -381,9 +502,9 @@ def createScoutingEntry():
                 # matches the GPS point (e.g. row has no trees with raw_geojson
                 # yet), persist the entry at block/row granularity without a tree.
                 if row_for_tree and not determined_tree:
-                    frappe.log_error(
-                        "Scouting: tree not determined",
-                        f"row={row_for_tree} block={block} coords=({latitude},{longitude}) accuracy={accuracy}",
+                    _log.info(
+                        "tree not determined: row=%s block=%s coords=(%s,%s) accuracy=%s",
+                        row_for_tree, block, latitude, longitude, accuracy,
                     )
 
                 requires_review = confidence < 0.5 and (determined_zone or determined_tree) is not None
@@ -412,7 +533,7 @@ def createScoutingEntry():
                     entry_data.get('time_of_capture'),
                     greenhouse=greenhouse,
                     bed=bed,
-                    zone=determined_zone,
+                    zone=final_zone,
                     block=block,
                     row=row,
                     tree=tree,
@@ -435,10 +556,11 @@ def createScoutingEntry():
                 else:
                     scout_doc.greenhouse = greenhouse
                     scout_doc.bed        = bed or mapped_bed
-                    scout_doc.zone       = determined_zone or mapped_zone
+                    scout_doc.zone       = final_zone
+                    scout_doc.zone_source = zone_source_value
                 scout_doc.mapping_status = (
                     "Mapped"
-                    if (scout_doc.tree or scout_doc.row or scout_doc.zone or scout_doc.bed or scout_doc.triad)
+                    if any(getattr(scout_doc, f, None) for f in ("tree", "row", "zone", "bed", "triad"))
                     else "To be mapped"
                 )
                 # A capture stamped in the future (a phone clock running fast) is
@@ -476,6 +598,12 @@ def createScoutingEntry():
                 scout_metadata_doc.stationary       = is_stationary
                 scout_metadata_doc.zone_buffer      = zone_message["buffer"]
                 scout_metadata_doc.distance         = zone_message["distance"]
+                if selected_zone:
+                    # calculated_zone above stays what GPS worked out, so the two
+                    # can be compared later even though the scout overrode it.
+                    scout_metadata_doc.selected_zone          = selected_zone
+                    scout_metadata_doc.zone_verification      = zone_verification
+                    scout_metadata_doc.selected_zone_distance = selected_distance
 
                 _add_child_items(scout_doc, "predators_scouting_entry",       entry_data.get("predators_scouting_entry"))
                 _add_child_items(scout_doc, "diseases_scouting_entry",        entry_data.get("diseases_scouting_entry"))
@@ -488,43 +616,38 @@ def createScoutingEntry():
                 _add_child_items(scout_doc, "crop_modelling_entry",           entry_data.get("crop_modelling_entry"))
                 _add_child_items(scout_doc, "comments_scouting_entry",        entry_data.get("comments_scouting_entry"))
 
+                # client_id goes in with the insert, not after it: its unique index
+                # is what stops a re-sent entry being saved twice. Set afterwards
+                # with errors swallowed, a re-send racing the first save kept the
+                # entry and dropped the id, leaving an exact duplicate behind.
+                scout_metadata_doc.client_id = client_id or None
+                scout_metadata_doc.app = app or None
+
+                # Submittable: an entry with no find that needs confirming is final
+                # at once (inserted as submitted, so its children are written once).
+                # One with such a find stays a draft and gets a confirmation
+                # assignment per find; the entry is submitted when those are decided.
+                finds = confirmation.matching_finds(scout_doc)
+                if not finds:
+                    scout_doc.docstatus = 1
+                    scout_doc.flags.ignore_permissions = True
+
                 scout_doc.insert()
 
                 scout_metadata_doc.scouting_entry = scout_doc.name
                 scout_metadata_doc.insert()
 
-                # Store client_id in metadata for future fast-path duplicate detection.
-                # Uses set_value to bypass doctype validation — if the field does not
-                # exist yet, this silently no-ops rather than rolling back the insert.
-                if client_id:
-                    try:
-                        frappe.db.set_value(
-                            "Scouting Entry Metadata",
-                            scout_metadata_doc.name,
-                            "client_id",
-                            client_id,
-                            update_modified=False,
-                        )
-                    except Exception:
-                        pass  # field not yet in schema — degrade to time-window check only
-                if app:
-                    try:
-                        frappe.db.set_value(
-                            "Scouting Entry Metadata",
-                            scout_metadata_doc.name,
-                            "app",
-                            app,
-                            update_modified=False,
-                        )
-                    except Exception:
-                        pass
+                confirmations = confirmation.create_for_entry(scout_doc, finds) if finds else []
 
                 result = {
                     "status": "success",
                     "message": "Scouting Entry created successfully.",
                     "name": scout_doc.name,
                     "metadata_name": scout_metadata_doc.name,
-                    "determined_zone": determined_zone,
+                    "determined_zone": final_zone,
+                    "zone_source": zone_source_value,
+                    "zone_verification": zone_verification,
+                    "selected_zone_distance": selected_distance,
                     "determined_tree": determined_tree,
                     "zone_confidence": round(confidence * 100, 1) if (determined_zone or determined_tree) else 0.0,
                     "zone_fallback": zone_message.get("fallback", False),
@@ -539,6 +662,10 @@ def createScoutingEntry():
                     "row": scout_doc.row if is_block_flow else None,
                     "bed": None if is_block_flow else scout_doc.bed,
                     "zone": None if is_block_flow else scout_doc.zone,
+                    # The confirmation duty this entry created, so the phone can
+                    # ask for the photo and the lab check; null when none.
+                    "confirmation": confirmations[0] if confirmations else None,
+                    "confirmations": confirmations,
                 }
 
                 if requires_review:
@@ -547,18 +674,37 @@ def createScoutingEntry():
                         f"Zone may need manual verification"
                     )
 
+                frappe.db.commit()
                 results.append(result)
 
+            except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+                # The same client_id was saved meanwhile (a re-send of this batch
+                # racing it): the entry is on the server, so the phone marks it done.
+                _undo_entry()
+                frappe.clear_messages()
+                existing = _is_duplicate_by_client_id(client_id)
+                results.append({
+                    "status": "duplicate",
+                    "message": f"Duplicate scouting entry: client_id already synced as {existing}.",
+                    "name": existing,
+                })
             except Exception as e:
+                _undo_entry()
                 has_errors = True
-                frappe.log_error("Error creating scouting entry", str(e))
-                results.append({"status": "error", "message": str(e)})
+                if _is_lock_timeout(e):
+                    # Busy, not broken: the phone keeps the entry and sends it again.
+                    _log.warning("entry %s busy, batch left for retry: %s", client_id, e)
+                    busy = True
+                    results.append(dict(_BUSY))
+                else:
+                    frappe.log_error(
+                        "Error creating scouting entry",
+                        f"{frappe.get_traceback()}\n\nclient_id: {client_id}",
+                    )
+                    results.append({"status": "error", "message": str(e)})
 
-        # Single commit for the entire batch
-        if any(r.get("status") == "success" for r in results):
-            frappe.db.commit()
-        else:
-            frappe.db.rollback()
+        if lock_wait_set:
+            _set_lock_wait(50)
 
         if has_errors:
             if all(r.get("status") == "error" for r in results):

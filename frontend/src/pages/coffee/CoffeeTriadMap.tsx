@@ -17,9 +17,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { Map3D } from "@/components/Map3D";
+import { mapIsDark, useMapDark } from "@/lib/map-theme";
 import { Input } from "@/components/ui/input";
 import { buildTriadIndex, tessellate, deriveBands } from "@/lib/triad";
-import { ENDEBESS_AOI, ENDEBESS_CENTER } from "./endebess-aoi";
+import { limitToFarm } from "@/lib/map-bounds";
+import { ENDEBESS_AOI, aoiBounds } from "./endebess-aoi";
 
 // One flat colour for every unit — no palette.
 const UNIT_COLOR = "#5BB45D";
@@ -89,6 +91,7 @@ export function CoffeeTriadMap() {
 
   const onMapReady = (map: maplibregl.Map) => {
     mapRef.current = map;
+    limitToFarm(map, aoiBounds(ENDEBESS_AOI));
     map.on("load", () => setMapReady(true));
   };
 
@@ -114,7 +117,7 @@ export function CoffeeTriadMap() {
         id: "aoi-line",
         type: "line",
         source: "aoi",
-        paint: { "line-color": "#0a0a0a", "line-width": 2, "line-dasharray": [2, 1], "line-opacity": 0.6 },
+        paint: { "line-color": mapIsDark() ? "#e6e3d8" : "#0a0a0a", "line-width": 2, "line-dasharray": [2, 1], "line-opacity": 0.6 },
       });
     }
     if (!map.getSource("triads")) {
@@ -152,7 +155,7 @@ export function CoffeeTriadMap() {
           id: "blocks-line",
           type: "line",
           source: "blocks",
-          paint: { "line-color": "#0a0a0a", "line-width": 1.6, "line-opacity": 0.85 },
+          paint: { "line-color": mapIsDark() ? "#e6e3d8" : "#0a0a0a", "line-width": 1.6, "line-opacity": 0.85 },
         },
         "aoi-line",
       );
@@ -167,7 +170,7 @@ export function CoffeeTriadMap() {
         id: "bands-line",
         type: "line",
         source: "bands",
-        paint: { "line-color": "#1d4ed8", "line-width": 1, "line-opacity": 0.5 },
+        paint: { "line-color": mapIsDark() ? "#7f9cf5" : "#1d4ed8", "line-width": 1, "line-opacity": 0.5 },
       });
     }
     if (!map.getSource("band-ends")) {
@@ -182,23 +185,26 @@ export function CoffeeTriadMap() {
         paint: {
           "circle-radius": 3,
           "circle-color": ["match", ["get", "end"], "first", "#16a34a", "#dc2626"],
-          "circle-stroke-color": "#ffffff",
+          "circle-stroke-color": mapIsDark() ? "#11110f" : "#ffffff",
           "circle-stroke-width": 1,
         },
       });
     }
-    const lons = ENDEBESS_AOI.map((p) => p[0]);
-    const lats = ENDEBESS_AOI.map((p) => p[1]);
-    map.fitBounds(
-      [
-        [Math.min(...lons), Math.min(...lats)],
-        [Math.max(...lons), Math.max(...lats)],
-      ],
-      { padding: 40, duration: 500 },
-    );
     generate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady]);
+
+  // The theme flipped: ink follows (the basemap re-themes itself in Map3D).
+  const dark = useMapDark();
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const set = (id: string, prop: string, v: unknown) => map.getLayer(id) && map.setPaintProperty(id, prop, v as never);
+    set("aoi-line", "line-color", dark ? "#e6e3d8" : "#0a0a0a");
+    set("blocks-line", "line-color", dark ? "#e6e3d8" : "#0a0a0a");
+    set("bands-line", "line-color", dark ? "#7f9cf5" : "#1d4ed8");
+    set("band-ends-dot", "circle-stroke-color", dark ? "#11110f" : "#ffffff");
+  }, [dark, mapReady]);
 
   // Re-tessellate only when the lattices change — never on pan/zoom.
   useEffect(() => {
@@ -289,7 +295,7 @@ export function CoffeeTriadMap() {
 
       <div className="flex-1 min-h-0 px-4 pb-4 md:px-6 md:pb-6">
         <div className="h-full w-full overflow-hidden rounded-[20px] border border-border shadow-[var(--sd-shadow-1)]">
-          <Map3D onReady={onMapReady} initialPitch={0} initialCenter={ENDEBESS_CENTER} initialZoom={14} />
+          <Map3D onReady={onMapReady} initialPitch={0} initialBounds={aoiBounds(ENDEBESS_AOI)} />
         </div>
       </div>
     </div>

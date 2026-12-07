@@ -458,6 +458,12 @@ export class FarmLattice {
     return held;
   }
 
+  /** A loaded block by name. */
+  get(name: string): HeldLattice | undefined {
+    const i = this.byName.get(name);
+    return i === undefined ? undefined : this.blocks[i];
+  }
+
   /** Where a triad is drawn, or null if its block is not loaded / it has no such triangle. */
   lookup(name: string): TriadSlot | null {
     const m = NAME_RE.exec(name);
@@ -539,6 +545,45 @@ export class FarmLattice {
   }
 }
 
+/** A triad's own outline as an open [lng, lat] ring: a full triangle's three corners, a clipped
+ *  edge piece's ring, or an off-lattice piece's; null when its block is not loaded. Pure. */
+export function triadRing(field: FarmLattice, name: string): [number, number][] | null {
+  const m = NAME_RE.exec(name);
+  const held = m ? field.get(m[1]) : undefined;
+  if (!m || !held || !held.enc.aff) return null;
+  const { enc, cells } = held;
+  const cell = held.byNo.get(Number(m[2]));
+  const t = Number(m[3]);
+  if (cell !== undefined && (cells.full[cell] >> (t - 1)) & 1) {
+    const side = enc.side ?? 5;
+    return [0, 1, 2].map((v) => {
+      const [dx, dy] = slotCorner(side, t, v);
+      return latticeToLngLat(enc, cells.x[cell] + dx, cells.y[cell] + dy);
+    });
+  }
+  if (cell !== undefined)
+    for (const [i, tt, ring] of enc.e)
+      if (i === cell && tt === t) {
+        const pts: [number, number][] = [];
+        for (let j = 0; j + 1 < ring.length; j += 2) pts.push(latticeToLngLat(enc, cells.x[i] + ring[j] / 100, cells.y[i] + ring[j + 1] / 100));
+        return pts;
+      }
+  for (const [own, delta] of enc.x ?? [])
+    if (own === name) {
+      const pts: [number, number][] = [];
+      let x = 0;
+      let y = 0;
+      for (let j = 0; j + 1 < delta.length; j += 2) {
+        x += delta[j];
+        y += delta[j + 1];
+        pts.push([x / 1e7, y / 1e7]);
+      }
+      if (pts.length > 1 && pts[0][0] === pts.at(-1)![0] && pts[0][1] === pts.at(-1)![1]) pts.pop();
+      return pts;
+    }
+  return null;
+}
+
 const fmt = (v: number) => v.toFixed(7);
 
 /** The edge (clipped) and off-lattice pieces of some held blocks as GeoJSON text, with the
@@ -547,6 +592,7 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
   const out: string[] = [];
   for (const b of blocks) {
     const { enc, cells } = b;
+    const props = `{"b":${JSON.stringify(b.name)}}`; // the block, for the focus filter
     for (const [i, t, ring] of enc.e) {
       const pts: string[] = [];
       for (let j = 0; j + 1 < ring.length; j += 2) {
@@ -554,7 +600,8 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
         pts.push(`[${fmt(lng)},${fmt(lat)}]`);
       }
       pts.push(pts[0]);
-      out.push(`{"type":"Feature","id":${b.clip.get(i * 8 + t)},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      const id = b.clip.get(i * 8 + t);
+      out.push(`{"type":"Feature","id":${id},"properties":${props},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
     for (const [own, delta] of enc.x ?? []) {
       const pts: string[] = [];
@@ -565,7 +612,8 @@ export function edgePiecesGeojsonText(blocks: HeldLattice[]): string {
         y += delta[j + 1];
         pts.push(`[${fmt(x / 1e7)},${fmt(y / 1e7)}]`);
       }
-      out.push(`{"type":"Feature","id":${b.clip.get(own)},"properties":{},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
+      const id = b.clip.get(own);
+      out.push(`{"type":"Feature","id":${id},"properties":${props},"geometry":{"type":"Polygon","coordinates":[[${pts.join(",")}]]}}`);
     }
   }
   return `{"type":"FeatureCollection","features":[${out.join(",")}]}`;

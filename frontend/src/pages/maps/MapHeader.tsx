@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { HeaderIconButton } from "@/components/header-controls";
 import { PlaceMultiPicker } from "@/components/PlaceMultiPicker";
-import { placeSetFromFilter, placeSetToFilter } from "@/lib/places";
+import { parseNames, placeSetFromFilter, placeSetToFilter } from "@/lib/places";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { useCropFarms } from "@/hooks/use-crop-farms";
 import { CropChip } from "@/components/CropChip";
@@ -94,6 +94,16 @@ export function MapHeader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farmList.length]);
 
+  // A farm carried over from another crop (page state, a deep link) is not one
+  // of this crop's farms: drop it once the crop's own list is in, falling back to
+  // the crop's only farm, or to all of them.
+  useEffect(() => {
+    if (loading || !farmList.length || value.farm === ALL) return;
+    const named = parseNames(value.farm);
+    if (named.every((f) => farmList.includes(f))) return;
+    onChange({ ...value, farm: farmList.length === 1 ? farmList[0] : ALL, greenhouse: ALL });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, farmList.join("|"), value.farm]);
 
   // The pill is the multi-select tree; the page value keeps ALL as "all" and
   // carries several names as a JSON list (lib/places encodeNames).
@@ -122,11 +132,10 @@ export function MapHeader({
 
       {beforeDate}
 
-      <DateRangePicker
-        label="Date range"
-        value={{ from: value.from, to: value.to }}
-        onChange={(r) => onChange({ ...value, from: r.from, to: r.to })}
-      />
+      {/* Header order, every page: place, then the page's own filters (the
+          pest / disease Observations picker, toggles), then tools, then the
+          date range LAST at the far end. */}
+      {rightSlot}
 
       {onReload && (
         <HeaderIconButton onClick={onReload} title="Reload">
@@ -134,7 +143,11 @@ export function MapHeader({
         </HeaderIconButton>
       )}
 
-      {rightSlot}
+      <DateRangePicker
+        label="Date range"
+        value={{ from: value.from, to: value.to }}
+        onChange={(r) => onChange({ ...value, from: r.from, to: r.to })}
+      />
     </PageHeader>
   );
 }

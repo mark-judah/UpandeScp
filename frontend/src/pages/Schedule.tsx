@@ -38,6 +38,7 @@ const UNAVAILABLE_KEY = "scp.schedule.unavailableOnly";
 
 /** The spray views follow schedule.SCHEDULE_ROLES; the scout plan scout_plan.READ_ROLES. */
 const SPRAY_ROLES = [
+  "SCP CEO",
   "SCP Spray Plan Creator",
   "SCP Spray Plan Approver",
   "SCP Spray Supervisor",

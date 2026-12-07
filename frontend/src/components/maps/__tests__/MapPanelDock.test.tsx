@@ -8,7 +8,7 @@ describe("MapPanelDock", () => {
   it("anchors bottom-right on desktop and is a full-width bottom stack on a phone", () => {
     render(<MapPanelDock><p>x</p></MapPanelDock>);
     const c = screen.getByTestId("map-panel-dock").className;
-    for (const k of ["absolute", "bottom-4", "right-4", "z-[var(--z-map-panel)]", "flex-col", "gap-2", "items-end", "max-h-[calc(100%-5rem)]",
+    for (const k of ["absolute", "bottom-4", "right-4", "z-[var(--z-map-panel)]", "flex-col", "gap-2", "items-end", "max-h-[calc(100%-13rem)]",
       "max-sm:left-2", "max-sm:right-2", "max-sm:bottom-2", "max-sm:items-stretch", "max-sm:[&>*]:!w-full"]) {
       expect(c).toContain(k);
     }

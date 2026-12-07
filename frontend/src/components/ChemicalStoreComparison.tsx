@@ -354,17 +354,17 @@ function StoreLevelComparison({
   );
 }
 
-export function ChemicalStoreComparison() {
+export function ChemicalStoreComparison({ crop }: { crop?: string } = {}) {
   const [data, setData] = useState<FarmStoreLevels | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    fetchFarmStoreLevels()
+    fetchFarmStoreLevels(crop)
       .then(setData)
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, []);
+  }, [crop]);
 
   if (loading) {
     return (

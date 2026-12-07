@@ -27,11 +27,13 @@
  * than as a quiet week.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import gsap from "gsap";
-import { Pause, Play } from "lucide-react";
+import { HeatTimeline } from "@/components/heat/HeatTimeline";
+import { isoWeekMonday, type TimelineStep } from "@/components/heat/timeline-steps";
+import { weekLabel } from "@/lib/heat-weeks";
 import { cn } from "@/lib/utils";
 import { ScoutRow, type Scout } from "@/components/ScoutAvatar";
 import {
@@ -52,6 +54,7 @@ import {
   type InterventionPayload,
 } from "./interventions";
 import { ReliabilityPill } from "../dashboard/PrevalenceFigure";
+import { mapIsDark, useMapDark } from "@/lib/map-theme";
 
 export interface TerrainWeekData {
   /** ISO-week label, e.g. "2026-W29" */
@@ -163,6 +166,7 @@ export function Terrain3D({
   obsName = "",
 }: Terrain3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const dark = useMapDark();
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [view, setView] = useState<ViewPreset>("iso");
@@ -237,12 +241,13 @@ export function Terrain3D({
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
-    renderer.setClearColor(0xffffff, 1);
+    const D = mapIsDark();
+    renderer.setClearColor(D ? 0x161614 : 0xffffff, 1);
     renderer.localClippingEnabled = false;
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xffffff);
+    scene.background = new THREE.Color(D ? 0x161614 : 0xffffff);
 
     const spanX = base.maxX - base.minX || 1;
     const spanY = base.maxY - base.minY || 1;
@@ -283,10 +288,10 @@ export function Terrain3D({
     const wire = new THREE.Mesh(
       geo,
       new THREE.MeshBasicMaterial({
-        color: 0x2b2b2b,
+        color: D ? 0xe6e3d8 : 0x2b2b2b,
         wireframe: true,
         transparent: true,
-        opacity: 0.06,
+        opacity: D ? 0.09 : 0.06,
         depthWrite: false,
       }),
     );
@@ -295,7 +300,7 @@ export function Terrain3D({
 
     // --- the plinth: solid volume from the ground up to the lattice datum ---
     const plinthMat = new THREE.MeshStandardMaterial({
-      color: 0xe9e6e0,
+      color: D ? 0x2b2b27 : 0xe9e6e0,
       roughness: 0.95,
       metalness: 0,
       transparent: true,
@@ -314,7 +319,7 @@ export function Terrain3D({
     // where there is no perspective convergence to imply depth.
     const plinthEdges = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(planeW, BASE_DEPTH, planeH)),
-      new THREE.LineBasicMaterial({ color: 0x8d8880, transparent: true, opacity: 0.85 }),
+      new THREE.LineBasicMaterial({ color: D ? 0x77746a : 0x8d8880, transparent: true, opacity: 0.85 }),
     );
     plinthEdges.position.copy(plinth.position);
     scene.add(plinthEdges);
@@ -323,7 +328,7 @@ export function Terrain3D({
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(planeW * 1.35, planeH * 1.35),
       new THREE.MeshBasicMaterial({
-        color: 0xf1efea,
+        color: D ? 0x1d1d1a : 0xf1efea,
         transparent: true,
         opacity: 0.9,
       }),
@@ -356,7 +361,7 @@ export function Terrain3D({
       cv.width = 128;
       cv.height = 64;
       const ctx = cv.getContext("2d")!;
-      ctx.fillStyle = "#3a3733";
+      ctx.fillStyle = D ? "#b9b6ab" : "#3a3733";
       ctx.font = "600 40px ui-sans-serif, system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -570,7 +575,7 @@ export function Terrain3D({
     };
     return dispose;
     // Rebuild only when the grid shape changes; frame changes are tweened.
-  }, [fields.length ? `${fields[0].cols}x${fields[0].rows}` : "empty"]);
+  }, [fields.length ? `${fields[0].cols}x${fields[0].rows}` : "empty", dark]);
 
   // --- frame application (tweened) ---------------------------------------
   useEffect(() => {
@@ -656,21 +661,6 @@ export function Terrain3D({
     sceneRef.current?.applyView(view);
   }, [view]);
 
-  // --- playback ----------------------------------------------------------
-  useEffect(() => {
-    if (!playing || fields.length < 2) return;
-    const id = setInterval(() => {
-      setFrame((f) => {
-        if (f + 1 >= fields.length) {
-          setPlaying(false);
-          return f;
-        }
-        return f + 1;
-      });
-    }, 1200);
-    return () => clearInterval(id);
-  }, [playing, fields.length]);
-
   const current = playable[frame]?.week;
 
   // Interventions: nodes sit between week bars; the card shows when playback
@@ -694,9 +684,37 @@ export function Terrain3D({
     setFrame(target);
     setPinned({ idx, frame: target });
   };
+  const steps = useMemo<TimelineStep[]>(() => {
+    let peakBeds = 0;
+    for (const m of marks) peakBeds = Math.max(peakBeds, m.week.bedsScouted ?? 0);
+    return marks.map((m) => {
+      const monday = isoWeekMonday(m.week.date);
+      const f = m.frame;
+      const hasNode = f !== null && !!nodes[f]?.length;
+      return {
+        key: m.week.date,
+        label: monday ? weekLabel(monday) : m.week.date,
+        title:
+          `${m.week.date} — ${m.week.bedsScouted ?? 0} beds scouted` +
+          (m.week.complete === false ? " (one bed parity only)" : ""),
+        disabled: f === null,
+        partial: m.week.complete === false,
+        weight: peakBeds ? (m.week.bedsScouted ?? 0) / peakBeds : 0.5,
+        node: hasNode
+          ? {
+              label: `Spray intervention after ${m.week.date}`,
+              title: `Spray applied between ${m.week.date} and the next scouting`,
+              active: cardIdx === f && cards.length > 0,
+              testId: `intervention-node-${f}`,
+              onClick: () => openNode(f as number),
+            }
+          : undefined,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marks, nodes, cardIdx, cards.length]);
   const accuracy = interventions?.weeks?.[current?.date ?? ""];
   const accText = accuracyLine(accuracy, current);
-  const canPlay = fields.length >= 2 && !prefersReducedMotion();
 
   if (!fields.length) {
     return (
@@ -717,8 +735,19 @@ export function Terrain3D({
       <div className="relative">
         <div
           ref={mountRef}
-          className="relative min-h-[62vh] w-full flex-1 overflow-hidden rounded-md border bg-white"
+          className="relative min-h-[62vh] w-full flex-1 overflow-hidden rounded-md border bg-white dark:bg-[#161614]"
         />
+        {fields.length >= 2 ? (
+          <HeatTimeline
+            steps={steps}
+            index={frame}
+            onIndex={(i) => i != null && marks[i]?.frame != null && setFrame(marks[i].frame as number)}
+            playing={playing}
+            onPlaying={setPlaying}
+            allowAll={false}
+            className="absolute bottom-3 left-1/2 z-10 w-[min(520px,calc(100%-1.5rem))] -translate-x-1/2"
+          />
+        ) : null}
         {cards.length > 0 && (
           <div
             data-testid="intervention-card"
@@ -766,24 +795,6 @@ export function Terrain3D({
       </div>
 
       <div className="flex items-center gap-2 text-[0.7rem]">
-        {canPlay && (
-          <button
-            type="button"
-            onClick={() => setPlaying((p) => !p)}
-            className="inline-flex h-6 items-center gap-1 rounded-md border px-2 hover:bg-muted"
-          >
-            {playing ? (
-              <Pause className="h-3 w-3" />
-            ) : (
-              <Play className="h-3 w-3" />
-            )}
-            {playing ? "Pause" : "Play"}
-          </button>
-        )}
-        <span className="font-medium tabular-nums">
-          {current?.date?.replace("-W", " · Week ") ?? ""}
-        </span>
-
         {/* Axis presets. "Along beds"/"Along zones" sight straight down an axis,
             which in orthographic collapses the surface to a profile — that is
             what makes the highest and lowest zone within a bed directly
@@ -907,45 +918,6 @@ export function Terrain3D({
           bedsTotal={current?.bedsTotal}
         />
       ) : null}
-
-      {/* Timeline: skipped weeks keep their slot, so a gap reads as missing
-          data rather than as a quiet week. */}
-      <div className="flex flex-wrap items-center gap-1">
-        {marks.map((m) => (
-          <Fragment key={m.week.date}>
-          <button
-            type="button"
-            onClick={() => m.frame !== null && setFrame(m.frame)}
-            title={
-              `${m.week.date} — ${m.week.bedsScouted ?? 0} beds scouted` +
-              (m.week.complete === false ? " (one bed parity only)" : "")
-            }
-            className={cn(
-              "h-1.5 w-6 rounded-full transition-colors",
-              m.frame === frame
-                ? "bg-foreground"
-                : m.week.complete === false
-                ? // partial weeks stay selectable, just visibly thinner-sampled
-                  "bg-[var(--sd-data-amber)]/50 hover:bg-[var(--sd-data-amber)]"
-                : "bg-muted-foreground/60 hover:bg-foreground/70",
-            )}
-          />
-          {m.frame !== null && nodes[m.frame]?.length ? (
-            <button
-              type="button"
-              data-testid={`intervention-node-${m.frame}`}
-              onClick={() => openNode(m.frame as number)}
-              aria-label={`Spray intervention after ${m.week.date}`}
-              title={`Spray applied between ${m.week.date} and the next scouting`}
-              className={cn(
-                "h-2.5 w-2.5 rounded-full border-2 border-foreground bg-background transition-transform hover:scale-125",
-                cardIdx === m.frame && cards.length > 0 && "bg-foreground",
-              )}
-            />
-          ) : null}
-          </Fragment>
-        ))}
-      </div>
 
       <div className="flex items-center gap-2">
         <span className="text-[0.65rem] tabular-nums text-muted-foreground">0</span>

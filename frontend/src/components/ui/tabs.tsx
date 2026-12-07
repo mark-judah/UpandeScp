@@ -13,7 +13,7 @@ export const TabsList = React.forwardRef<
     className={cn(
       // Reference `.pillgroup` (heatmaps greenhouse switcher): a rounded
       // track with a subtle dark tint, no border.
-      "inline-flex h-9 items-center gap-0.5 rounded-full bg-[rgba(10,10,10,0.05)] p-1 text-muted-foreground",
+      "inline-flex h-9 items-center gap-0.5 rounded-full bg-[var(--sd-track)] p-1 text-muted-foreground",
       className,
     )}
     {...props}
@@ -30,7 +30,7 @@ export const TabsTrigger = React.forwardRef<
     className={cn(
       // Reference `.pillgroup button` + `.on`: 12px medium, muted resting,
       // solid-ink active pill with a soft shadow.
-      "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-medium text-[var(--sd-muted)] transition-all hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-[0_2px_8px_rgba(10,10,10,0.15)] data-[state=active]:hover:text-primary-foreground [&_svg]:size-4 [&_svg]:shrink-0",
+      "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-medium text-[var(--sd-muted)] transition-all hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-[0_2px_8px_var(--sd-edge)] data-[state=active]:hover:text-primary-foreground [&_svg]:size-4 [&_svg]:shrink-0",
       className,
     )}
     {...props}

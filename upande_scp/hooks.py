@@ -174,6 +174,10 @@ after_migrate = [
 	# the Single: a missing Check row is cast to 0 on load, so a farm that never
 	# opened the settings page would otherwise be switched off by its first save.
 	"upande_scp.serverscripts.scouting.capture_settings.ensure_defaults",
+	# What the site runs (crops + capabilities, Site tab): fills blanks only, from what
+	# the site has now, so an existing site keeps everything and the stored setting is
+	# the truth from then on. See common/site_capabilities.py.
+	"upande_scp.serverscripts.common.site_capabilities.after_migrate",
 ]
 
 before_uninstall = [
@@ -291,13 +295,24 @@ doc_events = {
         "before_submit": "upande_scp.serverscripts.common.weather_window.stamp_snapshot",
         # Live Spray Plan Approvals: tell approvers a plan arrived / moved.
         "after_insert": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.after_insert",
-        "on_submit": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_submit",
-        "on_update": "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_update",
+        "on_submit": [
+            "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_submit",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        ],
+        # Every open planning screen refreshes the batches' "free" figures (no queue).
+        "on_update": [
+            "upande_scp.serverscripts.spray_plan_ops.approval_realtime.on_update",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        ],
+        "on_update_after_submit": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
+        "on_cancel": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_work_order",
     },
     "Employee": _SCP_CACHE_EVENTS,
     "Pest": _SCP_CACHE_EVENTS,
     "Plant Disease": _SCP_CACHE_EVENTS,
     "Predator": _SCP_CACHE_EVENTS,
+    "Biological Request": _SCP_CACHE_EVENTS,
+    "Biological Release": _SCP_CACHE_EVENTS,
     "Weed": _SCP_CACHE_EVENTS,
     "Incident": _SCP_CACHE_EVENTS,
     "Physiological Disorder": _SCP_CACHE_EVENTS,
@@ -383,6 +398,10 @@ doc_events = {
             "upande_scp.serverscripts.scouting.cumulative_per_ha.on_scouting_entry",
         ],
     },
+    # A decided pest confirmation completes (submits) its Scouting Entry.
+    "Pest Confirmation": {
+        "on_update": "upande_scp.serverscripts.scouting.confirmation.on_assignment_update",
+    },
     "Pests Scouting Entry": _SCP_SCOUTING_EVENTS,
     "Diseases Scouting Entry": _SCP_SCOUTING_EVENTS,
     "Trap Scouting Entry": _SCP_SCOUTING_EVENTS,
@@ -412,10 +431,15 @@ doc_events = {
             "upande_scp.serverscripts.spray_plan_creator.block_groups.split_stock_entry",
         ],
         "on_submit": [
+            # A batch another open plan transferred into its CSU (and has not mixed yet) is
+            # reserved for it: refuse any entry that eats into it, naming the plan.
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.guard_stock_entry",
             "upande_scp.serverscripts.spray_plan_creator.stock_entry_state.on_submit",
             # Capture chemical-store baselines when stock is received in.
             "upande_scp.serverscripts.spray_plan_creator.loaning.capture_baseline_on_receipt",
+            "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_stock_entry",
         ],
+        "on_cancel": "upande_scp.serverscripts.spray_plan_creator.batch_claims.notify_stock_entry",
     },
     # Sprayer exposure ledger: a submitted logsheet writes one row per person
     # x product; a cancelled one removes them. Never blocks the submit.
@@ -450,6 +474,11 @@ scheduler_events = {
         # (defaults = the old crons, EAT) and sends what is due, once.
         "*/15 * * * *": [
             "upande_scp.serverscripts.reports.schedule.dispatch"
+        ],
+        # Manager emails with the pest/disease photos scouts took on general
+        # observations (one per entry, pest and stage, after the photos settle).
+        "*/5 * * * *": [
+            "upande_scp.serverscripts.scouting.pest_mail.notify_observation_photos"
         ],
         # Keep the dashboard aggregates warm. The invalidation stamp bumps at
         # most once per DASH_AGG_BUMP_DEBOUNCE (20 min); running every 10 min
@@ -712,7 +741,7 @@ fixtures = [
         "filters": [["name", "in", [
             "SCP General Manager", "SCP Spray Supervisor", "SCP Spray Plan Creator",
             "SCP Spray Plan Approver", "SCP Scout", "SCP Chemical Store Keeper",
-            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager"
+            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager", "SCP CEO"
         ]]]
     }
     # NOTE: We deliberately do NOT export permissions (Custom DocPerm) from

@@ -194,6 +194,46 @@ class TestBuild(unittest.TestCase):
 		got = {(u["farm"], u["cost_center"], u["kind"]): u["value"] for u in self.report["unattributed"]}
 		self.assertEqual(got, {("FarmA", "Store CC", "chemical"): 80.0, ("FarmA", "Main - X", "chemical"): 20.0})
 
+	def test_unattributed_says_which_material_request_and_who_issued_it(self):
+		lines = [
+			_l(stock_entry="SE-1", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=80.0,
+			   material_request="MR-1", requested_by="Jane Req", issued_by="keeper@x", issued_by_name="Kim Keeper"),
+			_l(stock_entry="SE-2", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=20.0,
+			   material_request="MR-1", requested_by="Jane Req", issued_by="keeper@x", issued_by_name="Kim Keeper"),
+			_l(stock_entry="SE-3", stock_entry_type="Material Issue", purpose="Material Issue", greenhouse=None,
+			   targets=None, gh_farm=None, src_farm="FarmA", cost_center="Store CC", amount=5.0,
+			   issued_by="other@x", issued_by_name="Otto"),
+		]
+		r = _build(lines)
+		top = r["unattributed"][0]
+		self.assertEqual((top["material_request"], top["requested_by"], top["issued_by_name"]), ("MR-1", "Jane Req", "Kim Keeper"))
+		self.assertAlmostEqual(top["value"], 100.0)
+		self.assertEqual(top["stock_entries"], ["SE-1", "SE-2"])
+		self.assertIsNone(r["unattributed"][1]["material_request"])
+		by_mr = {m["material_request"]: m for m in r["unattributed_by_mr"]}
+		self.assertEqual((by_mr["MR-1"]["value"], by_mr["MR-1"]["stock_entries"]), (100.0, 2))
+		self.assertEqual(by_mr[None]["value"], 5.0)
+		by_who = {m["issued_by"]: m["value"] for m in r["unattributed_by_issuer"]}
+		self.assertEqual(by_who, {"keeper@x": 100.0, "other@x": 5.0})
+		# the totals are unchanged by the breakdown
+		self.assertAlmostEqual(r["grand_total"], 105.0)
+
+	def test_foliar_by_greenhouse_lists_every_foliar_that_reached_a_house(self):
+		lines = [
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=50.0, qty=2.0),
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=30.0, qty=1.0, targets=None),
+			_l(item_code="FOL-B", item_name="Fol B", item_group="Fertilizer", amount=10.0, qty=1.0),
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=7.0, greenhouse=None),
+			_l(amount=300.0),  # a chemical: not in the foliar list
+		]
+		r = _build(lines)
+		self.assertEqual(len(r["foliar_by_greenhouse"]), 1)
+		gh = r["foliar_by_greenhouse"][0]
+		self.assertAlmostEqual(gh["value"], 90.0)  # the no-targets foliar still counts for its house
+		self.assertEqual([(i["item_code"], i["value"], i["qty"]) for i in gh["items"]], [("FOL-A", 80.0, 3.0), ("FOL-B", 10.0, 1.0)])
+
 	def test_cost_per_target_answers_what_treating_a_pest_cost(self):
 		per = {t["target"]: t for t in self.report["cost_per_target"]}
 		self.assertEqual(set(per), {"Thrips", "Botrytis"})  # Nutrition is not a pest
@@ -294,5 +334,150 @@ class TestRealData(unittest.TestCase):
 			frappe.set_user("Guest")
 			with self.assertRaises(frappe.PermissionError):
 				finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
+		finally:
+			frappe.set_user("Administrator")
+
+
+class TestRequesterColumnIsOptional(unittest.TestCase):
+	"""A site whose Material Request has no requester field must still run the report."""
+
+	def test_no_requester_field_reads_null(self):
+		from unittest import mock
+
+		with mock.patch.object(finances.frappe.db, "has_column", lambda *a, **k: False):
+			self.assertEqual(finances._requested_by_sql(), "NULL")
+			sql = finances._SQL.format(requested_by=finances._requested_by_sql())
+			self.assertIn("NULL AS requested_by", sql)
+			self.assertNotIn("custom_employee_name", sql)
+
+	def test_the_report_runs_without_the_field(self):
+		from unittest import mock
+
+		frappe.set_user("Administrator")
+		with mock.patch.object(finances, "_requested_by_sql", lambda: "NULL"):
+			report = finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
+		self.assertIn("unattributed_by_mr", report)
+
+
+# ---------------------------------------------------------------------------
+# chemicals matrix, unaccounted transfers, stock entry modal
+# ---------------------------------------------------------------------------
+class TestMatrixAndTransfers(unittest.TestCase):
+	def setUp(self):
+		self.lines = [
+			_l(amount=300.0, qty=3.0),
+			_l(item_code="CHEM-B", item_name="Chem B", amount=200.0, targets="Thrips\nBotrytis"),
+			_l(item_code="FOL-A", item_name="Fol A", item_group="Fertilizer", amount=50.0),
+			_l(greenhouse="B GH 02", gh_farm="FarmB", src_farm="FarmB", amount=150.0),
+			_l(stock_entry="SE-ISSUE", stock_entry_type="Material Issue", purpose="Material Issue",
+			   greenhouse=None, targets=None, gh_farm=None, src_farm="FarmA", amount=80.0,
+			   material_request="MR-1", issued_by="a@x.com", issued_by_name="A"),
+			_l(stock_entry="SE-HUSB", targets="Re-bending", amount=20.0),
+			_l(stock_entry="SE-ZERO", amount=0.0, qty=2.0),
+			_l(stock_entry_type="Chemical Loaning", purpose="Material Transfer", amount=999.0),
+		]
+		self.collect = {}
+		self.report = _build(self.lines, collect=self.collect)
+		self.m = finances._matrix(self.collect["lines"], page=1, page_size=100)
+
+	def test_matrix_grand_total_equals_the_report_grand_total(self):
+		self.assertAlmostEqual(self.m["grand_total"], self.report["grand_total"], places=1)
+		self.assertAlmostEqual(sum(c["value"] for c in self.m["columns"]), self.m["grand_total"], places=1)
+		self.assertAlmostEqual(sum(r["value"] for r in self.m["rows"]), self.m["grand_total"], places=1)
+
+	def test_unaccounted_column_matches_the_unattributed_total(self):
+		unattr = sum(u["value"] for u in self.report["unattributed"])
+		self.assertAlmostEqual(self.m["unaccounted_total"], unattr, places=1)
+		self.assertEqual(self.m["columns"][-1]["key"], finances.UNACCOUNTED_KEY)
+
+	def test_cells_hold_cost_and_quantity_per_greenhouse(self):
+		a = next(r for r in self.m["rows"] if r["item_code"] == "CHEM-A")
+		self.assertEqual(a["cells"]["A GH 01"]["value"], 300.0)
+		self.assertEqual(a["cells"]["A GH 01"]["qty"], 5.0)  # 3 + the zero-valued line's 2
+		self.assertEqual(a["cells"]["B GH 02"]["value"], 150.0)
+
+	def test_excluded_lines_are_not_in_the_matrix(self):
+		self.assertAlmostEqual(self.m["grand_total"], 300 + 200 + 50 + 150 + 80 + 20, places=1)
+
+	def test_rows_are_paged_but_totals_cover_every_row(self):
+		p1 = finances._matrix(self.collect["lines"], page=1, page_size=2)
+		p2 = finances._matrix(self.collect["lines"], page=2, page_size=2)
+		self.assertEqual(len(p1["rows"]), 2)
+		self.assertEqual(p1["total_rows"], self.m["total_rows"])
+		self.assertEqual(p1["grand_total"], self.m["grand_total"])
+		self.assertNotEqual(p1["rows"][0]["item_code"], p2["rows"][0]["item_code"])
+
+	def test_farm_options_ignore_the_farm_filter(self):
+		c = {}
+		_build(self.lines, farm="FarmA", collect=c)
+		self.assertEqual(c["farms"], {"FarmA", "FarmB"})
+		self.assertTrue(all(ln["farm"] == "FarmA" for ln in c["lines"]))
+
+	def test_transfer_rows_are_one_per_unaccounted_stock_entry(self):
+		rows = finances._transfer_rows(self.collect["lines"])
+		self.assertEqual({r["stock_entry"] for r in rows}, {"SE-ISSUE", "SE-HUSB"})
+		self.assertAlmostEqual(
+			sum(r["value"] for r in rows), sum(u["value"] for u in self.report["unattributed"]), places=1
+		)
+
+	def test_transfer_rows_filter_by_request_and_issuer(self):
+		lines = self.collect["lines"]
+		names = lambda rows: [r["stock_entry"] for r in rows]  # noqa: E731
+		self.assertEqual(names(finances._transfer_rows(lines, material_request="MR-1")), ["SE-ISSUE"])
+		self.assertEqual(names(finances._transfer_rows(lines, material_request=finances.NONE_KEY)), ["SE-HUSB"])
+		self.assertEqual(names(finances._transfer_rows(lines, issued_by="a@x.com")), ["SE-ISSUE"])
+
+
+class TestMatrixRealData(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		frappe.set_user("Administrator")
+
+	def test_matrix_grand_total_equals_the_existing_total_for_the_same_filters(self):
+		report = finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
+		m = finances.chemical_matrix(FROM_DATE, TO_DATE, page=1, page_size=5)
+		self.assertAlmostEqual(m["grand_total"], report["grand_total"], delta=1.0)
+		self.assertAlmostEqual(m["unaccounted_total"], sum(u["value"] for u in report["unattributed"]), delta=1.0)
+		self.assertAlmostEqual(sum(c["value"] for c in m["columns"]), m["grand_total"], delta=1.0)
+
+	def test_same_for_a_crop_and_a_farm_filter(self):
+		report = finances.chemical_cost_by_target(FROM_DATE, TO_DATE, crop="rose")
+		m = finances.chemical_matrix(FROM_DATE, TO_DATE, crop="rose")
+		self.assertAlmostEqual(m["grand_total"], report["grand_total"], delta=1.0)
+		if m["farm_options"]:
+			farm = m["farm_options"][0]
+			r2 = finances.chemical_cost_by_target(FROM_DATE, TO_DATE, farm=farm, crop="rose")
+			m2 = finances.chemical_matrix(FROM_DATE, TO_DATE, farm=farm, crop="rose")
+			self.assertAlmostEqual(m2["grand_total"], r2["grand_total"], delta=1.0)
+
+	def test_unattributed_transfers_add_up_and_page(self):
+		report = finances.chemical_cost_by_target(FROM_DATE, TO_DATE)
+		t = finances.unattributed_transfers(FROM_DATE, TO_DATE, page=1, page_size=3)
+		self.assertAlmostEqual(t["total_value"], sum(u["value"] for u in report["unattributed"]), delta=1.0)
+		self.assertLessEqual(len(t["rows"]), 3)
+
+	def test_stock_entry_detail_for_an_unaccounted_transfer(self):
+		t = finances.unattributed_transfers(FROM_DATE, TO_DATE, page=1, page_size=1)
+		if not t["rows"]:
+			self.skipTest("no unaccounted transfers on this site")
+		d = finances.stock_entry_detail(t["rows"][0]["stock_entry"])
+		self.assertEqual(d["name"], t["rows"][0]["stock_entry"])
+		self.assertTrue(d["items"])
+		self.assertTrue(d["posting_date"])
+		self.assertTrue(d["made_by"])
+
+	def test_stock_entry_detail_unknown_name_and_no_role(self):
+		with self.assertRaises(frappe.DoesNotExistError):
+			finances.stock_entry_detail("NO-SUCH-SE")
+		try:
+			frappe.set_user("Guest")
+			calls = (
+				(finances.stock_entry_detail, ("X",)),
+				(finances.chemical_matrix, (FROM_DATE, TO_DATE)),
+				(finances.unattributed_transfers, (FROM_DATE, TO_DATE)),
+			)
+			for fn, args in calls:
+				with self.assertRaises(frappe.PermissionError):
+					fn(*args)
 		finally:
 			frappe.set_user("Administrator")

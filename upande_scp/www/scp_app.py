@@ -73,9 +73,32 @@ def _greenhouse_beds(beds):
 
 
 def _bed_crop_slugs():
-	from upande_scp.serverscripts.common import crop_catalog
+	from upande_scp.serverscripts.common import crop_catalog, site_capabilities
 
-	return [c.lower().replace(" ", "-") for c in crop_catalog.bed_crops()]
+	enabled = set(site_capabilities.enabled_crops())
+	return [c.lower().replace(" ", "-") for c in crop_catalog.bed_crops() if c in enabled]
+
+
+def _trap_crop_slugs():
+	from upande_scp.serverscripts.common import crop_catalog, site_capabilities
+
+	# Intersection: the site must run traps and the crop, and the crop must have a trap.
+	if not site_capabilities.has("traps"):
+		return []
+	enabled = set(site_capabilities.enabled_crops())
+	return [c.lower().replace(" ", "-") for c in crop_catalog.trap_crops() if c in enabled]
+
+
+def _capabilities():
+	from upande_scp.serverscripts.common import site_capabilities
+
+	return site_capabilities.as_dict()
+
+
+def _biologicals():
+	from upande_scp.serverscripts.biologicals import availability
+
+	return availability.bootstrap_payload()
 
 
 def get_context(context):
@@ -102,7 +125,7 @@ def get_context(context):
 
 	user_id = frappe.session.user
 	user_doc = frappe.db.get_value(
-		"User", user_id, ["full_name", "user_image"], as_dict=True
+		"User", user_id, ["full_name", "user_image", "desk_theme"], as_dict=True
 	) or {}
 	user_roles = list(frappe.get_roles(user_id) or [])
 	# Frappe doesn't include 'Administrator' in get_roles() output for the
@@ -116,13 +139,25 @@ def get_context(context):
 			"user": user_id,
 			"full_name": user_doc.get("full_name") or user_id,
 			"user_image": user_doc.get("user_image") or "",
+			# Light / Dark / Automatic: what "ERP mode" follows in Settings > Accessibility.
+			"desk_theme": user_doc.get("desk_theme") or "Light",
 			"site_name": frappe.local.site,
 			"roles": user_roles,
 			"csrf_token": csrf_token,
 			# Crops planned greenhouse -> bed; every other crop is planned by block.
 			"bed_crops": _safe_call(_bed_crop_slugs) or [],
+			# Crops whose farms have traps (the Traps page is listed only for these).
+			"trap_crops": _safe_call(_trap_crop_slugs),
+			# What this site runs: {crops, crop_slugs, features}. Explicit settings
+			# (Scouting and Crop Protection Settings > Site), not guessed from data.
+			# null when the lookup failed: the app then behaves as before.
+			"capabilities": _safe_call(_capabilities),
+			# Predators set up (linked Item Group + a predator item) and the crops with
+			# population; the Biological pages are listed only for these. null = lookup failed.
+			"biologicals": _safe_call(_biologicals),
 		}
 	)
+	context.desk_theme = user_doc.get("desk_theme") or "Light"
 	context.prefetch_json = json.dumps(_build_prefetch(), default=str)
 	context.csrf_token = csrf_token
 	return context

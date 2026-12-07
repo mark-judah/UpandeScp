@@ -76,6 +76,8 @@ K_CROPS_SCOUTED = "scp:crops_scouted_v1"
 # One site-wide entry (see common/crop_catalog.py); built with raw SQL so no
 # user's permission scope is ever stored in it.
 K_CROP_CATALOG = "scp:crop_catalog_v2"
+#: Which crops show the Biological pages (biologicals/availability.py); short TTL as well.
+K_BIO_AVAILABILITY = "scp:biological_availability_v1"
 #: Stage roles (Life stage / Form / Sign), master weights and per-crop weight
 #: overrides — common/stage_roles.py (stage & variety spec S1–S6).
 K_STAGE_ROLES = "scp:stage_roles_v1"
@@ -722,7 +724,9 @@ _DOC_INVALIDATIONS = {
     "Employee": ("scp:sm_scout_lookup_v1",),
     "Pest": (K_OBSERVATION_TYPES, K_PEST_COLORS, K_SM_REFERENCE_IMAGES),
     "Plant Disease": (K_OBSERVATION_TYPES, K_DISEASE_COLORS, K_SM_REFERENCE_IMAGES),
-    "Predator": (K_OBSERVATION_TYPES, K_SM_REFERENCE_IMAGES),
+    "Predator": (K_OBSERVATION_TYPES, K_SM_REFERENCE_IMAGES, K_BIO_AVAILABILITY),
+    "Biological Request": (K_BIO_AVAILABILITY,),
+    "Biological Release": (K_BIO_AVAILABILITY,),
     "Weed": (K_OBSERVATION_TYPES,),
     "Incident": (K_OBSERVATION_TYPES,),
     "Physiological Disorder": (K_OBSERVATION_TYPES, K_SM_REFERENCE_IMAGES),
@@ -738,6 +742,7 @@ _DOC_INVALIDATIONS = {
     "Trap": (K_SM_TRAPS_BY_GH,),
     "Spray Equipment Details": (K_AFP_SPRAY_EQUIPMENT,),
     "Item": (K_CHEMICALS_LIST,),
+    "Spray Product": (K_CHEMICALS_LIST,),
     "Crop Scouted": (K_CROPS_SCOUTED, K_SM_SEVERITY_THRESHOLDS, K_CROP_CATALOG, K_STAGE_ROLES),
     "Pest Filter": (K_OBSERVATION_TYPES, K_SM_SEVERITY_THRESHOLDS, K_CROP_CATALOG, K_STAGE_ROLES),
     "Disease Filter": (K_OBSERVATION_TYPES, K_SM_SEVERITY_THRESHOLDS, K_CROP_CATALOG),
@@ -745,7 +750,7 @@ _DOC_INVALIDATIONS = {
     # The chemical/foliar Item Groups configured here decide which Items count
     # as chemicals, so editing the Chemicals tab has to bust the chemicals list
     # too — otherwise a newly configured group stays invisible for the TTL.
-    "Scouting and Crop Protection Settings": (K_AFP_WAREHOUSES, K_CHEMICALS_LIST),
+    "Scouting and Crop Protection Settings": (K_AFP_WAREHOUSES, K_CHEMICALS_LIST, K_BIO_AVAILABILITY),
     "Spray Plan Allowed Farm": (K_AFP_WAREHOUSES,),
     "Spray Plan Exclude Keyword": (K_AFP_WAREHOUSES,),
     # The new_application_floor_plan greenhouse picker fuzzy-resolves the

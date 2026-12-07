@@ -40,6 +40,20 @@ class TestTheChain(unittest.TestCase):
 		self.assertIn("SCP General Manager", frappe.get_roles(PETER))
 		self.assertFalse(crop_scope.is_unrestricted(PETER))
 
+	def test_the_scp_ceo_sees_every_farm_whatever_their_company(self):
+		"""The same Karen Roses manager, given SCP CEO: every farm and crop, as a System Manager."""
+		from unittest import mock
+
+		if not _has_employee(PETER):
+			self.skipTest("Peter Kamuren has no Employee record on this site")
+		roles = list(frappe.get_roles(PETER)) + ["SCP CEO"]
+		with mock.patch.object(crop_scope.frappe, "get_roles", lambda user=None: roles):
+			crop_scope.clear_cache()
+			self.assertTrue(crop_scope.is_unrestricted(PETER))
+			self.assertIsNone(crop_scope.allowed_farms(PETER))
+			self.assertIsNone(crop_scope.allowed_crops(PETER))
+		crop_scope.clear_cache()
+
 	def test_kaitet_ltd_sees_coffee_and_avocado(self):
 		if not _has_employee(ELVIS):
 			self.skipTest("Elvis Koskei has no Employee record on this site")

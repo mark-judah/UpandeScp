@@ -15,9 +15,9 @@ The rule now, decided on the server for the online button and the offline replay
 2. **A legacy lot with no batch** takes from the item's ``-PREMIGRATION`` placeholder batch
    in the CSU, which is what that unbatched stock became.
 3. **Anything still short** comes from the other batches holding stock in the CSU, oldest
-   batch first, and each such take is written down as a note. Field work is not refused
-   because the transferred batch is short; it is refused only when the CSU cannot cover the
-   chemical at all.
+   batch first, and each such take is written down as a note — but never from stock another
+   open plan claims (``batch_claims``: what it transferred in and has not mixed yet). When the
+   unclaimed stock cannot cover the chemical the mix is refused, naming the plans holding it.
 
 "What a batch holds" for a posting at moment *t* is the lowest running balance of that
 batch in the CSU from *t* onward, not the balance at *t*. An offline session replayed days
@@ -238,6 +238,25 @@ def global_batch_totals(batches: list[str]) -> dict[str, float]:
     return {r[0]: flt(r[1]) for r in rows}
 
 
+def without_claims(available: dict[str, float], claimed: dict[str, float]) -> tuple[dict, list]:
+    """``(left, reserved)``: each batch less what other plans claim of it (never below 0), and
+    the batches that lost something to a claim. Pure."""
+    left, reserved = {}, []
+    for b, q in (available or {}).items():
+        c = flt((claimed or {}).get(b))
+        left[b] = max(flt(q) - c, 0.0)
+        if c > EPS and flt(q) > EPS:
+            reserved.append(b)
+    return left, reserved
+
+
+def reserved_note(item_code: str, reserved: dict[str, list[dict]]) -> str:
+    from upande_scp.serverscripts.spray_plan_creator.batch_claims import holders_text
+
+    parts = "; ".join(f"batch {b} is reserved for {holders_text(hs)}" for b, hs in sorted(reserved.items()))
+    return f"{item_code}: {parts}"
+
+
 def cap_by_totals(available: dict[str, float], totals: dict[str, float]) -> tuple[dict, dict]:
     """``(capped, blocked)``: each batch limited to its total across all stores.
 
@@ -286,6 +305,11 @@ def resolve_item(
     available, blocked = cap_by_totals(
         local, global_batch_totals([b for b, q in local.items() if q > EPS])
     )
+    # Another open plan's claim is not this plan's to take.
+    from upande_scp.serverscripts.spray_plan_creator import batch_claims
+
+    claims = batch_claims.csu_claims(item_code, wip, exclude_wo=work_order)
+    available, reserved = without_claims(available, {b: batch_claims.total(hs) for b, hs in claims.items()})
     with_stock = [b for b, q in available.items() if q > EPS]
     meta = {}
     if with_stock:
@@ -306,6 +330,7 @@ def resolve_item(
     plan["pieces"] = round_pieces(plan["pieces"], need, qty_precision())
     plan["available_total"] = sum(available[b] for b in with_stock)
     plan["blocked_by_total"] = blocked
+    plan["reserved_by_others"] = {b: claims[b] for b in reserved}
     plan["expiry"] = {b: (meta[b].expiry_date if b in meta else None) for b in with_stock}
     return plan
 

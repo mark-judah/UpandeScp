@@ -85,7 +85,38 @@ def _is_unidentified(name):
     return not name or "unidentified" in name.lower()
 
 
-def _short_file_name(raw_name, client_id, subject_name, photo_id="", trap=""):
+_CONF_ID = re.compile(r"^conf-(PCF-\d+-\d+)-")
+
+
+def _confirmation_of(client_id):
+    """The Pest Confirmation a ``conf-<name>-<id>`` client_id names, else None."""
+    m = _CONF_ID.match(client_id or "")
+    if not m or not frappe.db.exists("Pest Confirmation", m.group(1)):
+        return None
+    return frappe.db.get_value(
+        "Pest Confirmation", m.group(1), ["scouting_entry", "pest", "stage"], as_dict=True
+    )
+
+
+def _row_kind(observation_kind, pest, disease, trap, subject_name, is_unidentified):
+    """The photo row's ``kind`` (Pest / Disease / Trap / General).
+
+    The handset's ``observation_kind`` wins; without it a trap id means Trap, a
+    named pest or disease its own kind, and anything else General."""
+    kind = observation_kind if observation_kind in ("pest", "disease", "trap", "general") else ""
+    if not kind:
+        if trap:
+            kind = "trap"
+        elif pest:
+            kind = "pest"
+        elif disease:
+            kind = "disease"
+        else:
+            kind = "general"
+    return kind.capitalize()
+
+
+def _short_file_name(raw_name, client_id, subject_name, photo_id="", trap="", stage=""):
     """A short, portable, deterministic name for the stored photo.
 
     The client names the upload from the raw client_id, which percent-encodes
@@ -107,6 +138,8 @@ def _short_file_name(raw_name, client_id, subject_name, photo_id="", trap=""):
         key += f"|{photo_id}"
     elif trap:
         key += f"|{trap}"
+    elif stage:
+        key += f"|{stage}"
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
     return f"{subject}-{digest[:_DIGEST_LEN]}{ext}"[:MAX_FILE_NAME]
 
@@ -120,11 +153,29 @@ def attach_scouting_photo():
     trap = frappe.form_dict.get("trap") or ""
     caption = (frappe.form_dict.get("caption") or "").strip()
     photo_id = (frappe.form_dict.get("photo_id") or "").strip()[:_PHOTO_ID_LIMIT]
+    # Optional, for a photo taken on a general observation: the stage of the
+    # pest/disease in the picture, and what kind of observation it belongs to
+    # ("pest" | "disease" | "trap" | "general"). Older handsets send neither;
+    # the kind is then read from which of pest / disease / trap they did send.
+    stage = (frappe.form_dict.get("stage") or "").strip()[:_SUBJECT_LIMIT * 3]
+    observation_kind = (frappe.form_dict.get("observation_kind") or "").strip().lower()
+
+    # A confirmation photo is keyed "conf-<assignment>-<id>": it belongs to that
+    # Pest Confirmation's Scouting Entry and is of its pest, whether or not the
+    # entry's own client_id is known to this call. Never "pending" once the
+    # assignment exists.
+    confirmation = _confirmation_of(client_id)
+    if confirmation:
+        pest, disease, trap = confirmation.pest, "", ""
+        stage = stage or (confirmation.stage or "")
+        observation_kind = "pest"
+        photo_id = photo_id or (client_id or "")[:_PHOTO_ID_LIMIT]
 
     # pest / disease stay ahead of `subject` for the handsets that only name them.
     kind = "disease" if disease and not pest else "pest"
     subject_name = pest or disease or (frappe.form_dict.get("subject") or "").strip() or UNIDENTIFIED
     is_unidentified = _is_unidentified(subject_name)
+    row_kind = _row_kind(observation_kind, pest, disease, trap, subject_name, is_unidentified)
 
     if not is_unidentified and not capture_settings.allows("photos"):
         # The app is told before it draws the camera, so arriving here means a
@@ -141,7 +192,7 @@ def attach_scouting_photo():
     if not client_id or file_obj is None:
         frappe.throw("client_id and file are required")
 
-    entry = frappe.db.get_value(
+    entry = confirmation.scouting_entry if confirmation else frappe.db.get_value(
         "Scouting Entry Metadata", {"client_id": client_id}, "scouting_entry"
     )
     if not entry:
@@ -160,7 +211,7 @@ def attach_scouting_photo():
         return
 
     content = file_obj.stream.read()
-    fname = _short_file_name(file_obj.filename, client_id, subject_name, photo_id, trap)
+    fname = _short_file_name(file_obj.filename, client_id, subject_name, photo_id, trap, stage)
 
     file_url = _already_uploaded(entry, fname, content)
     if not file_url:
@@ -171,7 +222,7 @@ def attach_scouting_photo():
 
         file_url = save_file(fname, content, "Scouting Entry", entry, is_private=1).file_url
 
-    if not _record_on_entry(entry, file_url, caption, subject_name):
+    if not _record_on_entry(entry, file_url, caption, subject_name, stage, row_kind, notify=not confirmation):
         # A retry after a lost success response: the row is already there (a
         # retry may still carry a caption the first attempt never delivered,
         # so its words were reconciled), and the GM has had the email.
@@ -239,7 +290,7 @@ def _already_uploaded(entry, fname, content):
     )
 
 
-def _record_on_entry(entry, file_url, caption, subject_name):
+def _record_on_entry(entry, file_url, caption, subject_name, stage="", kind="", notify=True):
     """Put the picture on the entry itself, not only in the File table.
 
     Keyed by (file_url, subject): identical bytes under two subjects share one
@@ -256,12 +307,20 @@ def _record_on_entry(entry, file_url, caption, subject_name):
                 row.db_set("caption", caption, update_modified=False)
             return False
 
+    # A named pest or disease photographed on a general observation is mailed to
+    # the managers (pest_mail.notify_observation_photos, one email per entry,
+    # pest and stage). Traps, general shots and unidentified finds are not: the
+    # unidentified alarm has its own email.
+    notice = "Pending" if notify and kind in ("Pest", "Disease") and not _is_unidentified(subject_name) else None
     row = doc.append(
         "photos_scouting_entry",
         {
             "image": file_url,
             "caption": caption,
             "subject": subject_name,
+            "stage": stage or None,
+            "kind": kind or None,
+            "notice": notice,
             "captured_on": frappe.utils.now(),
         },
     )

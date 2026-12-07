@@ -31,6 +31,7 @@ def get_approval_review(wo_name: str) -> dict:
     water_l = flt(wo.custom_water_volume)
     prefer_area = frappe.db.get_value("Warehouse", wo.custom_greenhouse, "warehouse_type") == "Block"
     products = C.load_products([r.item_code for r in wo.required_items or []])
+    mix = _ingredients(wo)
     chemicals = []
     for r in (wo.required_items or []):
         item_exists = frappe.db.exists("Item", r.item_code)
@@ -81,6 +82,8 @@ def get_approval_review(wo_name: str) -> dict:
             "irac_code": irac_codes[0] if irac_codes else None,
             "frac_code": frac_codes[0] if frac_codes else None,
             "resistance_warnings": warnings,
+            # Active ingredients with the amount this plan uses and `ytd`: used in this greenhouse so far this year.
+            "ingredients": (mix.get(r.item_code) or {}).get("ingredients", []),
         })
 
     # Group rotation is reported by the spray check (`compliance`), not here.
@@ -110,6 +113,18 @@ def get_approval_review(wo_name: str) -> dict:
 
 
 CHECK_FAILED = "Check failed"
+
+
+def _ingredients(wo) -> dict:
+    """Active ingredients of each row, with year-to-date use in the greenhouse. Never blocks the review."""
+    try:
+        from upande_scp.serverscripts.spray_compliance.active_ingredients import mix_ingredients
+        return mix_ingredients(
+            [{"item_code": r.item_code, "qty": r.required_qty, "uom": r.stock_uom} for r in wo.required_items or []],
+            wo.get("custom_area"), wo.custom_greenhouse, wo.custom_scheduled_application_time, wo.name)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), f"Approval review – ingredients: {wo.name}")
+        return {}
 
 
 def _compliance(wo) -> dict:

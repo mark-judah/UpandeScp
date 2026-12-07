@@ -492,6 +492,9 @@ export function DateRangePicker({
           )}
           aria-label={label}
           aria-haspopup="dialog"
+          // PageToolbar sorts this to the far end: place, observations, other
+          // filters, then the date last.
+          data-header-date=""
         >
           <CalendarIcon className="h-3.5 w-3.5" />
           {display}

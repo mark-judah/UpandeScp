@@ -31,7 +31,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CircleCheck } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -77,6 +77,7 @@ import {
 import { SprayTicketDialog } from "@/components/spray-plan/SprayTicketDialog";
 import { PlannedChemicalsPanel } from "@/components/PlannedChemicalsPanel";
 import { cn } from "@/lib/utils";
+import { Pager, pageSlice } from "@/components/Pager";
 
 import { errorText } from "@/lib/errors";
 
@@ -88,8 +89,10 @@ function fmt(n: number): string {
  *  when the ledger is busy; thirty in one request ran past the server's timeout
  *  and lost all of them. Five keeps every request well inside it. */
 const SUBMIT_CHUNK = 5;
+/** Drafts shown per page; selection and select-all still span every draft. */
+const TRANSFERS_PAGE_SIZE = 25;
 
-export function SprayPlanTransfers() {
+export function SprayPlanTransfers({ initialCrop }: { initialCrop?: string } = {}) {
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [farms, setFarms] = useState<string[]>([]);
   const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
@@ -170,6 +173,7 @@ export function SprayPlanTransfers() {
     fetchDraftTransfers({
       from_date: fromDate || undefined,
       to_date: toDate || undefined,
+      crop: initialCrop || undefined,
     })
       .then((r) => {
         setRows(r.rows);
@@ -279,6 +283,15 @@ export function SprayPlanTransfers() {
     if (!places.farms.length) return rows;
     return rows.filter((r) => places.farms.includes(r.farm || ""));
   }, [rows, places]);
+
+  // The list is already in memory (selection, select-all and the stock gate all
+  // work across every draft), so it is paged for display only.
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [places, fromDate, toDate]);
+  const pageRows = useMemo(
+    () => pageSlice(visibleRows, page, TRANSFERS_PAGE_SIZE),
+    [visibleRows, page],
+  );
 
   const allSelectedHere = useMemo(
     () =>
@@ -481,14 +494,6 @@ export function SprayPlanTransfers() {
               value={places}
               onChange={setPlaces}
             />
-            <DateRangePicker
-              label="Transfers date range"
-              value={{ from: fromDate, to: toDate }}
-              onChange={(r) => {
-                setFromDate(r.from);
-                setToDate(r.to);
-              }}
-            />
             <IssueListPdfButton />
             <HeaderIconButton
               onClick={load}
@@ -499,6 +504,14 @@ export function SprayPlanTransfers() {
                 className={cn("h-4 w-4", loading && "animate-spin")}
               />
             </HeaderIconButton>
+            <DateRangePicker
+              label="Transfers date range"
+              value={{ from: fromDate, to: toDate }}
+              onChange={(r) => {
+                setFromDate(r.from);
+                setToDate(r.to);
+              }}
+            />
           </div>
       </PageHeader>
 
@@ -804,7 +817,7 @@ export function SprayPlanTransfers() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((r) => {
+                  {pageRows.map((r) => {
                     const isSel = selected.has(r.name);
                     const isOpen = expanded.has(r.name);
                     // Read straight off the row the server just sent. Nothing
@@ -894,7 +907,18 @@ export function SprayPlanTransfers() {
                           </td>
                           <td className="px-3 py-2 font-mono text-[0.7rem] text-muted-foreground">
                             <div className="flex items-center gap-1.5">
-                              {r.work_order}
+                              <span className="inline-flex items-center gap-1">
+                                {r.allocated ? (
+                                  <CircleCheck
+                                    className="h-3.5 w-3.5 text-[var(--sd-data-green)]"
+                                    aria-label="Stock allocated"
+                                    data-testid="stock-allocated"
+                                  >
+                                    <title>Stock allocated: the plan set aside a batch for every chemical</title>
+                                  </CircleCheck>
+                                ) : null}
+                                {r.work_order}
+                              </span>
                               {r.work_order && (
                                 <Button
                                   variant="ghost"
@@ -998,12 +1022,21 @@ export function SprayPlanTransfers() {
                 </tbody>
               </table>
             </div>
+            <Pager
+              page={page}
+              pageSize={TRANSFERS_PAGE_SIZE}
+              total={visibleRows.length}
+              onPage={setPage}
+              loading={loading}
+              noun="drafts"
+            />
           </CardContent>
         </Card>
 
         {/* What is coming, once the GM approves it. Read-only, and below the
             actionable list on purpose: the keeper's work comes first. */}
         <PlannedChemicalsPanel
+          crop={initialCrop}
           farm={encodeNames(places.farms) || undefined}
           fromDate={fromDate || undefined}
           toDate={toDate || undefined}

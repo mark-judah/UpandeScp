@@ -59,9 +59,24 @@ const REPORT: ChemicalCostReport = {
 
 const fetchMock = vi.fn(async (..._args: unknown[]) => REPORT);
 
+const matrixMock = vi.fn(async (..._args: unknown[]) => ({
+  currency: "KES", grand_total: 500, report_grand_total: 500, unaccounted_total: 0, total_rows: 1,
+  page: 1, page_size: 25, farm_options: ["Chepsito"],
+  columns: [{ key: "GH 1", label: "GH 1", farm: "Chepsito", value: 500, qty: 5 }],
+  rows: [{ item_code: "C1", item_name: "Impulse", kind: "chemical", uom: "Litre", value: 500, qty: 5, cells: { "GH 1": { value: 500, qty: 5 } } }],
+}));
+const transfersMock = vi.fn(async (..._args: unknown[]) => ({
+  rows: Array.from({ length: 2 }, (_, i) => ({
+    stock_entry: `SE-${i}`, posting_date: "2026-09-01", from_warehouse: "Store", farm: "Chepsito",
+    material_request: "MR-42", issued_by: "k@x", issued_by_name: "Kim", value: 10, items: 1,
+  })),
+  total: 2, total_value: 20, page: 1, page_size: 20,
+}));
 vi.mock("@/lib/finance-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/finance-api")>()),
   fetchChemicalCostByTarget: (...args: unknown[]) => fetchMock(...args),
+  fetchChemicalMatrix: (...args: unknown[]) => matrixMock(...args),
+  fetchUnaccountedTransfers: (...args: unknown[]) => transfersMock(...args),
 }));
 
 vi.mock("@/components/ui/sidebar", () => ({
@@ -130,6 +145,30 @@ describe("Finance page", () => {
     expect(screen.getByText("Kapkolia")).toBeInTheDocument();
   });
 
+  it("breaks unattributed spend down by material request, by who issued it, and lists foliars per greenhouse", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    fetchMock.mockResolvedValueOnce({
+      ...REPORT,
+      unattributed: [
+        { ...REPORT.unattributed[0], material_request: "MAT-MR-2026-00042", requested_by: "Jane Req", issued_by: "kim@x", issued_by_name: "Kim Keeper", stock_entries: ["SE-1"] },
+      ],
+      unattributed_by_mr: [{ material_request: "MAT-MR-2026-00042", requested_by: "Jane Req", value: 4326894.71, stock_entries: 3 }],
+      unattributed_by_issuer: [{ issued_by: "kim@x", issued_by_name: "Kim Keeper", value: 4326894.71, stock_entries: 3 }],
+      foliar_by_greenhouse: [
+        { farm: "Chepsito", greenhouse: "Chepsito GH 19 - KR", value: 1200, items: [{ item_code: "F1", item_name: "Calcium Nitrate", value: 1200, qty: 25, uom: "Kg" }] },
+      ],
+    });
+    render(<Finance />);
+    await waitFor(() => expect(screen.getByText("Foliars by greenhouse")).toBeInTheDocument());
+    expect(screen.getByText("Chepsito GH 19 - KR")).toBeInTheDocument();
+    expect(screen.getByText("Calcium Nitrate")).toBeInTheDocument();
+    // by material request first
+    expect(screen.getByText("MAT-MR-2026-00042")).toBeInTheDocument();
+    expect(screen.getByText("Jane Req")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "By who issued" }));
+    await waitFor(() => expect(screen.getByText("Kim Keeper")).toBeInTheDocument());
+  });
+
   it("lists the products with no targets as an actionable backlog", async () => {
     render(<Finance />);
     await waitFor(() =>
@@ -163,5 +202,48 @@ describe("Finance page", () => {
     await waitFor(() => expect(screen.getAllByText(/122,016/).length).toBeGreaterThan(0));
     expect(screen.getByText(/112,016/)).toBeInTheDocument();
     expect(screen.getByText(/10,000/)).toBeInTheDocument();
+  });
+
+  it("has a Chemicals tab that shows the product x greenhouse matrix", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    render(<Finance initialCrop="Rose" />);
+    await waitFor(() => expect(screen.getAllByText(/122,016/).length).toBeGreaterThan(0));
+    await user.click(screen.getByRole("tab", { name: "Chemicals" }));
+    expect(await screen.findByRole("table", { name: "Chemicals matrix" })).toBeInTheDocument();
+    expect(screen.getByText("Impulse")).toBeInTheDocument();
+    expect(matrixMock.mock.calls[0][2]).toMatchObject({ crop: "Rose" });
+  });
+
+  it("pages a long unattributed roll-up", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    const mrs = Array.from({ length: 40 }, (_, i) => ({
+      material_request: `MR-${String(i).padStart(3, "0")}`, requested_by: "Jane", value: 100 - i, stock_entries: 1,
+    }));
+    fetchMock.mockResolvedValueOnce({
+      ...REPORT,
+      unattributed_by_mr: mrs,
+      unattributed_by_issuer: [],
+    });
+    render(<Finance />);
+    await waitFor(() => expect(screen.getByText("MR-000")).toBeInTheDocument());
+    expect(screen.queryByText("MR-039")).not.toBeInTheDocument();
+    expect(screen.getByText(/1-15 of 40 requests/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Next/ }));
+    expect(screen.getByText("MR-015")).toBeInTheDocument();
+    expect(screen.queryByText("MR-000")).not.toBeInTheDocument();
+  });
+
+  it("clicking a request lists its transfers, newest first, from the server", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    fetchMock.mockResolvedValueOnce({
+      ...REPORT,
+      unattributed_by_mr: [{ material_request: "MR-42", requested_by: "Jane", value: 20, stock_entries: 2 }],
+      unattributed_by_issuer: [],
+    });
+    render(<Finance />);
+    await user.click(await screen.findByText("MR-42"));
+    expect(await screen.findByRole("table", { name: "Unaccounted transfers" })).toBeInTheDocument();
+    expect(await screen.findByText("SE-0")).toBeInTheDocument();
+    expect(transfersMock.mock.calls.at(-1)![2]).toMatchObject({ materialRequest: "MR-42", page: 1 });
   });
 });

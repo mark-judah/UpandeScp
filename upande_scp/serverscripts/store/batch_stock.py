@@ -185,7 +185,7 @@ def zero_valued_stock(limit: int = 500) -> list:
     return out[:limit]
 
 
-def available_in_store(pairs: list) -> dict:
+def available_in_store(pairs: list, lock: bool = False) -> dict:
     """`{(item_code, warehouse): [batch rows]}` for every pair on the transfer.
 
     Stock here is held as Serial and Batch Bundles — 76,358 ledger entries
@@ -224,7 +224,7 @@ def available_in_store(pairs: list) -> dict:
           AND  sbe.warehouse IN %(houses)s
         GROUP  BY sle.item_code, sbe.warehouse, sbe.batch_no, bt.expiry_date
         HAVING SUM(sbe.qty) > 0
-        """,
+        """ + (" LOCK IN SHARE MODE" if lock else ""),
         {"items": items, "houses": houses},
         as_dict=True,
     )

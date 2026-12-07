@@ -39,8 +39,9 @@ import frappe
 
 #: Roles that see everything regardless of their Employee. Deliberately short:
 #: `SCP General Manager` is NOT here — a general manager belongs to a company like
-#: anyone else, which is why Peter Kamuren (Karen Roses) sees only roses.
-BYPASS_ROLES = ("Administrator", "System Manager")
+#: anyone else, which is why Peter Kamuren (Karen Roses) sees only roses. `SCP CEO` is: the
+#: group's CEO sees every farm and its scouting, whatever company they sit in.
+BYPASS_ROLES = ("Administrator", "System Manager", "SCP CEO")
 
 _CACHE_KEY = "_scp_crop_scope"
 

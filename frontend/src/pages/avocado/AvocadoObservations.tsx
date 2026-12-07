@@ -3,34 +3,36 @@ import { AvocadoTreeMap } from "./AvocadoTreeMap";
 import type { AvocadoView } from "./tree-map-types";
 import { deriveObservationRoster } from "./derive-observations";
 import {
-  SCALE_COLORS, SCALE_LABELS, UNSCOUTED_TONE, deriveMultiColors, deriveSingleColors, obsId, peakOf, scaleCuts, type Obs,
+  SCALE_COLORS, SCALE_LABELS, UNSCOUTED_TONE, deriveMultiColors, deriveMultiPaint, deriveSingleColors, deriveSinglePaint, obsId, peakOf, scaleCuts, type Obs,
 } from "./pest-colour";
-import { ObservationPicker } from "./ObservationPicker";
+import { ObservationMultiPicker } from "@/components/ObservationMultiPicker";
 import { useObservationColors, type ObsKind } from "@/lib/observation-colors";
 import { observationOptions } from "@/lib/pest-heat";
 import { takeHotSpotFocus } from "@/lib/hot-spot-focus";
 import { getThresholds } from "@/lib/thresholds-api";
 import { thresholdMapFromBundle, type MeasuredBand } from "@/lib/threshold-measure";
-import { HEADER_PILL } from "@/components/header-controls";
 import { ClearFiltersPill } from "@/components/ClearFiltersPill";
+import { SPREAD_RADIUS_M } from "./hexa-3d";
 import { MapControlPanel } from "@/components/maps/MapControlPanel";
 import { RowsSkeleton } from "@/components/Loading";
 import { fetchRoundPerHa, perHaLabel, type PerHaSummary, type RoundPerHa } from "@/lib/cumulative-api";
 
-type KindFilter = "all" | ObsKind;
+const parseKey = (key: string): Obs => {
+  const i = key.indexOf("|");
+  return { kind: key.slice(0, i) as ObsKind, name: key.slice(i + 1) };
+};
 
-/**
- * Open-field Observations: orchard trees, pivot hexagons and visit points.
- * No pick: every unit in the colour of its dominant pest / disease, intensity by level.
- * One pest or disease picked: units run green / amber / red by that observation's thresholds.
- */
-export function AvocadoObservations({ crop }: { crop?: string } = {}) {
-  const cropName = crop || "Avocado";
-  const [kind, setKind] = useState<KindFilter>("all");
-  /** Picked observation = single mode (green -> red). None = every pest in its own colour. */
+/** Block-grown crops' observations map (avocado orchards, coffee's Hexa -> Triad blocks, pivot
+ *  hexagons and visit points): the Scouting map's layout and controls, coloured by what was found. */
+export function AvocadoObservations({ crop = "Avocado" }: { crop?: string } = {}) {
   // Arriving from a hot spot's "Show on map": its observation is picked and its block focused.
   const [focus] = useState(() => takeHotSpotFocus());
-  const [picked, setPicked] = useState<Obs | null>(focus ? { kind: focus.kind, name: focus.observation } : null);
+  /** The pests / diseases shown (`kind|name`); null = all of them. Exactly one = that observation
+   *  from low to high (green -> red); several or all = each unit in the colour of its dominant one. */
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(
+    focus ? new Set([obsId({ kind: focus.kind, name: focus.observation })]) : null,
+  );
+  const picked = useMemo<Obs | null>(() => (selected && selected.size === 1 ? parseKey([...selected][0]) : null), [selected]);
   const { pest: pestColor, disease: diseaseColor } = useObservationColors();
   // Cumulative per hectare over the current scouting round: the figure a block is
   // judged on (the unit counts below are only the sample). Crops not scouted by
@@ -39,13 +41,13 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
   useEffect(() => {
     let live = true;
     setRound(null);
-    fetchRoundPerHa(cropName)
+    fetchRoundPerHa(crop)
       .then((r) => live && setRound(r))
       .catch(() => live && setRound(null));
     return () => {
       live = false;
     };
-  }, [cropName]);
+  }, [crop]);
   const perHa = useMemo(() => {
     const m = new Map<string, PerHaSummary>();
     for (const row of round?.summary ?? []) m.set(`${row.kind}|${row.observation}`, row);
@@ -55,65 +57,61 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
 
   useEffect(() => {
     let off = false;
-    getThresholds(cropName)
+    getThresholds(crop)
       .then((b) => !off && setBands(thresholdMapFromBundle(b)))
       .catch(() => {});
     return () => {
       off = true;
     };
-  }, [cropName]);
+  }, [crop]);
 
   const view = useMemo<AvocadoView>(() => {
     const colorOf = (o: Obs) => (o.kind === "disease" ? diseaseColor(o.name) : pestColor(o.name));
     const bandOf = (o: Obs) => bands.get(`${o.kind}::${o.name}::`) ?? null;
-    const pick = (o: Obs) => setPicked((p) => (p && obsId(p) === obsId(o) ? null : o));
+    const include = selected ? (id: string) => selected.has(id) : undefined;
+    // click a row: show only that one; click it again: back to all
+    const pick = (o: Obs) => setSelected((p) => (p && p.size === 1 && p.has(obsId(o)) ? null : new Set([obsId(o)])));
     return {
       title: "Observations",
       // Open-field observations are read from above: always 2D.
       flat: true,
-      subtitle: picked
-        ? `${picked.name} from low to high`
-        : "Each unit in the colour of its dominant pest / disease",
+      // no eyebrow line, as on the Scouting map: the legend panels say what the colours mean
+      subtitle: "",
       deriveColors: (data) =>
-        picked
-          ? deriveSingleColors(data, picked, bandOf(picked))
-          : deriveMultiColors(data, (o) => (kind === "all" || kind === o.kind ? colorOf(o) : UNSCOUTED_TONE)),
+        picked ? deriveSingleColors(data, picked, bandOf(picked)) : deriveMultiColors(data, colorOf, include),
+      // Hexa farms: every scouted triad in the colour of what was found there, and the triads around
+      // it in a lighter shade of the same (the more severe wins where two overlap). No scout walk
+      // strings: colour here means a finding, and a line per scout only adds noise.
+      triadPaint: {
+        derive: (data) => (picked ? deriveSinglePaint(data, picked, bandOf(picked)) : deriveMultiPaint(data, colorOf, include)),
+        neutral: picked ? SCALE_COLORS[0] : UNSCOUTED_TONE,
+        spreadM: SPREAD_RADIUS_M,
+      },
+      showStrings: false,
       patchObservation: picked,
+      findingFilter: (o) => !selected || selected.has(obsId(o)),
       focusBlock: focus?.block ?? null,
-      headerControls: (
-        <>
-          <div className={`${HEADER_PILL} gap-0 overflow-hidden !p-0`}>
-            {(["all", "pest", "disease"] as KindFilter[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={kind === k}
-                onClick={() => {
-                  setKind(k);
-                  setPicked((p) => (p && k !== "all" && p.kind !== k ? null : p));
-                }}
-                className={`px-3 py-1 text-xs ${kind === k ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-              >
-                {k === "all" ? "All" : k === "pest" ? "Pests" : "Diseases"}
-              </button>
-            ))}
-          </div>
-          <ClearFiltersPill active={!!picked} onClear={() => setPicked(null)} label="Show all" />
-        </>
-      ),
-      panelTitle: kind === "pest" ? "Pests" : kind === "disease" ? "Diseases" : "Pests and diseases",
+      headerControlsFor: (data) => {
+        const options = observationOptions(data?.entries || []);
+        const value = new Set(selected ?? options.map(obsId));
+        return (
+          <>
+            <ObservationMultiPicker
+              options={options}
+              value={value}
+              onChange={(next) => setSelected(options.length && options.every((o) => next.has(obsId(o))) ? null : next)}
+            />
+            <ClearFiltersPill active={!!selected} onClear={() => setSelected(null)} label="Clear filters" />
+          </>
+        );
+      },
+      panelTitle: "Pests and diseases",
       renderPanel: (data, loading) => {
         const rows = (["pest", "disease"] as ObsKind[])
-          .filter((k) => kind === "all" || kind === k)
           .flatMap((k) => deriveObservationRoster(data, k).map((r) => ({ ...r, kind: k })))
           .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-        const opts = observationOptions(data?.entries || []).filter((o) => kind === "all" || o.kind === kind);
-        const value = picked ? opts.find((o) => obsId(o) === obsId(picked)) ?? { ...picked, count: 0 } : null;
         return (
           <div className="space-y-0.5">
-            <div className="pb-1">
-              <ObservationPicker options={opts} value={value} onChange={(o) => setPicked({ kind: o.kind, name: o.name })} />
-            </div>
             {round ? (
               <div className="px-2 pb-1 text-[0.65rem] text-muted-foreground">Per hectare, round {round.round.label}</div>
             ) : null}
@@ -121,6 +119,7 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
               <RowsSkeleton rows={6} />
             ) : rows.length ? (
               rows.map((o) => {
+                const inSel = !selected || selected.has(obsId(o));
                 const on = !!picked && obsId(picked) === obsId(o);
                 const ph = perHa.get(obsId(o));
                 return (
@@ -128,15 +127,13 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
                     key={obsId(o)}
                     type="button"
                     aria-pressed={on}
-                    title={on ? "Back to all colours" : `Show only ${o.name}, low to high`}
+                    title={on ? "Back to all" : `Show only ${o.name}, low to high`}
                     onClick={() => pick(o)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted ${on ? "bg-muted font-medium" : ""}`}
+                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted ${on ? "bg-muted ring-1 ring-foreground/20" : ""} ${inSel ? "" : "opacity-45"}`}
                   >
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ background: colorOf(o) }} aria-hidden />
                     <span className="flex-1 truncate" title={o.name}>{o.name}</span>
-                    {kind === "all" ? (
-                      <span className="text-[0.6rem] uppercase tracking-wide text-muted-foreground">{o.kind}</span>
-                    ) : null}
+                    <span className="text-[0.6rem] uppercase tracking-wide text-muted-foreground">{o.kind}</span>
                     {ph?.per_ha != null ? (
                       <span className="tabular-nums text-muted-foreground" title="Cumulative this round, per hectare">{perHaLabel(ph.per_ha)}</span>
                     ) : null}
@@ -152,12 +149,13 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
       },
       renderLegend: (data, loading) => {
         if (loading) return null;
+        const onTriads = !!data?.entries.some((e) => e.triad && !e.tree);
         if (!picked) {
-          // Overview: one swatch per pest / disease that actually shows on the map.
+          // Overview: one swatch per pest / disease shown on the map (the selection's).
           const seen = (["pest", "disease"] as ObsKind[])
-            .filter((k) => kind === "all" || kind === k)
-            .flatMap((k) => deriveObservationRoster(data, k).map((r) => ({ kind: k, name: r.name })));
-          if (!seen.length) return null;
+            .flatMap((k) => deriveObservationRoster(data, k).map((r) => ({ kind: k, name: r.name })))
+            .filter((o) => !selected || selected.has(obsId(o)));
+          if (!seen.length && !onTriads) return null;
           return (
             <MapControlPanel title="Dominant pest / disease">
               <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
@@ -167,7 +165,11 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
                     <span className="flex-1 truncate" title={o.name}>{o.name}</span>
                   </div>
                 ))}
-                <div className="text-[0.65rem] text-muted-foreground">Deeper colour = more of it on that unit</div>
+                <div className="text-[0.65rem] text-muted-foreground">
+                  {onTriads
+                    ? "The triad stood on takes the colour of its main pest or disease; the triads around it, a lighter shade of it."
+                    : "Deeper colour = more of it on that unit"}
+                </div>
               </div>
             </MapControlPanel>
           );
@@ -186,14 +188,15 @@ export function AvocadoObservations({ crop }: { crop?: string } = {}) {
                 </div>
               ))}
               <div className="text-[0.65rem] text-muted-foreground">
-                {cuts.fromThreshold ? "Counts per unit, from this pest's thresholds" : "Counts per unit, thirds of the highest unit"}
+                {`Counts per ${onTriads ? "triad" : "unit"}, ${cuts.fromThreshold ? "from this pest's thresholds" : `thirds of the highest ${onTriads ? "triad" : "unit"}`}`}
+                {onTriads ? ". The triads around it show a lighter shade; the higher level wins where two overlap." : ""}
               </div>
             </div>
           </MapControlPanel>
         );
       },
     };
-  }, [kind, picked, bands, perHa, round, pestColor, diseaseColor, focus]);
+  }, [selected, picked, bands, perHa, round, pestColor, diseaseColor, focus]);
 
-  return <AvocadoTreeMap view={view} crop={crop} />;
+  return <AvocadoTreeMap key={crop} view={view} crop={crop} />;
 }

@@ -48,6 +48,9 @@ const Observations = lazy(() =>
 const TrapsMap = lazy(() =>
   import("@/pages/TrapsMap").then((m) => ({ default: m.TrapsMap })),
 );
+const Confirmations = lazy(() =>
+  import("@/pages/Confirmations").then((m) => ({ default: m.Confirmations })),
+);
 const Gallery = lazy(() =>
   import("@/pages/Gallery").then((m) => ({ default: m.Gallery })),
 );
@@ -80,9 +83,9 @@ const AvocadoHeatMap = lazy(() =>
     default: m.AvocadoHeatMap,
   })),
 );
-const CoffeeTriadMap = lazy(() =>
-  import("@/pages/coffee/CoffeeTriadMap").then((m) => ({
-    default: m.CoffeeTriadMap,
+const BlockHeatMap = lazy(() =>
+  import("@/pages/heat/BlockHeatMap").then((m) => ({
+    default: m.BlockHeatMap,
   })),
 );
 const Varieties = lazy(() =>
@@ -165,8 +168,14 @@ const Supervisors = lazy(() =>
 const Scouts = lazy(() =>
   import("@/pages/Scouts").then((m) => ({ default: m.Scouts })),
 );
+const Chemicals = lazy(() =>
+  import("@/pages/Chemicals").then((m) => ({ default: m.Chemicals })),
+);
 const Biologicals = lazy(() =>
   import("@/pages/Biologicals").then((m) => ({ default: m.Biologicals })),
+);
+const BiologicalApplicators = lazy(() =>
+  import("@/pages/BiologicalApplicators").then((m) => ({ default: m.BiologicalApplicators })),
 );
 const DewPoint = lazy(() =>
   import("@/pages/DewPoint").then((m) => ({ default: m.DewPoint })),
@@ -199,7 +208,7 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/avocado/AvocadoObservations"),
   () => import("@/pages/avocado/AvocadoTraps"),
   () => import("@/pages/avocado/AvocadoHeatMap"),
-  () => import("@/pages/coffee/CoffeeTriadMap"),
+  () => import("@/pages/heat/BlockHeatMap"),
   () => import("@/pages/Spraying"),
   () => import("@/pages/Varieties"),
   () => import("@/pages/Reports"),
@@ -226,7 +235,9 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/Supervisors"),
   () => import("@/pages/Coverage"),
   () => import("@/pages/DewPoint"),
+  () => import("@/pages/Chemicals"),
   () => import("@/pages/Biologicals"),
+  () => import("@/pages/BiologicalApplicators"),
   // Last: only IT staff ever open it.
   () => import("@/pages/ITMonitor"),
 ];
@@ -288,28 +299,34 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return !blockGrown ? (
         <Observations initialCrop={cropName} />
       ) : (
-        <AvocadoObservations crop={cropName} />
+        <AvocadoObservations key={cropName} crop={cropName} />
       );
     case "traps":
       return !blockGrown ? (
         <TrapsMap initialCrop={cropName} crops={groupCrops} />
       ) : (
-        <AvocadoTraps crop={cropName} crops={groupCrops} />
+        <AvocadoTraps key={groupCrops?.join(",") ?? cropName} crop={cropName} crops={groupCrops} />
       );
     case "heatmaps":
+      // Block-grown crops: the farm's blocks by pressure, then one block as a terrain.
       return !blockGrown ? (
         <Heatmaps initialCrop={cropName} />
       ) : (
-        <AvocadoHeatMap initialCrop={cropName} />
+        <BlockHeatMap key={cropName} initialCrop={cropName} />
       );
     case "gallery":
       return <Gallery initialCrop={cropName} />;
+    case "confirmations":
+      return <Confirmations />;
     case "scouting-map":
       // The coffee triad map is a bespoke tessellation, not a station kind.
       return !blockGrown ? (
         <RoseScouting />
       ) : crop === "coffee" ? (
-        <CoffeeTriadMap />
+        // Endebess blocks are surveyed into Hexa -> Triad (5 m): the block-grown
+        // scouting map draws them from field_geo. The AOI tessellation harness
+        // (CoffeeTriadMap) stays in the tree, unrouted.
+        <AvocadoScouting crop="Coffee" />
       ) : (
         <AvocadoScouting crop={cropName} />
       );
@@ -346,11 +363,11 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
         <AvocadoHeatMap initialCrop={cropName} />
       );
     case "chemical-dashboard":
-      return <ChemicalDashboard />;
+      return <ChemicalDashboard key={cropName} initialCrop={cropName} />;
     case "spray-plan-transfers":
-      return <SprayPlanTransfers />;
+      return <SprayPlanTransfers key={cropName} initialCrop={cropName} />;
     case "labels":
-      return <Labels />;
+      return <Labels key={cropName} initialCrop={cropName} />;
     case "creator-stock":
       return <CreatorStock />;
     case "chemical-progress":
@@ -361,6 +378,8 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return <Procurement initialCrop={cropName} />;
     case "postponements":
       return <Postponements />;
+    case "chemicals":
+      return <Chemicals initialCrop={cropName} />;
     case "biologicals":
       return <Biologicals initialCrop={cropName} />;
     case "reentry":
@@ -377,6 +396,8 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return <Sprayers initialCrop={cropName} />;
     case "scouts":
       return <Scouts initialCrop={cropName} />;
+    case "biological-applicators":
+      return <BiologicalApplicators initialCrop={cropName} />;
     case "supervisors":
       return <Supervisors initialCrop={cropName} />;
     // Scouting ▸ Dew point: greenhouse sensors, condensation (downy mildew) risk.

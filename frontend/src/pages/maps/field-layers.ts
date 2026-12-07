@@ -10,6 +10,8 @@
  * block, never by rebuilding geometry).
  */
 import type maplibregl from "maplibre-gl";
+import { isOnImagery } from "./basemaps";
+import { MAP_DARK, mapIsDark } from "@/lib/map-theme";
 import type { GeoJsonFC } from "@/lib/scouting-api";
 import type { ScoutingEntry } from "@/lib/scouting-types";
 import { POINT_PREFIX, entryPoint, unitKey } from "@/lib/unit-key";
@@ -21,8 +23,39 @@ export const BIG_TRI_ZOOM = 17.5;
 export const TRI_LINE_ZOOM = 18;
 export const HEXA_LINE_ZOOM = 16.5;
 export const POINT_ZOOM = 14;
-/** The unscouted triangle tone. */
-export const UNSCOUTED_TRI = "#d8d3c4";
+/** The same unscouted tone the trees and the legend use (pest-colour UNSCOUTED_TONE). */
+export const UNSCOUTED_TRI = "#7c8b6a";
+/** The lattice ground, clay look: a warm near-white, nearly opaque — the scene is high-key and
+ *  the terrain's light and shadow (FieldLatticeLayer) carry the depth, not the colour. */
+export const CLAY_GROUND = "#f2efe8";
+export const CLAY_GROUND_OPACITY = 0.92;
+/** Lattice outlines: a light warm grey, faint (matches FieldLatticeLayer's LINE_RGB and alphas). */
+export const LINE_GREY = "#a39d90";
+export const TRI_LINE_OPACITY = 0.14;
+export const HEXA_LINE_OPACITY = 0.22;
+/** Over satellite imagery every outline is white, and stronger, so it reads against the photo. */
+export const OUTLINE_ON_IMAGERY = "#ffffff";
+const IMAGERY_BOOST = 3.2;
+/** Block boundary (AvocadoTreeMap's "blocks-line"): ink on the map, white on imagery. */
+export const BLOCK_LINE = { color: "#2a2a26", opacity: 0.4, imageryOpacity: 0.9 } as const;
+
+/** The unscouted triangle ground for the current theme. */
+export function groundColor(): string {
+  return mapIsDark() ? MAP_DARK.unscouted : CLAY_GROUND;
+}
+
+/** Outline colour for the map's current ground. */
+export function outlineColor(map: maplibregl.Map): string {
+  if (isOnImagery(map)) return OUTLINE_ON_IMAGERY;
+  return mapIsDark() ? MAP_DARK.line : LINE_GREY;
+}
+/** A light line on a dark ground reads a little stronger than ink on paper does. */
+const DARK_LINE_BOOST = 1.7;
+/** Outline opacity for the map's current ground (``base`` is the plain-map value). */
+export function outlineOpacity(map: maplibregl.Map, base: number): number {
+  if (isOnImagery(map)) return Math.min(1, base * IMAGERY_BOOST);
+  return mapIsDark() ? Math.min(1, base * DARK_LINE_BOOST) : base;
+}
 
 export const FG_LAYERS = ["fg-tri-fill", "fg-tri-line", "fg-hexa-line", "fg-pts", "blocks-heat", "blocks-heat-tri"] as const;
 
@@ -95,7 +128,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         source: "fg-tri",
         minzoom: TRI_ZOOM - FADE_DZ,
         paint: {
-          "fill-color": ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never,
+          "fill-color": ["coalesce", ["feature-state", "c"], groundColor()] as never,
           "fill-opacity": triFillOpacity(TRI_ZOOM) as never,
         },
       },
@@ -107,7 +140,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         type: "line",
         source: "fg-tri",
         minzoom: TRI_LINE_ZOOM - FADE_DZ,
-        paint: { "line-color": "#2a2a26", "line-width": 0.5, "line-opacity": fadeIn(TRI_LINE_ZOOM, 0.35) as never },
+        paint: { "line-color": outlineColor(map), "line-width": 0.5, "line-blur": 0.4, "line-opacity": fadeIn(TRI_LINE_ZOOM, outlineOpacity(map, TRI_LINE_OPACITY)) as never },
       },
       before,
     );
@@ -120,7 +153,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         type: "line",
         source: "fg-hexa",
         minzoom: HEXA_LINE_ZOOM - FADE_DZ,
-        paint: { "line-color": "#2a2a26", "line-width": 1, "line-opacity": fadeIn(HEXA_LINE_ZOOM, 0.55) as never },
+        paint: { "line-color": outlineColor(map), "line-width": 0.8, "line-blur": 0.4, "line-opacity": fadeIn(HEXA_LINE_ZOOM, outlineOpacity(map, HEXA_LINE_OPACITY)) as never },
       },
       before,
     );
@@ -137,7 +170,7 @@ export function addFieldLayers(map: maplibregl.Map, tri: { fc: unknown }, hexaLi
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 1.8, 17, 4, 20, 8] as never,
         "circle-opacity": 0.78,
         "circle-stroke-width": 0.5,
-        "circle-stroke-color": "#ffffff",
+        "circle-stroke-color": mapIsDark() ? MAP_DARK.land : "#ffffff",
       },
     });
   }
@@ -196,6 +229,43 @@ export function setFieldVisibility(map: maplibregl.Map, v: { tri: boolean; hexa:
   set("fg-tri-fill", v.tri);
   set("fg-tri-line", v.tri);
   set("fg-hexa-line", v.hexa);
+  set(CLUSTER_LINE_LAYER, v.hexa);
+}
+
+/** The cluster grid (hexa-clusters, the level above the Hexa) outlines the farm zoomed out: in from
+ *  CLUSTER_LINE_FROM, out again as the Hexa outline comes in (HEXA_LINE_ZOOM − FADE_DZ → HEXA_LINE_ZOOM). */
+export const CLUSTER_LINE_LAYER = "fg-cluster-line";
+export const CLUSTER_LINE_FROM = 14;
+export const CLUSTER_LINE_OPACITY = 0.26;
+
+export function clusterLineOpacity(to: number = CLUSTER_LINE_OPACITY) {
+  return [
+    "interpolate", ["linear"], ["zoom"],
+    CLUSTER_LINE_FROM - FADE_DZ, 0,
+    CLUSTER_LINE_FROM, to,
+    HEXA_LINE_ZOOM - FADE_DZ, to,
+    HEXA_LINE_ZOOM, 0,
+  ];
+}
+
+/** Show the cluster grid (replacing any before); under the Hexa outline, above the ground. */
+export function setClusterOutlines(map: maplibregl.Map, fc: unknown, visible = true): void {
+  const src = map.getSource("fg-cluster") as maplibregl.GeoJSONSource | undefined;
+  if (src) src.setData(fc as never);
+  else map.addSource("fg-cluster", { type: "geojson", data: fc as never, tolerance: 0 } as never);
+  if (!map.getLayer(CLUSTER_LINE_LAYER))
+    map.addLayer(
+      {
+        id: CLUSTER_LINE_LAYER,
+        type: "line",
+        source: "fg-cluster",
+        minzoom: CLUSTER_LINE_FROM - FADE_DZ,
+        maxzoom: HEXA_LINE_ZOOM,
+        layout: { visibility: visible ? "visible" : "none" },
+        paint: { "line-color": outlineColor(map), "line-width": 1, "line-blur": 0.4, "line-opacity": clusterLineOpacity(outlineOpacity(map, CLUSTER_LINE_OPACITY)) as never },
+      },
+      map.getLayer("fg-hexa-line") ? "fg-hexa-line" : undefined,
+    );
 }
 
 /** Layers fade in over the half zoom before their threshold instead of popping in at it. */
@@ -207,7 +277,8 @@ export function fadeIn(z: number, to: number) {
 }
 
 /** Visited triangles strong, unscouted faint, both ramping in over the fade. */
-export function triFillOpacity(triZoom: number, unscouted = 0.28) {
+/** ``unscouted``: the unscouted triangles' opacity (the clay ground by default; a page can fade it). */
+export function triFillOpacity(triZoom: number, unscouted: number = CLAY_GROUND_OPACITY) {
   const visited = ["to-boolean", ["feature-state", "c"]];
   return ["interpolate", ["linear"], ["zoom"], triZoom - FADE_DZ, 0, triZoom, ["case", visited, 0.88, unscouted]];
 }
@@ -217,7 +288,7 @@ function heatTriOpacity(triZoom: number) {
 }
 
 /** Move where the triangles start (15.5 for a small farm, BIG_TRI_ZOOM for a big one). */
-export function setFieldTriZoom(map: maplibregl.Map, triZoom: number, unscouted = 0.28): void {
+export function setFieldTriZoom(map: maplibregl.Map, triZoom: number, unscouted: number = CLAY_GROUND_OPACITY): void {
   const lineZoom = Math.max(TRI_LINE_ZOOM, triZoom);
   if (map.getLayer("fg-tri-fill")) {
     map.setLayerZoomRange("fg-tri-fill", triZoom - FADE_DZ, 24);
@@ -225,7 +296,7 @@ export function setFieldTriZoom(map: maplibregl.Map, triZoom: number, unscouted 
   }
   if (map.getLayer("fg-tri-line")) {
     map.setLayerZoomRange("fg-tri-line", lineZoom - FADE_DZ, 24);
-    map.setPaintProperty("fg-tri-line", "line-opacity", fadeIn(lineZoom, 0.35) as never);
+    map.setPaintProperty("fg-tri-line", "line-opacity", fadeIn(lineZoom, outlineOpacity(map, TRI_LINE_OPACITY)) as never);
   }
   if (map.getLayer("blocks-heat-tri")) map.setPaintProperty("blocks-heat-tri", "fill-opacity", heatTriOpacity(triZoom) as never);
 }
@@ -279,7 +350,7 @@ export function chunkLayerIds(map: maplibregl.Map): { fill: string[]; line: stri
  * from chunkGeojsonText) as its own source with its three layers, under the block outline. The
  * source is never re-set: a loaded chunk stays tiled, and zooming or panning fetches nothing.
  */
-export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, triZoom: number, visible: { tri: boolean; hexa: boolean }, unscouted = 0.28): string {
+export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, triZoom: number, visible: { tri: boolean; hexa: boolean }, unscouted: number = CLAY_GROUND_OPACITY): string {
   const id = `${CHUNK_PREFIX}${key}`;
   if (map.getSource(id)) return id;
   // maxzoom 18: tiles cut at 18 are exact to ~2 cm and overzoom to 19-20, so no deeper tiling;
@@ -299,7 +370,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       minzoom: triZoom - FADE_DZ,
       layout: vis(visible.tri),
       paint: {
-        "fill-color": ["coalesce", ["feature-state", "c"], UNSCOUTED_TRI] as never,
+        "fill-color": ["coalesce", ["feature-state", "c"], groundColor()] as never,
         "fill-opacity": triFillOpacity(triZoom, unscouted) as never,
       },
     },
@@ -313,7 +384,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       filter: isTri,
       minzoom: lineZoom - FADE_DZ,
       layout: vis(visible.tri),
-      paint: { "line-color": "#2a2a26", "line-width": 0.5, "line-opacity": fadeIn(lineZoom, 0.35) as never },
+      paint: { "line-color": outlineColor(map), "line-width": 0.5, "line-blur": 0.4, "line-opacity": fadeIn(lineZoom, outlineOpacity(map, TRI_LINE_OPACITY)) as never },
     },
     before,
   );
@@ -325,7 +396,7 @@ export function addFieldChunk(map: maplibregl.Map, key: string, data: unknown, t
       filter: isHexa,
       minzoom: HEXA_LINE_ZOOM - FADE_DZ,
       layout: vis(visible.hexa),
-      paint: { "line-color": "#2a2a26", "line-width": 1, "line-opacity": fadeIn(HEXA_LINE_ZOOM, 0.55) as never },
+      paint: { "line-color": outlineColor(map), "line-width": 0.8, "line-blur": 0.4, "line-opacity": fadeIn(HEXA_LINE_ZOOM, outlineOpacity(map, HEXA_LINE_OPACITY)) as never },
     },
     before,
   );
@@ -343,6 +414,14 @@ export function setChunkVisibility(map: maplibregl.Map, v: { tri: boolean; hexa:
   const { fill, line, hexa } = chunkLayerIds(map);
   for (const id of [...fill, ...line]) map.setLayoutProperty(id, "visibility", v.tri ? "visible" : "none");
   for (const id of hexa) map.setLayoutProperty(id, "visibility", v.hexa ? "visible" : "none");
+}
+
+/** Focus (./focus): edge-piece triangles only on the blocks named (``null`` = every block). */
+export function setChunkFocus(map: maplibregl.Map, blocks: string[] | null): void {
+  const isTri = ["!", ["has", "k"]];
+  const filter = (blocks ? ["all", isTri, ["in", ["get", "b"], ["literal", blocks]]] : isTri) as never;
+  const { fill, line } = chunkLayerIds(map);
+  for (const id of [...fill, ...line]) map.setFilter(id, filter);
 }
 
 /** Where a triad is drawn: a GPU instance of the lattice layer, or a feature of an edge-piece
@@ -371,4 +450,64 @@ export function paintLatticeColors(
   };
   for (const k of clear) apply(k, null);
   for (const [k, c] of set) apply(k, c);
+}
+
+/** Colours that are not outlines but follow the theme: the unscouted triangle ground, the point
+ *  strokes, the block wash. Part of ``paintOutlines`` so one call keeps the whole map consistent. */
+export function groundPaint(map: maplibregl.Map): void {
+  const dark = mapIsDark();
+  const ground = groundColor();
+  const fills = ["fg-tri-fill", ...chunkLayerIds(map).fill];
+  for (const id of fills) if (map.getLayer(id)) map.setPaintProperty(id, "fill-color", ["coalesce", ["feature-state", "c"], ground] as never);
+  if (map.getLayer("fg-pts")) map.setPaintProperty("fg-pts", "circle-stroke-color", dark ? MAP_DARK.land : "#ffffff");
+}
+
+/** True when the ground under the data is dark: dark theme, and not photographic imagery (which keeps its light-map labels). */
+export function onDarkGround(map: maplibregl.Map): boolean {
+  return mapIsDark() && !isOnImagery(map);
+}
+
+/** Ink that sits on the ground: block wash and names, tank dots, station dots / numbers. */
+export function inkPaint(map: maplibregl.Map): void {
+  const dark = onDarkGround(map);
+  const set = (id: string, prop: string, v: unknown) => map.getLayer(id) && map.setPaintProperty?.(id, prop, v as never);
+  set("blocks-fill", "fill-color", dark ? "#ffffff" : "#0a0a0a");
+  set("blocks-fill", "fill-opacity", dark ? 0.05 : 0.05);
+  set("blocks-labels", "text-color", dark ? MAP_DARK.ink : "#2a2a26");
+  set("blocks-labels", "text-halo-color", dark ? MAP_DARK.halo : "#f4f3ef");
+  set("tanks-circle", "circle-stroke-color", dark ? "#b9b6f0" : "#3D54B0");
+  // scouting stations: the open one is ringed in ink, the numbers sit in a halo of the ground
+  set("stations-open", "circle-stroke-color", dark ? "#f4f3ef" : "#0a0a0a");
+  set("stations-num", "text-color", dark ? MAP_DARK.ink : "#0a0a0a");
+  set("stations-num", "text-halo-color", dark ? MAP_DARK.halo : "#ffffff");
+  set("stations-dot", "circle-stroke-color", dark ? "#11110f" : "#ffffff");
+}
+
+/** Repaint every outline (triads, Hexa, cluster grid, block boundary) for the current ground:
+ *  grey / ink on the map, white over satellite imagery. Call after the basemap changes. */
+export function paintOutlines(map: maplibregl.Map): void {
+  if (!map.getStyle?.()) return;
+  const color = outlineColor(map);
+  const paint = (id: string, opacity: unknown, c = color) => {
+    if (!map.getLayer(id)) return;
+    map.setPaintProperty(id, "line-color", c);
+    map.setPaintProperty(id, "line-opacity", opacity as never);
+  };
+  const lineZoomOf = (id: string, fallback: number) => {
+    const min = (map.getLayer(id) as { minzoom?: number } | undefined)?.minzoom;
+    return typeof min === "number" ? min + FADE_DZ : fallback;
+  };
+  const tri = outlineOpacity(map, TRI_LINE_OPACITY);
+  const hexa = fadeIn(HEXA_LINE_ZOOM, outlineOpacity(map, HEXA_LINE_OPACITY));
+  paint("fg-tri-line", fadeIn(lineZoomOf("fg-tri-line", TRI_LINE_ZOOM), tri));
+  paint("fg-hexa-line", hexa);
+  const { line, hexa: hexaChunks } = chunkLayerIds(map);
+  for (const id of line) paint(id, fadeIn(lineZoomOf(id, TRI_LINE_ZOOM), tri));
+  for (const id of hexaChunks) paint(id, hexa);
+  paint(CLUSTER_LINE_LAYER, clusterLineOpacity(outlineOpacity(map, CLUSTER_LINE_OPACITY)));
+  const img = isOnImagery(map);
+  const dark = mapIsDark();
+  paint("blocks-line", img ? BLOCK_LINE.imageryOpacity : dark ? 0.55 : BLOCK_LINE.opacity, img ? OUTLINE_ON_IMAGERY : dark ? MAP_DARK.block : BLOCK_LINE.color);
+  groundPaint(map);
+  inkPaint(map);
 }

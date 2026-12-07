@@ -116,12 +116,13 @@ export function RangeHeader({
         />
       )}
 
+      {/* place, then the page's own filters, then the week LAST */}
+      {rightSlot}
+
       <WeekPicker
         value={{ from: value.from, to: value.to }}
         onChange={(r) => onChange({ ...value, from: r.from, to: r.to })}
       />
-
-      {rightSlot}
     </PageHeader>
   );
 }

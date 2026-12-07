@@ -47,10 +47,13 @@ function fmt(n: number): string {
 type ItemsState = PlannedItem[] | "loading" | "error" | undefined;
 
 export function PlannedChemicalsPanel({
+  crop,
   farm,
   fromDate,
   toDate,
 }: {
+  /** the route's crop: only its farms' plans */
+  crop?: string;
   farm?: string;
   fromDate?: string;
   toDate?: string;
@@ -66,6 +69,7 @@ export function PlannedChemicalsPanel({
     setLoading(true);
     setError(null);
     fetchPlannedTransfers({
+      crop: crop || undefined,
       farm: farm || undefined,
       from_date: fromDate || undefined,
       to_date: toDate || undefined,
@@ -79,7 +83,7 @@ export function PlannedChemicalsPanel({
       })
       .catch((e) => setError(errorText(e, "Failed to load planned chemicals")))
       .finally(() => setLoading(false));
-  }, [farm, fromDate, toDate]);
+  }, [crop, farm, fromDate, toDate]);
 
   useEffect(load, [load]);
 

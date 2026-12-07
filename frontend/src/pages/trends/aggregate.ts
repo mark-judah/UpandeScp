@@ -625,3 +625,17 @@ export function overlayPrevalence(
     return next;
   });
 }
+
+/** The words the Trends page uses for a crop's mapping pattern. The server names the scouting
+ *  unit ("zone" | "tree" | "triad"); the station above it is a greenhouse for zones and a block
+ *  for trees and triads. Before the payload arrives the neutral words stand. */
+export function placeWording(unitLabel?: string): {
+  station: string;
+  stations: string;
+  unit: string;
+  unitPlural: string;
+} {
+  const unit = (unitLabel || "").trim();
+  const station = unit === "zone" ? "greenhouse" : unit === "tree" || unit === "triad" ? "block" : "place";
+  return { station, stations: station + "s", unit: unit || "unit", unitPlural: (unit || "unit") + "s" };
+}

@@ -35,17 +35,26 @@ function obsOf(e: Entry): Array<Obs & { count: number }> {
   return out;
 }
 
-/** unit -> observation id -> summed value. */
-export function perUnitTotals(data: ProcessedData | null): Map<string, Map<string, number>> {
+/** What a unit on the map is keyed by here: the orchard tree, else the Hexa triad, else (a block
+ *  with an outline but no trees or hexagons yet) the visit point itself (lib/unit-key). */
+const unitOf = (e: Entry): string => unitKey(e);
+
+/** tree (or triad) -> observation id -> summed value. */
+export function perTreeTotals(
+  data: ProcessedData | null,
+  /** keep only these observations (`kind|name`); all when absent */
+  include?: (id: string) => boolean,
+): Map<string, Map<string, number>> {
   const m = new Map<string, Map<string, number>>();
   if (!data) return m;
   for (const e of data.entries) {
-    const unit = unitKey(e);
-    if (!unit) continue;
+    const u = unitOf(e);
+    if (!u) continue;
     for (const o of obsOf(e)) {
-      let t = m.get(unit);
-      if (!t) m.set(unit, (t = new Map()));
       const id = obsId(o);
+      if (include && !include(id)) continue;
+      let t = m.get(u);
+      if (!t) m.set(u, (t = new Map()));
       t.set(id, (t.get(id) || 0) + o.count);
     }
   }
@@ -75,8 +84,12 @@ export interface Dominant {
 
 /** tree -> its dominant observation, value and intensity (MIN..1). Ties go to
  *  the pest seen on more trees, then the name, so the pick is stable. */
-export function dominantPerUnit(data: ProcessedData | null): Map<string, Dominant> {
-  const totals = perUnitTotals(data);
+/** Unit-keyed names (a unit is a tree, a triad or a visit point). */
+export const perUnitTotals = (data: ProcessedData | null) => perTreeTotals(data);
+export const dominantPerUnit = (data: ProcessedData | null) => dominantPerTree(data);
+
+export function dominantPerTree(data: ProcessedData | null, include?: (id: string) => boolean): Map<string, Dominant> {
+  const totals = perTreeTotals(data, include);
   const peak = new Map<string, number>();
   const trees = new Map<string, number>();
   for (const t of totals.values())
@@ -103,17 +116,37 @@ export function dominantPerUnit(data: ProcessedData | null): Map<string, Dominan
   return out;
 }
 
+/** A unit's colour plus how severe it is (to settle overlaps: the higher rank wins). */
+export interface UnitPaint {
+  color: string;
+  rank: number;
+}
+
+/** Overview paint: dominant observation's colour, faded by intensity; rank = that intensity. */
+export function deriveMultiPaint(
+  data: ProcessedData | null,
+  colorOf: (o: Obs) => string,
+  /** only these observations compete for dominance (the pest / disease selection) */
+  include?: (id: string) => boolean,
+): Map<string, UnitPaint> {
+  const m = new Map<string, UnitPaint>();
+  for (const [tree, d] of dominantPerTree(data, include)) {
+    const [kind, ...rest] = d.id.split("|");
+    m.set(tree, {
+      color: mix(colorOf({ kind: kind as ObsKind, name: rest.join("|") }), UNSCOUTED_TONE, d.intensity),
+      rank: d.intensity,
+    });
+  }
+  return m;
+}
+
 /** Overview colours: dominant observation's colour, faded by intensity. */
 export function deriveMultiColors(
   data: ProcessedData | null,
   colorOf: (o: Obs) => string,
+  include?: (id: string) => boolean,
 ): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const [tree, d] of dominantPerUnit(data)) {
-    const [kind, ...rest] = d.id.split("|");
-    m.set(tree, mix(colorOf({ kind: kind as ObsKind, name: rest.join("|") }), UNSCOUTED_TONE, d.intensity));
-  }
-  return m;
+  return new Map([...deriveMultiPaint(data, colorOf, include)].map(([k, p]) => [k, p.color]));
 }
 
 export interface Cuts {
@@ -158,20 +191,32 @@ export function deriveSingleColors(
   o: Obs,
   band?: MeasuredBand | null,
 ): Map<string, string> {
-  const m = new Map<string, string>();
-  const totals = perUnitTotals(data);
+  return new Map([...deriveSinglePaint(data, o, band)].map(([k, p]) => [k, p.color]));
+}
+
+/** Single-observation paint; rank 0 = visited and clean, 1/2/3 = low / moderate / high. */
+export function deriveSinglePaint(
+  data: ProcessedData | null,
+  o: Obs,
+  band?: MeasuredBand | null,
+): Map<string, UnitPaint> {
+  const m = new Map<string, UnitPaint>();
+  const totals = perTreeTotals(data);
   const id = obsId(o);
   let peak = 0;
   for (const t of totals.values()) peak = Math.max(peak, t.get(id) || 0);
   const cuts = scaleCuts(peak, band);
   // Every visited tree gets a colour: clean trees sit at the green end.
   for (const e of data?.entries || []) {
-    const unit = unitKey(e);
-    if (unit) m.set(unit, SCALE_COLORS[0]);
+    const u = unitOf(e);
+    if (u) m.set(u, { color: SCALE_COLORS[0], rank: 0 });
   }
   for (const [tree, t] of totals) {
     const v = t.get(id);
-    if (v) m.set(tree, SCALE_COLORS[levelFor(v, cuts)]);
+    if (v) {
+      const lv = levelFor(v, cuts);
+      m.set(tree, { color: SCALE_COLORS[lv], rank: lv + 1 });
+    }
   }
   return m;
 }

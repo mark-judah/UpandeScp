@@ -11,6 +11,7 @@ is mostly a safety net — edits flush immediately.
 """
 
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.common.tank_mix import tank_mix_item_group
 
@@ -52,7 +53,8 @@ def _build_map_settings():
     Returns:
         {
           lat, lon, default_zoom: float — the global fallback view,
-          farms: { farm_name: { lat, lon, zoom } } — per-farm overrides
+          farms: { farm_name: { lat, lon, zoom, bounds? } } — per-farm views; ``bounds``
+            [west, south, east, north] of the farm's mapped blocks, when it has any
         }
     """
     doc = frappe.get_doc("Map Settings", "Map Settings")
@@ -70,9 +72,12 @@ def _build_map_settings():
         }
     # A farm with no row here starts at the middle of its mapped blocks, so a map never
     # opens on a hard-coded place far from the farm (an empty Map Settings is the norm).
-    for farm, centre in _farm_block_centres().items():
+    # Every farm with mapped blocks also carries their bounds, so a block map can open framed on
+    # the farm instead of flying in from elsewhere.
+    for farm, b in _farm_block_bounds().items():
         if farm not in farms:
-            farms[farm] = {"lat": centre[1], "lon": centre[0], "zoom": float(doc.default_zoom or 15)}
+            farms[farm] = {"lat": (b[1] + b[3]) / 2, "lon": (b[0] + b[2]) / 2, "zoom": float(doc.default_zoom or 15)}
+        farms[farm]["bounds"] = list(b)
     lat, lon = float(doc.lat or 0), float(doc.lon or 0)
     if not (lat or lon) and farms:
         first = farms[sorted(farms)[0]]
@@ -103,28 +108,33 @@ def _coords(node):
                 yield from _coords(n)
 
 
-def _farm_block_centres() -> dict:
-    """{farm: (lng, lat)}: the middle of the bounding box of the farm's mapped warehouses."""
+def _farm_block_bounds() -> dict:
+    """{farm: (west, south, east, north)} of the farm's mapped warehouses: their ``custom_location``
+    or, where that is blank, the surveyed outline in ``custom_raw_geojson`` (sites differ in which
+    one their blocks carry)."""
     import json
 
+    cols = [c for c in ("custom_location", "custom_raw_geojson") if frappe.db.has_column("Warehouse", c)]
+    if not frappe.db.has_column("Warehouse", "custom_farm") or not cols:
+        return {}
+    shape = "coalesce(" + ", ".join(f"nullif(`{c}`, '')" for c in cols) + ")"
+    rows = frappe.db.sql(
+        f"select custom_farm, {shape} from `tabWarehouse`"
+        f" where disabled = 0 and ifnull(custom_farm, '') != '' and {shape} is not null"
+    )
     boxes: dict = {}
-    for r in frappe.get_all(
-        "Warehouse",
-        filters={"disabled": 0, "custom_farm": ["is", "set"], "custom_location": ["is", "set"]},
-        fields=["custom_farm", "custom_location"],
-        limit_page_length=0,
-    ):
+    for farm, text in rows:
         try:
-            pts = list(_coords(json.loads(r.custom_location)))
+            pts = list(_coords(json.loads(text)))
         except (TypeError, ValueError):
             continue
         pts = [(x, y) for x, y in pts if -180 <= x <= 180 and -90 <= y <= 90 and (x or y)]
         if not pts:
             continue
-        b = boxes.setdefault(r.custom_farm, [180.0, 90.0, -180.0, -90.0])
+        b = boxes.setdefault(farm, [180.0, 90.0, -180.0, -90.0])
         for x, y in pts:
             b[0], b[1], b[2], b[3] = min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)
-    return {f: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for f, b in boxes.items()}
+    return {f: tuple(b) for f, b in boxes.items()}
 
 
 @frappe.whitelist()
@@ -561,6 +571,7 @@ def list_chemical_items(q=None, limit=50):
         is_foliar_group,
         item_uom_options,
         product_groups,
+        retired_item_codes,
     )
 
     groups = product_groups()
@@ -575,9 +586,11 @@ def list_chemical_items(q=None, limit=50):
     ]
     # A pest-control product with no registered target is never offered, so
     # it is filtered here rather than fetched and hidden by the page.
-    untargeted = untargeted_items()
+    # A retired product (unused on every farm) is not offered either; it still
+    # resolves on the plans and reports that already name it.
+    untargeted = set(untargeted_items() or []) | retired_item_codes()
     if untargeted:
-        filters.append(["Item", "name", "not in", untargeted])
+        filters.append(["Item", "name", "not in", list(untargeted)])
     # Match the search term against the name OR the code — operators work from
     # both. `or_filters` becomes a single parenthesised OR block ANDed with
     # `filters`, so the item-group restriction still bounds the result set.
@@ -772,6 +785,7 @@ def get_bom_details(name, greenhouse=None):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def get_application_plan_bootstrap():
     """One-shot bootstrap for the React Application Plan page.
 
@@ -895,6 +909,7 @@ def get_scout_images():
 
 
 @frappe.whitelist()
+@site_capabilities.requires("traps")
 def get_traps_by_greenhouse(trap_type=None):
     """{greenhouse: {"indoor": [...], "outdoor": [...]}}.
 

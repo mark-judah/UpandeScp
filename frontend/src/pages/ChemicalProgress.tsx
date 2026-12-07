@@ -136,6 +136,7 @@ export function ChemicalProgress() {
       </PageHeader>
 
       <div className="flex flex-wrap items-center gap-2 px-4 md:px-6">
+        <PlaceMultiPicker farms={farms} value={places} onChange={setPlaces} disabled={skeleton} />
         <DateRangePicker
           label="Progress date range"
           value={{ from: from, to: to }}
@@ -144,7 +145,6 @@ export function ChemicalProgress() {
             setTo(r.to);
           }}
         />
-        <PlaceMultiPicker farms={farms} value={places} onChange={setPlaces} disabled={skeleton} />
       </div>
 
       <div className="px-4 md:px-6 py-4 flex-1" aria-busy={loading || undefined}>

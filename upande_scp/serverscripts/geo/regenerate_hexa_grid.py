@@ -306,10 +306,15 @@ def _plan(block, side_m=None):
 	# else the one with the nearest centroid in this block.
 	trap_moves = []
 	old_index = {t.name: i for i, (t, _) in enumerate(usable)}
-	traps = frappe.get_all(
-		"Trap",
-		filters={"unit_type": "Triad", "unit": ("in", old_triads)} if old_triads else {"name": ""},
-		fields=["name", "unit"],
+	# Kaitet's Trap has no unit/unit_type columns (traps there sit on Bed/Zone).
+	traps = (
+		frappe.get_all(
+			"Trap",
+			filters={"unit_type": "Triad", "unit": ("in", old_triads)},
+			fields=["name", "unit"],
+		)
+		if old_triads and frappe.db.has_column("Trap", "unit")
+		else []
 	)
 	if traps and not pieces:
 		summary["status"] = "refused"
@@ -415,6 +420,17 @@ def _totals(plans):
 # --------------------------------------------------------------------------- apply
 
 
+def _enqueue_heights(farm):
+	"""Ground heights follow the new geometry; one background job per apply."""
+	try:
+		frappe.enqueue(
+			"upande_scp.serverscripts.geo.terrain.build_heights",
+			queue="long", timeout=3600, enqueue_after_commit=True, farm=farm,
+		)
+	except Exception:
+		frappe.log_error(title="Hexa heights enqueue failed")
+
+
 def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 	frappe.only_for("System Manager")
 	if not int(confirm or 0):
@@ -451,6 +467,8 @@ def apply(farm="Mutara", blocks=None, confirm=0) -> dict:
 		from upande_scp.serverscripts.common.cache_utils import bump_scouting_data_epoch
 
 		bump_scouting_data_epoch()
+		# ground heights follow the new geometry
+		_enqueue_heights(farm)
 	return {"side_m": side, "blocks": results}
 
 

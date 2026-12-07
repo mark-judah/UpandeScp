@@ -1,4 +1,5 @@
 import frappe
+from upande_scp.serverscripts.common import site_capabilities
 
 from upande_scp.serverscripts.common.crop_protection import to_stock_qty
 import json
@@ -63,6 +64,7 @@ def _validate_chemical_rate_limits(chemicals):
 
 
 @frappe.whitelist()
+@site_capabilities.requires("spraying")
 def createApplicationWorkOrder():
     try:
         # -------------------------------------------------- 1. Parse payload (ROBUST)

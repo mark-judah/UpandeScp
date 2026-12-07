@@ -15,6 +15,7 @@ export function MapControlPanel({
   defaultOpen = true,
   className,
   testId = "map-control-panel",
+  forceClosed = false,
 }: {
   title: ReactNode;
   count?: ReactNode;
@@ -24,6 +25,8 @@ export function MapControlPanel({
    *  buttons; MapLibre maps keep their zoom at top-right, so pass `top-3`). */
   className?: string;
   testId?: string;
+  /** Fold to the title row while something else (a detail card) needs the room; the panel reopens as it was. */
+  forceClosed?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const docked = useInMapPanelDock();
@@ -38,7 +41,7 @@ export function MapControlPanel({
     >
       <button
         type="button"
-        aria-expanded={open}
+        aria-expanded={open && !forceClosed}
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-[0.7rem] font-semibold uppercase tracking-wide text-muted-foreground"
       >
@@ -46,7 +49,7 @@ export function MapControlPanel({
         {count != null ? <span className="tabular-nums font-normal">{count}</span> : null}
         <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
-      {open ? <div className="max-h-[min(30vh,18rem)] overflow-auto border-t p-2">{children}</div> : null}
+      {open && !forceClosed ? <div className="max-h-[min(30vh,18rem)] overflow-auto border-t p-2">{children}</div> : null}
     </div>
   );
 }

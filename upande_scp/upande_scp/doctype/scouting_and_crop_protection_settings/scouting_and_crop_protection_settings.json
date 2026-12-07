@@ -103,6 +103,7 @@
   "cp_groups_section",
   "chemical_item_groups",
   "foliar_item_groups",
+  "biological_item_groups",
   "tank_mix_section",
   "tank_mix_item_group",
   "tank_mix_uom",
@@ -119,7 +120,11 @@
   "scout_greetings_enabled",
   "save_without_gps_fix",
   "scouts_pick_unit",
+  "map_greenhouse_entries_from_gps",
   "triad_side_m",
+  "zone_source_section",
+  "zone_from",
+  "zone_mismatch_distance_m",
   "trap_photos_section",
   "trap_photo_rules",
   "asset_checks_section",
@@ -127,7 +132,19 @@
   "asset_check_farms",
   "it_monitor_section",
   "it_latest_app_version",
-  "it_event_retention_days"
+  "it_event_retention_days",
+  "site_tab",
+  "crops_section",
+  "enabled_crops",
+  "capabilities_section",
+  "cap_traps",
+  "cap_field_structure",
+  "cap_spraying",
+  "cap_procurement",
+  "cap_finances",
+  "cap_schedule",
+  "cap_personnel",
+  "cap_biologicals"
  ],
  "fields": [
   {
@@ -759,6 +776,13 @@
    "options": "Crop Protection Item Group"
   },
   {
+   "description": "Item Groups whose items are biologicals (predators). The biological request picks from these, the way spray products come from the chemical groups.",
+   "fieldname": "biological_item_groups",
+   "fieldtype": "Table MultiSelect",
+   "label": "Biological Item Groups",
+   "options": "Crop Protection Item Group"
+  },
+  {
    "fieldname": "tank_mix_section",
    "fieldtype": "Section Break",
    "label": "Tank Mix Conventions"
@@ -857,10 +881,17 @@
   },
   {
    "default": "1",
-   "description": "On: the scout picks the row (block), bed (greenhouse) or Hexa (Hexa blocks) before scouting. Off: the scout picks only the block or greenhouse and the server maps each entry to the nearest tree, row, zone or triangle (Triad) from its GPS point; entries it cannot map show To be mapped.",
+   "description": "On: the scout picks the row (block), bed (greenhouse) or Hexa (Hexa blocks) before scouting. Off: the scout picks only the block or greenhouse and the server maps each entry to the nearest tree, row or triangle (Triad) from its GPS point; entries it cannot map show To be mapped.",
    "fieldname": "scouts_pick_unit",
    "fieldtype": "Check",
    "label": "Scouts pick the row / bed"
+  },
+  {
+   "default": "0",
+   "description": "Greenhouse entries sent with no bed: On, the server puts them on the nearest surveyed zone (and its bed) within the GPS buffer. Off (default), they keep the zone found from the GPS point, as before. Block entries (trees, rows, triangles) are mapped from GPS either way.",
+   "fieldname": "map_greenhouse_entries_from_gps",
+   "fieldtype": "Check",
+   "label": "Map greenhouse entries with no bed to the nearest zone"
   },
   {
    "default": "5",
@@ -868,6 +899,29 @@
    "fieldname": "triad_side_m",
    "fieldtype": "Float",
    "label": "Triangle side (m)"
+  },
+  {
+   "description": "Which side decides the zone of a scouting entry, and what the GPS point is then used for.",
+   "fieldname": "zone_source_section",
+   "fieldtype": "Section Break",
+   "label": "Zone of an entry"
+  },
+  {
+   "default": "GPS only",
+   "description": "GPS only: the zone is matched from the GPS point against surveyed geometry, and an entry whose zone cannot be resolved is refused. Scout's pick, checked by GPS: the zone the scout chose is kept even when GPS cannot resolve one (a bed never surveyed, a fix lost under cover), and the GPS point is only compared against it.",
+   "fieldname": "zone_from",
+   "fieldtype": "Select",
+   "label": "Zone from",
+   "options": "GPS only\nScout's pick, checked by GPS"
+  },
+  {
+   "default": "15",
+   "depends_on": "eval:doc.zone_from==\"Scout's pick, checked by GPS\"",
+   "description": "Extra metres, added to the fix's own accuracy, before a chosen zone is flagged as Far from the GPS point. 0 uses the accuracy alone.",
+   "fieldname": "zone_mismatch_distance_m",
+   "fieldtype": "Float",
+   "label": "Flag a mismatch beyond (m)",
+   "non_negative": 1
   },
   {
    "description": "Per trap pest: must a scout photograph a catch of it? Separate from the general photo switch above. The scout app reads this with its observations.",
@@ -933,12 +987,90 @@
    "read_only": 1,
    "label": "Report email last sent",
    "description": "JSON: when each report email last went out. Written by the dispatcher."
+  },
+  {
+   "fieldname": "site_tab",
+   "fieldtype": "Tab Break",
+   "label": "Site"
+  },
+  {
+   "fieldname": "crops_section",
+   "fieldtype": "Section Break",
+   "label": "Crops on this site"
+  },
+  {
+   "description": "The crops this site runs. A crop not listed is hidden from the app and refused by the server. Leave empty to run every crop in the Crop Scouted list. A crop added later is not enabled until it is listed here.",
+   "fieldname": "enabled_crops",
+   "fieldtype": "Table",
+   "label": "Enabled crops",
+   "options": "SCP Enabled Crop"
+  },
+  {
+   "fieldname": "capabilities_section",
+   "fieldtype": "Section Break",
+   "label": "Capabilities"
+  },
+  {
+   "default": "1",
+   "description": "The Traps page, trap readings and the trap weekly report. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_traps",
+   "fieldtype": "Check",
+   "label": "Traps"
+  },
+  {
+   "default": "1",
+   "description": "The Farm structure page and the mapping of blocks into trees, triads, zones and beds. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_field_structure",
+   "fieldtype": "Check",
+   "label": "Field structure (trees, triads, zones, beds)"
+  },
+  {
+   "default": "1",
+   "description": "Application plans, approvals, spraying, re-entry, postponements, tank mixes, chemical stores and stock. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_spraying",
+   "fieldtype": "Check",
+   "label": "Spraying and application plans"
+  },
+  {
+   "default": "1",
+   "description": "Procurement cycles, the general store pool and chemical loaning. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_procurement",
+   "fieldtype": "Check",
+   "label": "Procurement"
+  },
+  {
+   "default": "1",
+   "description": "Crop-protection finances: spend, budgets and budget versus actual. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_finances",
+   "fieldtype": "Check",
+   "label": "Finances"
+  },
+  {
+   "default": "1",
+   "description": "The plan, crew and leave calendar and the weekly scout plan. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_schedule",
+   "fieldtype": "Check",
+   "label": "Schedule"
+  },
+  {
+   "default": "1",
+   "description": "Scouts, sprayers, supervisors and teams. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_personnel",
+   "fieldtype": "Check",
+   "label": "Personnel"
+  },
+  {
+   "default": "1",
+   "description": "Predator releases and expected mortality. Switched off, the pages are hidden and the server refuses the calls.",
+   "fieldname": "cap_biologicals",
+   "fieldtype": "Check",
+   "label": "Biologicals"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-28 05:55:23.056698",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Scouting and Crop Protection Settings",

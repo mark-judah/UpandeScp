@@ -31,6 +31,7 @@ import { FieldLatticeLayer, LATTICE_LAYER_ID, type LatticeStyle } from "./FieldL
 import {
   BIG_TRI_ZOOM,
   CHUNK_PREFIX,
+  CLAY_GROUND_OPACITY,
   FADE_DZ,
   HEXA_LINE_ZOOM,
   fadeIn,
@@ -138,7 +139,7 @@ export function useFieldIndex(farmKey: string, farmSettled = true): { index: Fie
 
 export function useFieldLattice(o: FieldLatticeOptions): FieldLattice {
   const { mapRef, mapReady, blocks, farmKey, index, colors, perBlock, pointEntries, showTri, showHexa } = o;
-  const unscouted = o.unscoutedFill === false ? 0 : 0.28;
+  const unscouted = o.unscoutedFill === false ? 0 : CLAY_GROUND_OPACITY;
   const [load, setLoad] = useState<{ done: number; total: number } | null>(null);
   const [ready, setReady] = useState(false);
   const onStaleRef = useRef(o.onStale);

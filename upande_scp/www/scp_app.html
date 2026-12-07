@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-desk-theme="{{ desk_theme }}">
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,12 +7,31 @@
 		<link rel="icon" type="image/png" href="/assets/upande_scp/images/upande_logo.png" />
 		<link rel="apple-touch-icon" href="/assets/upande_scp/images/upande_logo.png" />
 		<!-- Poppins is self-hosted via @font-face in the bundled scp_css. -->
+		<script>
+			/* Pick the theme before anything paints, so a dark user never sees a light
+			   flash. Same rule as frontend/src/lib/theme.ts: the viewer's own pick
+			   (scp.theme) wins; "erp" follows the ERP user's desk theme, where
+			   Automatic follows the operating system. */
+			(function () {
+				var root = document.documentElement, pref = "erp";
+				try { pref = localStorage.getItem("scp.theme") || "erp"; } catch (_) {}
+				var desk = root.getAttribute("data-desk-theme") || "Light";
+				var dark = pref === "dark" ? true : pref === "light" ? false
+					: desk === "Dark" ? true
+					: desk === "Automatic" ? !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches)
+					: false;
+				root.setAttribute("data-theme", dark ? "dark" : "light");
+				if (dark) root.classList.add("dark");
+				root.style.colorScheme = dark ? "dark" : "light";
+			})();
+		</script>
 		<link rel="stylesheet" href="{{ scp_css }}" />
 
 		<style>
 			.navbar.navbar-light { display: none !important; }
 			.web-footer { display: none !important; }
 			html, body { height: 100%; margin: 0; padding: 0; background: #f4f3ef; }
+			html[data-theme="dark"], html[data-theme="dark"] body { background: #121210; }
 			body { overflow: hidden; }
 			#scp-root { height: 100vh; width: 100%; overflow: auto;
 				font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }

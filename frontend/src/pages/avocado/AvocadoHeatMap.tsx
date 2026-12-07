@@ -19,6 +19,8 @@
  *
  * The plans it creates are ordinary draft Work Orders, one per block (create_draft_plans_batch).
  */
+import { MAP_DARK, mapIsDark, useMapDark } from "@/lib/map-theme";
+import { limitToFarm } from "@/lib/map-bounds";
 import { parseNames } from "@/lib/places";
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
@@ -609,14 +611,14 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     if (!map.getSource("blocks")) {
       map.addSource("blocks", { type: "geojson", data: blocks as never, promoteId: "block" });
       map.addLayer({ id: "blocks-fill", type: "fill", source: "blocks", paint: { "fill-color": "#000000", "fill-opacity": 0 } });
-      map.addLayer({ id: "blocks-line", type: "line", source: "blocks", paint: { "line-color": "#2a2a26", "line-width": 1.25, "line-opacity": 0.4 } });
+      map.addLayer({ id: "blocks-line", type: "line", source: "blocks", paint: mapIsDark() ? { "line-color": MAP_DARK.block, "line-width": 1.25, "line-opacity": 0.5 } : { "line-color": "#2a2a26", "line-width": 1.25, "line-opacity": 0.4 } });
       map.on("mouseenter", "blocks-fill", () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", "blocks-fill", () => (map.getCanvas().style.cursor = ""));
     } else (map.getSource("blocks") as maplibregl.GeoJSONSource).setData(blocks as never);
     if (!map.getSource("block-sel")) {
       map.addSource("block-sel", { type: "geojson", data: { type: "FeatureCollection", features: [] } as never });
       map.addLayer({ id: "block-sel-fill", type: "fill", source: "block-sel", paint: { "fill-color": "#d9a514", "fill-opacity": 0.12 } });
-      map.addLayer({ id: "block-sel-halo", type: "line", source: "block-sel", paint: { "line-color": "#ffffff", "line-width": 6, "line-opacity": 0.9 } });
+      map.addLayer({ id: "block-sel-halo", type: "line", source: "block-sel", paint: { "line-color": mapIsDark() ? "#11110f" : "#ffffff", "line-width": 6, "line-opacity": 0.9 } });
       map.addLayer({ id: "block-sel", type: "line", source: "block-sel", paint: { "line-color": "#d9a514", "line-width": 3, "line-opacity": 1 } });
     }
   }, [blocks, mapReady]);
@@ -656,6 +658,18 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     for (const [b, w] of weeklyTones) if (prev.get(b) !== w) map.setFeatureState({ source: "blocks", id: b }, { w });
     weeklyPaintedRef.current = new Map(weeklyTones);
   }, [weeklyTones, hexBlocks, ranked, blocks, mapReady]);
+
+  // The theme flipped (the basemap re-themes itself in Map3D): our ink follows.
+  const dark = useMapDark();
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const set = (id: string, prop: string, v: unknown) => map.getLayer(id) && map.setPaintProperty(id, prop, v as never);
+    set("tree-dots", "circle-color", dark ? "rgba(214,211,200,0.34)" : "rgba(58,58,52,0.35)");
+    set("blocks-line", "line-color", dark ? MAP_DARK.block : "#2a2a26");
+    set("blocks-line", "line-opacity", dark ? 0.5 : 0.4);
+    set("block-sel-halo", "line-color", dark ? "#11110f" : "#ffffff");
+  }, [dark, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -721,7 +735,10 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     if (!map || !mapReady || !blocks) return;
     const farms = parseNames(filters.farm);
     const feats = !farms.length ? blocks.features : blocks.features.filter((f) => farms.includes(String(f.properties?.farm ?? "")));
-    const b = boundsOf(feats.length ? feats : blocks.features);
+    // A picked farm frames (and limits navigation to) its own blocks; "all farms" is free.
+    const farmBox = farms.length && feats.length ? boundsOf(feats) : null;
+    limitToFarm(map, farmBox);
+    const b = farmBox ?? boundsOf(blocks.features);
     if (b) map.fitBounds(b, { padding: 60, duration: 800 });
   }, [blocks, mapReady, filters.farm]);
 

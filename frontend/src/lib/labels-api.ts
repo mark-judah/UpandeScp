@@ -50,6 +50,7 @@ export async function fetchSubmittedTransfers(opts: {
   farm?: string;
   from_date?: string;
   to_date?: string;
+  crop?: string;
 } = {}): Promise<SubmittedTransfersResp> {
   const r = await call(
     "upande_scp.serverscripts.store.store_keeper_api.list_submitted_transfers",

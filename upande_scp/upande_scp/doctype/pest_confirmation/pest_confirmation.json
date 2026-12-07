@@ -1,0 +1,249 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "scouting_entry",
+  "pest",
+  "stage",
+  "status",
+  "column_break_a",
+  "scout_user",
+  "scout_name",
+  "captured_on",
+  "place_section",
+  "greenhouse",
+  "bed",
+  "column_break_b",
+  "block",
+  "rule_section",
+  "photo_required",
+  "lab_required",
+  "features",
+  "lab_section",
+  "lab_notes",
+  "checked_on",
+  "check_client_id",
+  "verdict_section",
+  "verified_by",
+  "verified_on",
+  "verdict_note"
+ ],
+ "fields": [
+  {
+   "fieldname": "scouting_entry",
+   "fieldtype": "Link",
+   "label": "Scouting Entry",
+   "options": "Scouting Entry",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "pest",
+   "fieldtype": "Link",
+   "label": "Pest",
+   "options": "Pest",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "stage",
+   "fieldtype": "Data",
+   "label": "Stage",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nAwaiting Verification\nVerified\nRejected",
+   "default": "Pending",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "scout_user",
+   "fieldtype": "Link",
+   "label": "Scout (user)",
+   "options": "User",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "scout_name",
+   "fieldtype": "Data",
+   "label": "Scout",
+   "read_only": 1
+  },
+  {
+   "fieldname": "captured_on",
+   "fieldtype": "Datetime",
+   "label": "Captured on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "place_section",
+   "fieldtype": "Section Break",
+   "label": "Place"
+  },
+  {
+   "fieldname": "greenhouse",
+   "fieldtype": "Data",
+   "label": "Greenhouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bed",
+   "fieldtype": "Data",
+   "label": "Bed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "block",
+   "fieldtype": "Data",
+   "label": "Block",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rule_section",
+   "fieldtype": "Section Break",
+   "label": "What was asked"
+  },
+  {
+   "fieldname": "photo_required",
+   "fieldtype": "Check",
+   "label": "Photo required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lab_required",
+   "fieldtype": "Check",
+   "label": "Lab check required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "features",
+   "fieldtype": "Table",
+   "label": "Features",
+   "options": "Pest Confirmation Check"
+  },
+  {
+   "fieldname": "lab_section",
+   "fieldtype": "Section Break",
+   "label": "Scout's check"
+  },
+  {
+   "fieldname": "lab_notes",
+   "fieldtype": "Small Text",
+   "label": "Lab notes"
+  },
+  {
+   "fieldname": "checked_on",
+   "fieldtype": "Datetime",
+   "label": "Checked on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_client_id",
+   "fieldtype": "Data",
+   "label": "Check client id",
+   "read_only": 1,
+   "no_copy": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "verdict_section",
+   "fieldtype": "Section Break",
+   "label": "Verdict"
+  },
+  {
+   "fieldname": "verified_by",
+   "fieldtype": "Link",
+   "label": "Verified by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "verified_on",
+   "fieldtype": "Datetime",
+   "label": "Verified on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "verdict_note",
+   "fieldtype": "Small Text",
+   "label": "Note"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-03 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "Pest Confirmation",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "role": "SCP General Manager"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "role": "SCP Scout"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "role": "SCP Scouting User"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "role": "SCP Farm Manager"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "role": "SCP Spray Plan Creator"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "PCF-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "allow_rename": 0,
+ "title_field": "pest"
+}

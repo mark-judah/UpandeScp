@@ -202,17 +202,20 @@ def representative_crop(crops: list, profiles: dict) -> str | None:
 	return crops[0] if crops else None
 
 
-def build_navigation(crops: list, profiles: dict, groups: list) -> list:
+def build_navigation(crops: list, profiles: dict, groups: list, view_ok=None) -> list:
 	"""The desk sections. Pure.
 
 	``crops``     [{"name", "crop_name"}] the user may see, in order
 	``profiles``  {crop: crop profile}
 	``groups``    enabled crop groups, each holding only crops the user may see
+	``view_ok``   ``view -> bool``: tiles for views the site has switched off are left
+	              out (site_capabilities.view_enabled); all tiles when omitted
 
 	Without groups: one section per crop, as always. With groups: one section per
 	group (its tiles are its crops' pages, linked under the group's slug), then a
 	section for every crop that is in no group — nothing disappears.
 	"""
+	view_ok = view_ok or (lambda _view: True)
 	out = []
 	grouped: set = set()
 	labels = {r["name"]: (r.get("crop_name") or r["name"] or "").strip() for r in crops}
@@ -233,7 +236,7 @@ def build_navigation(crops: list, profiles: dict, groups: list) -> list:
 				"crops": [labels[c] for c in members],
 				"icon": mark[0] if mark else "",
 				"accent": mark[1] if mark else "",
-				"tiles": [_tile(g["slug"], view, tl, sub) for (view, tl, sub) in tiles],
+				"tiles": [_tile(g["slug"], view, tl, sub) for (view, tl, sub) in tiles if view_ok(view)],
 			}
 		)
 	for row in crops:
@@ -253,7 +256,7 @@ def build_navigation(crops: list, profiles: dict, groups: list) -> list:
 				"crops": [label],
 				"icon": mark[0] if mark else "",
 				"accent": mark[1] if mark else "",
-				"tiles": [_tile(slug, view, tl, sub) for (view, tl, sub) in tiles],
+				"tiles": [_tile(slug, view, tl, sub) for (view, tl, sub) in tiles if view_ok(view)],
 			}
 		)
 	return out
@@ -273,14 +276,23 @@ def get_crop_navigation() -> list:
 	crops = frappe.get_all(
 		"Crop Scouted", fields=["name", "crop_name"], order_by="crop_name asc"
 	)
+	from upande_scp.serverscripts.common import site_capabilities
+
 	allowed = crop_scope.allowed_crops(frappe.session.user)
 	if allowed is not None:
 		crops = [c for c in crops if c["name"] in allowed]
+	# A crop this site does not run gets no section on the desk (and is left out of
+	# its group's section).
+	enabled = {c.lower() for c in site_capabilities.enabled_crops()}
+	crops = [
+		c for c in crops
+		if (c.get("name") or "").lower() in enabled or (c.get("crop_name") or "").strip().lower() in enabled
+	]
 	profiles = {p["crop"]: p for p in crop_profile.compute_profiles()}
 	groups = crop_groups.visible_groups(
 		[g for g in crop_groups.load_groups() if g["enabled"]], allowed
 	)
-	return build_navigation(crops, profiles, groups)
+	return build_navigation(crops, profiles, groups, view_ok=site_capabilities.view_enabled)
 
 
 def _tile(crop_slug: str, view: str, label: str, sub: str) -> dict:

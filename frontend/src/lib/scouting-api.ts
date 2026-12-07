@@ -1133,6 +1133,8 @@ export interface FarmCoord {
   lat: number;
   lon: number;
   zoom: number;
+  /** [west, south, east, north] of the farm's mapped blocks, when it has any. */
+  bounds?: [number, number, number, number];
 }
 export interface MapSettings {
   lat: number;
@@ -1141,7 +1143,7 @@ export interface MapSettings {
   farms: Record<string, FarmCoord>;
 }
 
-const MAP_SETTINGS_VERSION = 1;
+const MAP_SETTINGS_VERSION = 2; // 2: farms carry bounds
 const MAP_SETTINGS_KEY = "map_settings_v1";
 const MAP_SETTINGS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -1330,4 +1332,22 @@ export function mapHomeSync(farm?: string | null): { center: [number, number]; z
   if (row && (row.lat || row.lon)) return { center: [Number(row.lon), Number(row.lat)], zoom: Number(row.zoom) || 15 };
   if (s.lat || s.lon) return { center: [Number(s.lon), Number(s.lat)], zoom: Number(s.default_zoom) || 15 };
   return null;
+}
+
+/** LngLat bounds framing the named farms' mapped blocks (their union), from the Map Settings
+ *  shipped with the page (no request); null when none of them has mapped blocks. A block map
+ *  opens on these, so its first frame is already the farm. */
+export function farmsBoundsSync(farms: readonly string[]): [[number, number], [number, number]] | null {
+  const s = (refCache.get("map_settings") as CacheEntry<MapSettings> | undefined)?.value;
+  if (!s?.farms) return null;
+  let w = Infinity, so = Infinity, e = -Infinity, n = -Infinity;
+  for (const f of farms) {
+    const b = s.farms[f]?.bounds;
+    if (!b || b.length !== 4 || !b.every(Number.isFinite)) continue;
+    w = Math.min(w, b[0]);
+    so = Math.min(so, b[1]);
+    e = Math.max(e, b[2]);
+    n = Math.max(n, b[3]);
+  }
+  return Number.isFinite(w) ? [[w, so], [e, n]] : null;
 }

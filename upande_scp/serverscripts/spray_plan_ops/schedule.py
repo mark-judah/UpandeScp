@@ -24,6 +24,7 @@ from upande_scp.serverscripts.common import crew_availability as CA
 
 AFP_TYPE = "Application Floor Plan"
 SCHEDULE_ROLES = {
+	"SCP CEO",
 	"SCP Spray Plan Creator",
 	"SCP Spray Plan Approver",
 	"SCP Spray Supervisor",

@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
-import { CircleSlash, Info, Split, Target, TriangleAlert } from "lucide-react";
+import { CircleSlash, Info, Leaf, Split, Target, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import {
@@ -38,11 +38,19 @@ import { LoadProgress, TableRowsSkeleton, TextSkeleton } from "@/components/Load
 import { Table, TableBody } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BudgetView } from "@/components/finance/BudgetView";
+import { ChemicalsMatrix } from "@/components/finance/ChemicalsMatrix";
+import { UnaccountedTransfers } from "@/components/finance/UnaccountedTransfers";
+import { Pager, pageSlice } from "@/components/Pager";
+import { NONE_KEY } from "@/lib/finance-api";
 import { ymd } from "@/lib/utils";
 
 /** "target": stock leaving the store, by greenhouse and pest (the per-target
- *  breakdown). "budget": the ledger per farm against its ERPNext Budget (B7). */
-type FinanceView = "target" | "budget";
+ *  breakdown). "chemicals": item x greenhouse matrix with an Unaccounted
+ *  column. "budget": the ledger per farm against its ERPNext Budget (B7). */
+type FinanceView = "target" | "chemicals" | "budget";
+
+/** Rows per page in the unattributed roll-ups. */
+const UNATTR_PAGE_SIZE = 15;
 
 function monthStart(): string {
   const d = new Date();
@@ -61,6 +69,11 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
   const [data, setData] = useState<ChemicalCostReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // how the unattributed spend is broken down: by Material Request, by who issued it, or line by line
+  const [unattrBy, setUnattrBy] = useState<"request" | "issuer" | "detail" | "transfers">("request");
+  const [unattrPage, setUnattrPage] = useState(1);
+  // narrows the Transfers list to one material request or one issuer (drill-down from the roll-ups)
+  const [transferFilter, setTransferFilter] = useState<{ materialRequest?: string; issuedBy?: string }>({});
 
   useEffect(() => {
     if (view !== "target") return;
@@ -75,6 +88,9 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
       alive = false;
     };
   }, [from, to, initialCrop, view]);
+
+  // A fresh report or another breakdown starts at its first page.
+  useEffect(() => setUnattrPage(1), [data, unattrBy]);
 
   // First load: the note, the totals' labels and the tables' headings are
   // drawn and only the figures pend. A date change keeps the old report up.
@@ -135,6 +151,8 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
           eyebrow={
             view === "budget" ? (
               <>Chemical &amp; foliar expense by farm · ledger against budget</>
+            ) : view === "chemicals" ? (
+              <>Chemical &amp; foliar spend by product and greenhouse · and what is unaccounted</>
             ) : (
               <>Chemical &amp; foliar spend by greenhouse and target · all product consumed</>
             )
@@ -144,6 +162,7 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
             <Tabs value={view} onValueChange={(v) => setView(v as FinanceView)}>
               <TabsList>
                 <TabsTrigger value="target">By target</TabsTrigger>
+                <TabsTrigger value="chemicals">Chemicals</TabsTrigger>
                 <TabsTrigger value="budget">Budget</TabsTrigger>
               </TabsList>
             </Tabs>
@@ -166,6 +185,10 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
         {view === "budget" ? (
           <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
             <BudgetView from={from} to={to} crop={initialCrop} />
+          </div>
+        ) : view === "chemicals" ? (
+          <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+            <ChemicalsMatrix from={from} to={to} crop={initialCrop} />
           </div>
         ) : (
         <div
@@ -375,6 +398,59 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                 </Card>
               ))}
 
+              {!!data.foliar_by_greenhouse?.length && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Leaf className="h-4 w-4 text-emerald-600 dark:text-emerald-500" />
+                      Foliars by greenhouse
+                    </CardTitle>
+                    <CardDescription>
+                      Every foliar product that reached each greenhouse in the period, with the
+                      quantity and what it cost.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="min-w-0 p-0">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Farm</th>
+                            <th className="text-left px-3 py-2">Greenhouse</th>
+                            <th className="text-left px-3 py-2">Foliars</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.foliar_by_greenhouse.map((g) => (
+                            <tr key={`${g.farm}-${g.greenhouse}`} className="border-b last:border-0 align-top">
+                              <td className="px-3 py-2 font-medium">{g.farm}</td>
+                              <td className="px-3 py-2">{g.greenhouse}</td>
+                              <td className="px-3 py-2">
+                                <ul className="space-y-0.5">
+                                  {g.items.map((i) => (
+                                    <li key={i.item_code} className="flex justify-between gap-3 text-xs">
+                                      <span>
+                                        {i.item_name}{" "}
+                                        <span className="text-muted-foreground tabular-nums">
+                                          {i.qty} {i.uom || ""}
+                                        </span>
+                                      </span>
+                                      <span className="tabular-nums text-muted-foreground">{money(i.value)}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums font-medium">{money(g.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {!!data.unattributed.length && (
                 <Card>
                   <CardHeader className="pb-2">
@@ -390,37 +466,140 @@ export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
                       </span>{" "}
                       of {money(data.grand_total)}.
                     </CardDescription>
+                    {data.unattributed_by_mr ? (
+                      <Tabs value={unattrBy} onValueChange={(v) => setUnattrBy(v as typeof unattrBy)} className="pt-1">
+                        <TabsList>
+                          <TabsTrigger value="request">By material request</TabsTrigger>
+                          <TabsTrigger value="issuer">By who issued</TabsTrigger>
+                          <TabsTrigger value="detail">Detail</TabsTrigger>
+                          <TabsTrigger value="transfers">Transfers</TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    ) : null}
                   </CardHeader>
-                  <CardContent className="p-0">
-                    <table className="w-full text-sm border-collapse">
-                      <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
-                        <tr>
-                          <th className="text-left px-3 py-2">Farm</th>
-                          <th className="text-left px-3 py-2">Cost centre</th>
-                          <th className="text-left px-3 py-2">Kind</th>
-                          <th className="text-right px-3 py-2">Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.unattributed.map((u) => (
-                          <tr
-                            key={`${u.farm}-${u.cost_center}-${u.kind}`}
-                            className="border-b last:border-0"
-                          >
-                            <td className="px-3 py-2 font-medium">{u.farm}</td>
-                            <td className="px-3 py-2">{u.cost_center}</td>
-                            <td className="px-3 py-2 text-xs text-muted-foreground">
-                              {KIND_LABEL[u.kind] || u.kind}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">
-                              {money(u.value)}
-                            </td>
+                  <CardContent className="min-w-0 p-0">
+                    <div className="overflow-x-auto">
+                    {unattrBy === "transfers" && data.unattributed_by_mr ? null : unattrBy === "request" && data.unattributed_by_mr ? (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Material request</th>
+                            <th className="text-left px-3 py-2">Requested by</th>
+                            <th className="text-right px-3 py-2">Issues</th>
+                            <th className="text-right px-3 py-2">Value</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {pageSlice(data.unattributed_by_mr, unattrPage, UNATTR_PAGE_SIZE).map((m) => (
+                            <tr
+                              key={m.material_request || "-"}
+                              className="border-b last:border-0 cursor-pointer hover:bg-muted/40"
+                              title="Show this request's transfers"
+                              onClick={() => {
+                                setTransferFilter({ materialRequest: m.material_request || NONE_KEY });
+                                setUnattrBy("transfers");
+                              }}
+                            >
+                              <td className="px-3 py-2 font-medium">
+                                {m.material_request || <span className="text-muted-foreground">No material request</span>}
+                              </td>
+                              <td className="px-3 py-2">{m.requested_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.stock_entries}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{money(m.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : unattrBy === "issuer" && data.unattributed_by_issuer ? (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Issued by</th>
+                            <th className="text-right px-3 py-2">Issues</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pageSlice(data.unattributed_by_issuer, unattrPage, UNATTR_PAGE_SIZE).map((m) => (
+                            <tr
+                              key={m.issued_by || "-"}
+                              className="border-b last:border-0 cursor-pointer hover:bg-muted/40"
+                              title="Show this person's transfers"
+                              onClick={() => {
+                                setTransferFilter({ issuedBy: m.issued_by || NONE_KEY });
+                                setUnattrBy("transfers");
+                              }}
+                            >
+                              <td className="px-3 py-2 font-medium">{m.issued_by_name || m.issued_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.stock_entries}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{money(m.value)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="text-[0.7rem] uppercase tracking-wide text-muted-foreground border-b">
+                          <tr>
+                            <th className="text-left px-3 py-2">Farm</th>
+                            <th className="text-left px-3 py-2">Cost centre</th>
+                            <th className="text-left px-3 py-2">Kind</th>
+                            <th className="text-left px-3 py-2">Material request</th>
+                            <th className="text-left px-3 py-2">Issued by</th>
+                            <th className="text-right px-3 py-2">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pageSlice(data.unattributed, unattrPage, UNATTR_PAGE_SIZE).map((u) => (
+                            <tr
+                              key={`${u.farm}-${u.cost_center}-${u.kind}-${u.material_request || ""}-${u.issued_by || ""}`}
+                              className="border-b last:border-0"
+                            >
+                              <td className="px-3 py-2 font-medium">{u.farm}</td>
+                              <td className="px-3 py-2">{u.cost_center}</td>
+                              <td className="px-3 py-2 text-xs text-muted-foreground">
+                                {KIND_LABEL[u.kind] || u.kind}
+                              </td>
+                              <td className="px-3 py-2">{u.material_request || "—"}</td>
+                              <td className="px-3 py-2">{u.issued_by_name || u.issued_by || "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {money(u.value)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    </div>
+                    {unattrBy !== "transfers" && (
+                      <Pager
+                        page={unattrPage}
+                        pageSize={UNATTR_PAGE_SIZE}
+                        total={
+                          unattrBy === "request"
+                            ? data.unattributed_by_mr?.length ?? data.unattributed.length
+                            : unattrBy === "issuer"
+                              ? data.unattributed_by_issuer?.length ?? data.unattributed.length
+                              : data.unattributed.length
+                        }
+                        onPage={setUnattrPage}
+                        noun={unattrBy === "request" ? "requests" : unattrBy === "issuer" ? "issuers" : "rows"}
+                      />
+                    )}
                   </CardContent>
                 </Card>
+              )}
+
+              {unattrBy === "transfers" && !!data.unattributed.length && (
+                <UnaccountedTransfers
+                  from={from}
+                  to={to}
+                  crop={initialCrop}
+                  currency={data.currency}
+                  materialRequest={transferFilter.materialRequest}
+                  issuedBy={transferFilter.issuedBy}
+                  onClearFilter={() => setTransferFilter({})}
+                />
               )}
 
               {!!data.untargeted_items.length && (

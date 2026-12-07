@@ -110,10 +110,16 @@ def _uom_factor(item, uom):
 	return (stock, float(f)) if stock and f else (uom, 1.0)
 
 
-def mix_ingredients(rows, area=None) -> dict:
+def mix_ingredients(rows, area=None, greenhouse=None, when=None, exclude_wo=None) -> dict:
 	"""rows = [{item_code, qty, uom}] -> {item_code: {ingredients: [...]}} with the amount each
-	ingredient contributes to this plan and per hectare when `area` (ha) is known."""
+	ingredient contributes to this plan and per hectare when `area` (ha) is known. With a
+	`greenhouse`, each ingredient also carries `ytd`: what the approved sprays there have used
+	of it since 1 January (`ytd.py`), or None when there is none."""
 	area = float(area or 0)
+	ytd = {}
+	if greenhouse:
+		from . import ytd as Y
+		ytd = Y.ytd_for_greenhouse(greenhouse, when, exclude_wo)
 	by_item = load_ingredients([r.get("item_code") for r in rows])
 	out = {}
 	for r in rows:
@@ -125,6 +131,10 @@ def mix_ingredients(rows, area=None) -> dict:
 		for i in by_item.get(item, []):
 			a = ai_amount(r.get("qty"), uom, i["concentration"], i["concentration_unit"], factor)
 			amt = a["amount"]
-			ingredients.append({**i, **a, "per_ha": (amt / area) if amt is not None and area > 0 else None})
+			row = {**i, **a, "per_ha": (amt / area) if amt is not None and area > 0 else None}
+			if greenhouse:
+				from . import ytd as Y
+				row["ytd"] = ytd.get(Y.ingredient_key(i))
+			ingredients.append(row)
 		out[item] = {"ingredients": ingredients}
 	return out

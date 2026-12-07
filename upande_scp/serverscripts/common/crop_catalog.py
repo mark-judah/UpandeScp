@@ -178,6 +178,11 @@ def resolve_crop(crop, user: str | None = None) -> str:
     if not canon:
         frappe.throw(f"Unknown crop: {name}.", frappe.PermissionError)
     crop_scope.assert_crop(canon, user)
+    # Site-wide: a crop this site does not run is refused for everyone, on top of the
+    # per-user company gate above.
+    from upande_scp.serverscripts.common import site_capabilities
+
+    site_capabilities.assert_crop_enabled(canon)
     return canon
 
 
@@ -266,6 +271,30 @@ def bed_crops() -> list[str]:
     return sorted({farm_crop[f] for f in farms if f in farm_crop})
 
 
+def trap_crops() -> list[str]:
+    """Crops with at least one Trap: the Traps page is listed for these only, so a crop
+    shows it as soon as its first trap is registered.
+
+    A trap's crop is its station's (``Trap.greenhouse`` holds the greenhouse or block it
+    hangs in), resolved like any station: a block through what is planted on it, so on a
+    farm several crops share each trap counts for its own block's crop. A trap with only
+    a farm takes the farm's crop where the farm grows one crop, and no crop where it
+    grows several (nothing tells which)."""
+    rows = frappe.db.sql(
+        "select distinct ifnull(greenhouse, ''), ifnull(farm, '') from `tabTrap`"
+        " where ifnull(greenhouse, '') != '' or ifnull(farm, '') != ''"
+    )
+    if not rows:
+        return []
+    by_station = crops_for_greenhouses([gh for gh, _f in rows if gh])
+    out = set()
+    for gh, farm in rows:
+        crop = by_station.get(gh) if gh else block_fallback_crop(farm)
+        if crop:
+            out.add(crop)
+    return sorted(out)
+
+
 def crops_for_greenhouses(whs) -> dict:
     """``{warehouse: crop or None}`` by the `crop_for_greenhouse` rule, in a fixed
     number of queries however many warehouses (an approval list can hold hundreds)."""
@@ -298,12 +327,13 @@ def crops_for_greenhouses(whs) -> dict:
 
 def keep_crop(rows, crop, field: str = "custom_greenhouse") -> list:
     """The rows whose warehouse (``row[field]``) grows ``crop``. A blank crop keeps
-    everything — the back-compat "no crop section" call. Work Orders carry no crop,
-    so a plan belongs to the crop of the place it is for."""
+    everything (the back-compat "no crop section" call); an unknown crop keeps
+    nothing. Work Orders carry no crop, so a plan belongs to the crop of the place
+    it is for."""
     rows = list(rows or [])
-    canon = canonical(crop)
     if not (crop or "").strip():
         return rows
+    canon = canonical(crop)
     if not canon:
         return []
     crops = crops_for_greenhouses(r.get(field) for r in rows)

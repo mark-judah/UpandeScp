@@ -94,6 +94,31 @@ def _allowed_farms_for(user=None):
     )
 
 
+def crop_farms(crop=None):
+    """The farms a crop is grown on (``Crop Scouted`` → ``Farm Filter``), or ``None`` for no crop.
+
+    The stores pages are reached under a crop's route (``#/rose/...``): with a crop, each page only
+    shows that crop's farms' stores and transfers, so Lokitela (avocado) stock never shows on the
+    rose dashboard. Who may see which store is still decided by the keeper roster / elevated roles;
+    this only narrows it. A blank or unknown crop keeps the old, crop-blind behaviour.
+    """
+    from upande_scp.serverscripts.common import crop_catalog, crop_scope
+
+    canon = crop_catalog.canonical(crop) if crop else ""
+    if not canon:
+        return None
+    return crop_scope.farms_for_crop(canon) or set()
+
+
+def narrow_to_crop(allowed, farms):
+    """``allowed`` (None = every farm, else a list) narrowed to a crop's ``farms`` (None = no crop)."""
+    if farms is None:
+        return allowed
+    if allowed is None:
+        return sorted(farms)
+    return [f for f in allowed if f in farms]
+
+
 def allowed_stores_for(user=None):
     """``None`` => every store. Else the specific warehouses this user keeps.
 
@@ -184,7 +209,7 @@ def _chemical_group_items():
 
 
 @frappe.whitelist()
-def chemical_stock_overview() -> dict:
+def chemical_stock_overview(crop: str | None = None) -> dict:
     """In-stock chemicals across every warehouse.
 
     Returns:
@@ -200,10 +225,10 @@ def chemical_stock_overview() -> dict:
     for "only show chemicals in stock".
 
     Scoped to the caller's assigned farms unless they hold an admin/GM
-    role (see ``_allowed_farms_for``)."""
+    role (see ``_allowed_farms_for``), and to the route ``crop``'s farms (``crop_farms``)."""
     _check_perm()
 
-    allowed = _allowed_farms_for()
+    allowed = narrow_to_crop(_allowed_farms_for(), crop_farms(crop))
 
     # Mapped chemical/fertilizer stores across the caller's IN-SCOPE farms —
     # ALL farms for admin/GM (``allowed is None``), else only the farms the
@@ -399,7 +424,7 @@ def _store_level_bucket(stores: list, kind: str) -> dict:
 
 
 @frappe.whitelist()
-def farm_store_levels() -> dict:
+def farm_store_levels(crop: str | None = None) -> dict:
     """Comparative chemical/fertilizer levels across each ASSIGNED FARM's
     MAPPED store — ``Farm.custom_chemical_store`` / ``custom_fertilizer_store``
     — not name-matched warehouses.
@@ -419,7 +444,7 @@ def farm_store_levels() -> dict:
     role (see ``_allowed_farms_for``)."""
     _check_perm()
 
-    allowed = _allowed_farms_for()
+    allowed = narrow_to_crop(_allowed_farms_for(), crop_farms(crop))
     if allowed is None:
         farms = frappe.get_all(
             "Farm",
@@ -765,11 +790,33 @@ def bulk_assign_employee(names: str | list, employee: str) -> dict:
     }
 
 
+def plans_allocated(work_orders) -> dict:
+    """work_order -> True when every batch-tracked chemical on it has a planned batch.
+
+    A plan with no batch-tracked chemical counts as allocated (nothing to pick)."""
+    work_orders = [w for w in (work_orders or []) if w]
+    if not work_orders or not frappe.db.has_column("Work Order Item", "custom_batch_no"):
+        return {}
+    out = {w: True for w in work_orders}
+    for r in frappe.db.sql(
+        """SELECT woi.parent, woi.custom_batch_no
+           FROM `tabWork Order Item` woi
+           JOIN `tabItem` i ON i.name = woi.item_code
+           WHERE woi.parent IN %(w)s AND i.has_batch_no = 1 AND woi.required_qty > 0""",
+        {"w": tuple(work_orders)},
+        as_dict=True,
+    ):
+        if not r.custom_batch_no:
+            out[r.parent] = False
+    return out
+
+
 @frappe.whitelist()
 def list_draft_transfers(
     farm: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    crop: str | None = None,
 ) -> dict:
     """Return draft Material-Transfer-for-Manufacture Stock Entries
     whose work order is an Application Floor Plan.
@@ -820,6 +867,9 @@ def list_draft_transfers(
 
     if farm:
         rows = [r for r in rows if (r.get("farm") or "") == farm]
+    cf = crop_farms(crop)
+    if cf is not None:
+        rows = [r for r in rows if (r.get("farm") or "") in cf]
 
     # Employee assignment (bio_employee) is the only thing the bulk submit
     # needs server-side to validate the biometric. Pull it in one query so a
@@ -848,8 +898,12 @@ def list_draft_transfers(
     # somewhere else first, and finding that out after scanning a thumb is how
     # the queue at the counter forms.
     health = batch_health(names)
+    allocated = plans_allocated({r["work_order"] for r in rows if r.get("work_order")})
 
     for r in rows:
+        # The plan chose a batch for every batch-tracked chemical when it was planned: that
+        # stock is already set aside for it (batch_claims), the store keeper need not pick.
+        r["allocated"] = allocated.get(r.get("work_order"), False)
         r["employees"] = emp_by_se.get(r["name"], [])
         r["total_qty"] = float(r["total_qty"] or 0)
         r["item_count"] = int(r["item_count"] or 0)
@@ -963,6 +1017,7 @@ def list_planned_transfers(
     farm: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    crop: str | None = None,
 ) -> dict:
     """Plans awaiting GM approval, with the chemicals each one will need.
 
@@ -997,6 +1052,10 @@ def list_planned_transfers(
     farm_names = parse_names(farm)
     if farm_names:
         rows = [r for r in rows if r["farm"] in farm_names]
+    cf = crop_farms(crop)
+    if cf is not None:
+        rows = [r for r in rows if r["farm"] in cf]
+    if farm_names or cf is not None:
         kept = {r["work_order"] for r in rows}
         items = [r for r in items if r["work_order"] in kept]
 
@@ -1066,6 +1125,7 @@ def list_submitted_transfers(
     farm: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    crop: str | None = None,
 ) -> dict:
     """Submitted Material-Transfer-for-Manufacture Stock Entries — the
     dataset the Labels page picks from to print QR stickers.
@@ -1122,6 +1182,9 @@ def list_submitted_transfers(
 
     if farm:
         rows = [r for r in rows if (r.get("farm") or "") == farm]
+    cf = crop_farms(crop)
+    if cf is not None:
+        rows = [r for r in rows if (r.get("farm") or "") in cf]
 
     # QR availability flag + a representative URL the Labels page can
     # render in the live preview. Pull every File attached to these SEs

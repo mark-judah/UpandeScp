@@ -342,7 +342,7 @@ function PreviewLabel({
   );
 }
 
-export function Labels() {
+export function Labels({ initialCrop }: { initialCrop?: string } = {}) {
   const [rows, setRows] = useState<SubmittedTransferRow[]>([]);
   const [farms, setFarms] = useState<string[]>([]);
   const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
@@ -455,6 +455,7 @@ export function Labels() {
     fetchSubmittedTransfers({
       from_date: fromDate || undefined,
       to_date: toDate || undefined,
+      crop: initialCrop || undefined,
     })
       .then((r) => {
         setRows(r.rows);

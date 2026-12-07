@@ -3,9 +3,9 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 
-function withRoles(roles: string[]): void {
+function withRoles(roles: string[], extra: Record<string, unknown> = {}): void {
   (window as unknown as { SCP?: Record<string, unknown> }).SCP = {
-    bootstrap: { user: "u@example.com", roles },
+    bootstrap: { user: "u@example.com", roles, ...extra },
   };
 }
 
@@ -109,10 +109,52 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
   });
 
   it("hides the group from someone with none of its roles", () => {
-    withRoles(["SCP Spray Plan Approver"]);
+    withRoles(["SCP Scout"]);
     renderSidebar("rose");
     expect(personnel()).toBeNull();
+  });
+
+  it("shows an approver only the biological applicators, whose requests they decide", () => {
+    withRoles(["SCP Spray Plan Approver"], { biologicals: { setup: true, crop_slugs: ["rose"] } });
+    renderSidebar("rose");
+    expect(personnel()).toBeInTheDocument();
+    expect(screen.getByText("Biological Applicators")).toBeInTheDocument();
+    expect(screen.queryByText("Scouts")).toBeNull();
+    expect(screen.queryByText("Sprayers")).toBeNull();
+    expect(screen.queryByText("Teams")).toBeNull();
     expect(screen.getByText("Coverage")).toBeInTheDocument();
+  });
+
+  describe("Biological pages follow the predator setup and the crop's population", () => {
+    const GM = ["SCP General Manager"];
+
+    it("hides both when predators are not set up, whatever the roles", () => {
+      withRoles(GM, { biologicals: { setup: false, crop_slugs: [] } });
+      renderSidebar("rose");
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+      expect(screen.queryByText("Biologicals")).toBeNull();
+    });
+
+    it("lists Biologicals once set up, Applicators only for crops with population", () => {
+      const bio = { setup: true, crop_slugs: ["avocado"] };
+      withRoles(GM, { biologicals: bio });
+      const rose = renderSidebar("rose");
+      expect(screen.getByText("Biologicals")).toBeInTheDocument();
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+      rose.unmount();
+      withRoles(GM, { biologicals: bio });
+      renderSidebar("avocado");
+      expect(screen.getByText("Biological Applicators")).toBeInTheDocument();
+    });
+
+    it("hides them when the site switched the biologicals capability off", () => {
+      withRoles(GM, {
+        biologicals: { setup: true, crop_slugs: ["rose"] },
+        capabilities: { crops: [], crop_slugs: [], features: { biologicals: false } },
+      });
+      renderSidebar("rose");
+      expect(screen.queryByText("Biological Applicators")).toBeNull();
+    });
   });
 
   it("lists Approvals under every crop for an approver, and for nobody else", () => {
@@ -140,5 +182,58 @@ describe("Personnel group and Coverage (personnel spec P1–P3)", () => {
       expect(screen.getByText(label)).toBeInTheDocument();
       r.unmount();
     }
+  });
+});
+
+describe("Chemicals page", () => {
+  beforeEach(() => clearRoles());
+  afterEach(() => clearRoles());
+
+  it("is under Crop Protection on every crop for a general manager", () => {
+    for (const crop of ["rose", "avocado", "coffee", "potato"]) {
+      withRoles(["SCP General Manager"]);
+      const r = renderSidebar(crop);
+      const link = screen.getByText("Chemicals").closest("a, button");
+      expect(link).not.toBeNull();
+      r.unmount();
+    }
+  });
+
+  it("is hidden from the roles that could not open the old Settings tab", () => {
+    for (const roles of [["SCP Spray Plan Creator"], ["SCP Spray Plan Approver"], ["SCP Chemical Store Keeper"]]) {
+      withRoles(roles);
+      const r = renderSidebar("rose");
+      expect(screen.queryByText("Chemicals")).toBeNull();
+      r.unmount();
+    }
+  });
+
+  it("sits above the Settings links, not among them", () => {
+    withRoles(["SCP General Manager", "System Manager"]);
+    const { container } = renderSidebar("rose");
+    const links = Array.from(container.querySelectorAll("a, button")).map((el) => el.textContent?.trim() ?? "");
+    expect(links.indexOf("Chemicals")).toBeGreaterThan(-1);
+    expect(links.indexOf("Chemicals")).toBeLessThan(links.indexOf("Settings"));
+  });
+});
+
+describe("Settings sits at the very bottom", () => {
+  beforeEach(() => clearRoles());
+  afterEach(() => clearRoles());
+
+  it.each(["rose", "avocado", "coffee", "macadamia"])("on %s: the last links are the settings ones", (crop) => {
+    withRoles(["SCP General Manager", "System Manager"]);
+    const { container } = renderSidebar(crop);
+    const all = Array.from(container.querySelectorAll("a, button"))
+      .map((el) => el.textContent?.trim() ?? "")
+      .filter(Boolean);
+    // the nav links only: the footer (Notifications, Back to Desk) is not part of the rail's sections
+    const footer = all.findIndex((l) => l === "Notifications" || l === "Back to Desk");
+    const links = footer >= 0 ? all.slice(0, footer) : all;
+    const SETTINGS = ["Settings", "Farm access", "Farm structure"];
+    const settingsAt = links.findIndex((l) => SETTINGS.includes(l));
+    expect(settingsAt).toBeGreaterThan(0);
+    for (const label of links.slice(settingsAt)) expect(SETTINGS).toContain(label);
+    expect(links.indexOf("IT monitor")).toBeLessThan(settingsAt);
   });
 });

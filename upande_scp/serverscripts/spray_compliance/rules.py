@@ -290,8 +290,9 @@ def predator_harm(ctx) -> list[dict]:
 			if imp.get("persistence"):
 				extra.append(f"residue harmful for about {imp['persistence']} days")
 			detail = f" ({', '.join(extra)})" if extra else ""
+			stage = f" ({imp['stage']})" if imp.get("stage") else ""
 			out.append(violation("predator_harm",
-			                     f"{_name(ctx, item)} ({imp['ingredient']}) is {CLASS_NAMES[imp['cls']]} to {predator}{detail}, "
+			                     f"{_name(ctx, item)} ({imp['ingredient']}) is {CLASS_NAMES[imp['cls']]} to {predator}{stage}{detail}, "
 			                     f"which is in this greenhouse ({seen}).",
 			                     products=[item], targets=[predator]))
 	return out

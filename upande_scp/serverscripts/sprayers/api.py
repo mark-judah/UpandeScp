@@ -23,7 +23,7 @@ from upande_scp.serverscripts.common import crop_catalog, crop_scope
 from upande_scp.serverscripts.common import exposure_rules as R
 from upande_scp.serverscripts.sprayers import register
 
-MANAGER_ROLES = ("SCP General Manager", "System Manager")
+MANAGER_ROLES = ("SCP General Manager", "System Manager", "SCP CEO")
 SUPERVISOR_ROLE = "SCP Spray Supervisor"
 CREATOR_ROLE = "SCP Spray Plan Creator"
 #: Rostered (non-manager) roles and the Farm roster each one is scoped by.

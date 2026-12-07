@@ -106,6 +106,7 @@ export function WeekPicker({
           variant="outline"
           size="sm"
           disabled={disabled}
+          data-header-date=""
           className={cn(
             // Pill trigger — matches the DatePicker / header dropdowns.
             "h-9 gap-2 rounded-full border-transparent bg-card px-4 text-xs font-medium tabular-nums text-foreground shadow-[var(--sd-shadow-1)] hover:bg-card hover:text-foreground hover:shadow-[var(--sd-shadow-2)] [&>svg]:text-[var(--sd-quiet)]",

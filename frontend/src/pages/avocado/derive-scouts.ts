@@ -12,6 +12,8 @@ export function deriveScoutColorMap(data: ProcessedData | null): Map<string, str
   const scoutColors = new Map<string, string>();
   if (!data) return scoutColors;
   for (const e of data.entries) {
+    // any mapped unit (a tree, a triad, a GPS point) — not trees only: on a Hexa farm the entries
+    // carry triads, and keying on trees left every scout on the fallback colour
     if (!unitKey(e) || !e.scouts_name || scoutColors.has(e.scouts_name)) continue;
     scoutColors.set(e.scouts_name, SCOUT_PALETTE[scoutColors.size % SCOUT_PALETTE.length]);
   }

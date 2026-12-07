@@ -50,6 +50,7 @@ export function MapFloatingCard({
       role="dialog"
       aria-label={label ?? (typeof title === "string" ? title : undefined)}
       data-testid={testId}
+      data-shrink=""
       className={cn(
         docked
           ? "relative max-h-[min(60vh,32rem)] min-h-0 w-[min(320px,calc(100vw-1rem))]"

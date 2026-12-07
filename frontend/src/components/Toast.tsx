@@ -9,6 +9,7 @@ import {
 } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { playSound, toastSound } from "@/lib/sounds";
 
 /**
  * What just happened, said without moving the page — the same toast as the
@@ -92,6 +93,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       const body = String(text ?? "");
       if (!body.trim()) return 0;
       const id = next.current++;
+      // The matching sound (quiet, off by choice, thinned in a burst); a
+      // "loading" toast makes none.
+      const sound = toastSound(kind);
+      if (sound) playSound(sound);
       // Three at once is a stack nobody reads; the oldest goes (a running
       // "loading" toast is kept — its caller will dismiss it).
       setToasts((all) => {

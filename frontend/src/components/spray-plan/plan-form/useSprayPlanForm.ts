@@ -43,6 +43,7 @@ import { fetchSprayProductRates, type RateRow } from "@/lib/spray-rates";
 import { errorText } from "@/lib/errors";
 import { todayAt } from "@/lib/utils";
 import { clampNotPast } from "@/lib/schedule";
+import { useRealtime } from "@/hooks/use-realtime";
 
 /** Litres of water per hectare / the per-1000 L unit of a greenhouse tank-mix rate —
  *  same constant the legacy ``new_application_floor_plan.js`` used. */
@@ -569,6 +570,22 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
         .join(","),
     [chemicals],
   );
+
+  // Another planner (any farm) saved, stopped or transferred a plan touching one of this plan's
+  // stores and chemicals: refetch, so every batch's "free" figure is what is left right now.
+  // The server's locked check on save is still the final word; this only keeps screens honest.
+  const onClaimsChanged = useCallback(
+    (d: { warehouses?: string[]; items?: string[] }) => {
+      const pairs = sourceItemKey ? sourceItemKey.split(",") : [];
+      const hit = pairs.some((p) => {
+        const [source, item] = p.split("::");
+        return (d.warehouses || []).includes(source) && (d.items || []).includes(item);
+      });
+      if (hit) setReservedRefreshTick((t) => t + 1);
+    },
+    [sourceItemKey],
+  );
+  useRealtime("scp:stock_claims", onClaimsChanged);
 
   useEffect(() => {
     let cancelled = false;

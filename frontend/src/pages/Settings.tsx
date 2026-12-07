@@ -6,10 +6,12 @@
  *   • Spray Plan        — Spray Plan Settings (Single doctype) form.
  *   • Accounts          — cost-centre attribution + the GL account overrides.
  *   • Farms & Map       — Map Settings + per-farm coordinates.
- *   • Chemicals         — Item rows in the chemical groups with full
- *                         per-item edit drawer (rate, codes, targets).
  *   • Crop groups       — which crops sit together behind one section, Copy
  *                         from Production, each crop's Production link.
+ *
+ * The product catalogue (rates, codes, targets, retiring unused products) is not
+ * configuration, so it lives on its own Chemicals page. An old ``?tab=chemicals``
+ * link is sent there.
  *
  * The active tab persists via the URL hash (?tab=spray-plan), so a deep
  * link or browser back keeps the operator on the same section.
@@ -17,7 +19,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Beaker,
+  Accessibility,
   Gauge,
   Layers,
   ListOrdered,
@@ -33,7 +35,7 @@ import { RowsSkeleton } from "@/components/Loading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccessTab } from "@/components/settings/AccessTab";
 import { AccountsTab } from "@/components/settings/AccountsTab";
-import { ChemicalsTab } from "@/components/settings/ChemicalsTab";
+import { BiologicalsCard } from "@/components/settings/BiologicalsCard";
 import { FarmMapTab } from "@/components/settings/FarmMapTab";
 import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
@@ -41,7 +43,8 @@ import { OrderingTab } from "@/components/settings/OrderingTab";
 import { CropOverridesCard } from "@/components/settings/CropOverridesCard";
 import { CropGroupsTab } from "@/components/settings/CropGroupsTab";
 import { fetchCropSettings, type CropSettings } from "@/lib/settings-api";
-import { FrappeError } from "@/lib/frappe";
+import { FrappeError, bootstrap } from "@/lib/frappe";
+import { AccessibilityTab } from "@/components/settings/AccessibilityTab";
 import { errorText } from "@/lib/errors";
 import {
   fetchSettingsBundle,
@@ -49,13 +52,31 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals", "crop-groups",
+  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "accessibility", "crop-groups",
 ] as const;
 type TabId = (typeof TABS)[number];
+
+/** The roles that manage the site-wide and per-farm settings. Everyone else
+ *  sees only Accessibility, which is a per-viewer preference. */
+const ADMIN_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
+function isSettingsAdmin(): boolean {
+  const roles = bootstrap().roles || [];
+  return ADMIN_ROLES.some((r) => roles.includes(r));
+}
+
+/** `#/<crop>/settings?tab=chemicals` (the old tab) -> `#/<crop>/chemicals`. Returns whether it moved. */
+export function redirectLegacyChemicalsTab(): boolean {
+  const h = window.location.hash || "";
+  if (!/[?&]tab=chemicals\b/i.test(h)) return false;
+  const path = h.split("?")[0].replace(/\/settings$/, "/chemicals");
+  window.location.replace(path);
+  return true;
+}
 
 function getInitialTab(): TabId {
   const m = (window.location.hash || "").match(/[?&]tab=([a-z-]+)/i);
   const want = (m?.[1] || "").toLowerCase() as TabId;
+  if (!isSettingsAdmin()) return "accessibility";
   return (TABS as readonly string[]).includes(want) ? want : "access";
 }
 
@@ -103,7 +124,11 @@ function FormCardsSkeleton({ titles, columns = 2 }: { titles: string[]; columns?
 
 export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
   const crop = (initialCrop || "").trim();
+  const admin = isSettingsAdmin();
   const [tab, setTab] = useState<TabId>(getInitialTab);
+  useEffect(() => {
+    redirectLegacyChemicalsTab();
+  }, []);
   const [cropSettings, setCropSettings] = useState<CropSettings | null>(null);
   const [bundle, setBundle] = useState<SettingsBundle | null>(null);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
@@ -111,6 +136,11 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
 
   useEffect(() => {
     let cancelled = false;
+    // Not an admin: there is nothing to load, only the Accessibility tab.
+    if (!admin) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     if (crop) {
@@ -150,7 +180,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
 
   // Listen for external hash changes (back/forward, deep link).
   useEffect(() => {
-    const onChange = () => setTab(getInitialTab());
+    const onChange = () => {
+      if (!redirectLegacyChemicalsTab()) setTab(getInitialTab());
+    };
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
@@ -158,8 +190,8 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
   return (
     <div className="flex flex-col min-h-svh">
       <PageHeader
-        title="Spray Plan Settings"
-        eyebrow="Access · Plan rules · Accounts · Maps · Chemicals"
+        title={admin ? "Spray Plan Settings" : "Settings"}
+        eyebrow={admin ? "Access · Plan rules · Accounts · Maps · Accessibility" : "Accessibility"}
       />
 
       <section className="px-4 md:px-6 py-4">
@@ -190,7 +222,21 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
           </Card>
         )}
 
-        {!error && (loading || bundle) && (() => {
+        {(!admin || (!loading && error)) && (
+          <Tabs value="accessibility" className="mt-4 w-full">
+            <TabsList>
+              <TabsTrigger value="accessibility">
+                <Accessibility />
+                Accessibility
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="accessibility">
+              <AccessibilityTab />
+            </TabsContent>
+          </Tabs>
+        )}
+
+        {admin && !error && (loading || bundle) && (() => {
           // Access and Farms & Map are per-FARM already, and farms belong to
           // crops — so on a crop's page they show that crop's farms rather than
           // asking someone to find theirs among twelve. Falls back to all farms
@@ -202,7 +248,7 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
           // and listing all seventeen on the avocado page put sixteen farms in
           // front of somebody who wanted one.
           // The tabs are drawn from the first paint. Access, Thresholds, Ordering
-          // and Chemicals load their own data; the three that edit the
+          // load their own data; the three that edit the
           // settings bundle show their cards' frames until it lands.
           const farms = !bundle
             ? []
@@ -236,9 +282,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 <MapPin />
                 Farms & Map
               </TabsTrigger>
-              <TabsTrigger value="chemicals">
-                <Beaker />
-                Chemicals
+              <TabsTrigger value="accessibility">
+                <Accessibility />
+                Accessibility
               </TabsTrigger>
               <TabsTrigger value="crop-groups">
                 <Layers />
@@ -271,6 +317,9 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                   ]}
                 />
               )}
+              {/* Predators: which item group holds them. Gates the Biologicals pages. */}
+              <div className="h-4" />
+              <BiologicalsCard />
             </TabsContent>
             <TabsContent value="accounts">
               {crop ? <SiteWideNote /> : null}
@@ -310,9 +359,8 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 <FormCardsSkeleton titles={["Global default", "Per-farm coordinates"]} columns={1} />
               )}
             </TabsContent>
-            <TabsContent value="chemicals">
-              {crop ? <SiteWideNote /> : null}
-              <ChemicalsTab />
+            <TabsContent value="accessibility">
+              <AccessibilityTab />
             </TabsContent>
             <TabsContent value="crop-groups">
               {crop ? <SiteWideNote /> : null}

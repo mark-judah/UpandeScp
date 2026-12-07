@@ -46,12 +46,10 @@ def report_recipients():
         emails = _email_group_emails(REPORT_EMAIL_GROUP)
         if emails:
             return emails
-        frappe.log_error(
-            title="SCP reports: recipient group empty",
-            message=(
-                f"Email Group '{REPORT_EMAIL_GROUP}' has no subscribed members; "
-                f"falling back to the '{IT_FALLBACK_ROLE}' role."
-            ),
+        # An empty group is a setting not yet filled in, not an error: no Error Log for it.
+        frappe.logger("scp_reports").info(
+            f"Email Group '{REPORT_EMAIL_GROUP}' has no subscribed members; "
+            f"falling back to the '{IT_FALLBACK_ROLE}' role."
         )
     except Exception:
         frappe.log_error(

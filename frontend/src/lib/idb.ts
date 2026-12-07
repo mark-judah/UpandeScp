@@ -16,7 +16,12 @@ const DB_NAME = "upande_scp";
 // pre-v2 shape and the loaded_months registry blocked refetches; the
 // traps map needs coordinates on every entry, so on upgrade we drop the
 // entries store and clear the loaded_months pointer.
-const DB_VERSION = 3;
+// v4 — one more clean rehydrate: until the week refetch learnt to drop rows the server no longer
+// returns (replaceWeekEntries), entries deleted on the server (a purged seed, a deleted entry) lived
+// on in every browser that had cached their week. Drop them all once; weeks refetch on next view.
+// v5 — the mutara + main merge: cached rows predate the merged Scouting Entry (submitted
+// entries, zone source, mapping status) and the merged per-crop slices; drop them once as v4 did.
+const DB_VERSION = 5;
 const STORE_ENTRIES = "entries";
 const STORE_META = "meta";
 
@@ -62,6 +67,13 @@ function open(): Promise<IDBDatabase> {
               // Ignore — the meta keys may not exist yet.
             }
           }
+        }
+
+        // v4, v5: drop every cached entry and the whole meta bag (loaded-weeks registries,
+        // watermark, cached payloads), so nothing still claims a week is loaded.
+        if (oldVersion > 0 && oldVersion < 5) {
+          if (db.objectStoreNames.contains(STORE_ENTRIES)) db.deleteObjectStore(STORE_ENTRIES);
+          if (db.objectStoreNames.contains(STORE_META)) db.deleteObjectStore(STORE_META);
         }
 
         if (!db.objectStoreNames.contains(STORE_ENTRIES)) {
@@ -176,6 +188,42 @@ export async function deleteByName(names: string[]): Promise<void> {
     t.oncomplete = () => resolve();
     t.onerror = () => reject(t.error);
   });
+}
+
+/**
+ * Write a freshly fetched week and drop the cached rows the server no longer returns for it: rows
+ * dated inside [fromDate, toDate], inside the fetch's scope (crop / greenhouse-or-block, when given),
+ * and missing from ``entries``. Without this an entry deleted on the server (or a purged seed) lives
+ * on in every browser that cached its week. A row outside the scope is never touched, and a row the
+ * server did return is never deleted, so a scope that matches loosely can only delete less.
+ */
+/** The cached rows (already limited to the week's dates) that a fresh fetch of ``scope`` no longer
+ *  returns. Pure. A crop-less legacy row never matches a crop scope, so it is never dropped. */
+export function staleNames(
+  cached: Pick<IdbEntry, "name" | "crop_scouted" | "greenhouse" | "block">[],
+  fetched: Record<string, any>[],
+  scope: { crop?: string; greenhouse?: string } = {},
+): string[] {
+  const keep = new Set(fetched.map((e) => String(e.name)));
+  const crop = (scope.crop || "").toLowerCase();
+  const gh = scope.greenhouse || "";
+  return cached
+    .filter((e) => !keep.has(e.name))
+    .filter((e) => !crop || (e.crop_scouted || "").toLowerCase() === crop)
+    .filter((e) => !gh || e.greenhouse === gh || e.block === gh)
+    .map((e) => e.name);
+}
+
+export async function replaceWeekEntries(
+  entries: Record<string, any>[],
+  fromDate: string,
+  toDate: string,
+  scope: { crop?: string; greenhouse?: string } = {},
+): Promise<number> {
+  const stale = staleNames(await getEntriesInRange(fromDate, toDate), entries, scope);
+  await deleteByName(stale);
+  await putEntries(entries);
+  return stale.length;
 }
 
 export async function getEntriesInRange(

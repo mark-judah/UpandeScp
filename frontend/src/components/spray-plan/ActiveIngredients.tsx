@@ -65,6 +65,21 @@ export function ActiveIngredients({ items }: { items: MixIngredient[] | undefine
               Amount not worked out: the quantity unit does not fit {i.concentration_unit}.
             </div>
           ) : null}
+          {i.ytd !== undefined && (
+            <div className="mt-0.5 tabular-nums text-muted-foreground" data-testid="ingredient-ytd">
+              {i.ytd && i.ytd.unit && i.ytd.amount > 0 ? (
+                <>
+                  Used here this year <b className="text-foreground">{formatAmount(i.ytd.amount, i.ytd.unit)}</b>
+                  {" "}in {i.ytd.sprays} {i.ytd.sprays === 1 ? "spray" : "sprays"}
+                  {i.ytd.unknown > 0 ? ` (${i.ytd.unknown} more not worked out)` : ""}
+                </>
+              ) : i.ytd && i.ytd.unknown > 0 ? (
+                "Used here this year: amount not worked out"
+              ) : (
+                "Not used here this year"
+              )}
+            </div>
+          )}
         </div>
       ))}
     </div>

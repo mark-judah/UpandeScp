@@ -18,6 +18,7 @@ import {
   Gauge,
   Smartphone,
   History,
+  BadgeCheck,
   Images,
   Layers,
   LayoutDashboard,
@@ -58,7 +59,15 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarUser } from "@/components/SidebarUser";
 import { routeHash, cropDisplayName, type View } from "@/lib/router";
 import { isBlockGrown, useCropProfiles } from "@/lib/crop-profile";
-import { bootstrap } from "@/lib/frappe";
+import {
+  biologicalsSetUp,
+  bootstrap,
+  cropEnabled,
+  hasBiologicalPopulation,
+  hasCapability,
+  hasTraps,
+} from "@/lib/frappe";
+import { VIEW_CAPABILITY } from "@/lib/capabilities";
 import { useUnreadNotifications } from "@/hooks/use-notifications";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -102,12 +111,13 @@ interface NavSection {
 
 const STORE_KEEPER_ROLE = "SCP Chemical Store Keeper";
 // Crop-protection finances: the same roles the server's FINANCE_ROLES admits.
-const FINANCE_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
+const FINANCE_ROLES = ["SCP General Manager", "SCP CEO", "System Manager", "Administrator"];
 // Personnel (spec P3): the same roles serverscripts/sprayers/api.py and
 // serverscripts/scouts/api.py admit. A creator or supervisor is held to their
 // rostered farms by the server; the nav only decides whether the page shows.
 const SPRAY_PERSONNEL_ROLES = [
   "SCP General Manager",
+  "SCP CEO",
   "SCP Spray Plan Creator",
   "SCP Spray Supervisor",
   "System Manager",
@@ -115,6 +125,7 @@ const SPRAY_PERSONNEL_ROLES = [
 ];
 const SCOUT_PERSONNEL_ROLES = [
   "SCP General Manager",
+  "SCP CEO",
   "SCP Scouting User",
   "System Manager",
   "Administrator",
@@ -129,6 +140,15 @@ const PERSONNEL_SECTION: NavSection = {
       label: "Scouts",
       icon: UserRoundSearch,
       requireRoles: SCOUT_PERSONNEL_ROLES,
+    },
+    {
+      // Biological applicators (usually scouts) and their duties. The same people the server's
+      // biologicals.bio_request.scope admits: planners, approvers, supervisors, managers.
+      kind: "view",
+      view: "biological-applicators",
+      label: "Biological Applicators",
+      icon: Bug,
+      requireRoles: [...SPRAY_PERSONNEL_ROLES, "SCP Spray Plan Approver"],
     },
     {
       kind: "view",
@@ -194,6 +214,17 @@ const BIOLOGICALS_ITEM: NavItem = {
   ],
 };
 
+// The spray-product catalogue: rates, codes, targets, and which products are still in use.
+// Configuration lives under Settings; the catalogue is a working page of its own. The same
+// roles the settings admin tabs admit.
+const CHEMICALS_ITEM: NavItem = {
+  kind: "view",
+  view: "chemicals",
+  label: "Chemicals",
+  icon: Beaker,
+  requireRoles: ["SCP General Manager", "System Manager", "Administrator"],
+};
+
 // Every crop gets its own Approvals: the page is opened under the crop's route
 // and lists only plans for places growing that crop.
 const APPROVALS_ITEM: NavItem = {
@@ -229,6 +260,7 @@ const SCHEDULE_ITEM: NavItem = {
     "SCP Spray Plan Approver",
     "SCP Spray Supervisor",
     "SCP General Manager",
+    "SCP CEO",
     "SCP Scouting User",
     "System Manager",
     "Administrator",
@@ -327,29 +359,66 @@ const STORES_SECTION: NavSection = {
   ],
 };
 
+// The pages every crop has, whatever its mapping pattern (trees: block > tree, triads:
+// block > Hexa > triad, zones: greenhouse > bed/zone). Each crop's nav spreads
+// standardScoutingSections() and layers its own extras on, so a new crop gets all of them
+// without touching this file. Pages with no data for a crop still open onto an empty state.
+export const STANDARD_OVERVIEW_ITEMS: NavItem[] = [
+  { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
+  { kind: "view", view: "trends", label: "Trends", icon: LineChart },
+];
+export const STANDARD_SCOUTING_ITEMS: NavItem[] = [
+  { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
+  { kind: "view", view: "observations", label: "Observations", icon: Search },
+  { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
+  { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
+  { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
+  // Finds a scout checked, awaiting a manager's verdict. The roles the server's
+  // confirmation.MANAGER_ROLES admits.
+  {
+    kind: "view",
+    view: "confirmations",
+    label: "Confirmations",
+    icon: BadgeCheck,
+    requireRoles: ["SCP General Manager", "SCP Farm Manager", "SCP Spray Plan Creator", "System Manager", "Administrator"],
+  },
+];
+/** The views every crop's rail carries (for tests and for anything that must agree with the rail). */
+export const STANDARD_SCOUTING_VIEWS: View[] = [...STANDARD_OVERVIEW_ITEMS, ...STANDARD_SCOUTING_ITEMS].flatMap(
+  (i) => (i.kind === "view" ? [i.view] : []),
+);
+
+function standardScoutingSections(
+  opts: {
+    hideForRoles?: string[];
+    relabel?: Partial<Record<View, string>>;
+    extras?: { after: View; item: NavItem }[];
+  } = {},
+): NavSection[] {
+  const { hideForRoles, relabel = {}, extras = [] } = opts;
+  const build = (std: NavItem[]): NavItem[] =>
+    std.flatMap((it) => {
+      if (it.kind !== "view") return [it];
+      const base = relabel[it.view] ? { ...it, label: relabel[it.view]! } : it;
+      return [base, ...extras.filter((e) => e.after === it.view).map((e) => e.item)];
+    });
+  return [
+    { label: "Overview", ...(hideForRoles ? { hideForRoles } : {}), items: build(STANDARD_OVERVIEW_ITEMS) },
+    { label: "Scouting", ...(hideForRoles ? { hideForRoles } : {}), items: build(STANDARD_SCOUTING_ITEMS) },
+  ];
+}
+
 const ROSE_NAV: NavSection[] = [
   STORES_SECTION,
-  {
-    label: "Overview",
+  ...standardScoutingSections({
     hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
+    // Roses are scouted per greenhouse, and have the spray-coverage and dew-point views too.
+    relabel: { "scouting-map": "Scouting" },
+    extras: [
+      { after: "scouting-map", item: { kind: "view", view: "spraying", label: "Spraying", icon: Droplets } },
+      { after: "traps", item: { kind: "view", view: "dew-point", label: "Dew point", icon: Thermometer } },
     ],
-  },
-  {
-    label: "Scouting",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting", icon: MapPin },
-      { kind: "view", view: "spraying", label: "Spraying", icon: Droplets },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "dew-point", label: "Dew point", icon: Thermometer },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  }),
   {
     label: "Crop Protection",
     hideForRoles: [STORE_KEEPER_ROLE],
@@ -363,6 +432,7 @@ const ROSE_NAV: NavSection[] = [
       SCHEDULE_ITEM,
       REENTRY_ITEM,
       BIOLOGICALS_ITEM,
+      CHEMICALS_ITEM,
       CHEMICAL_STOCK_ITEM,
       LOANING_ITEM,
       PROCUREMENT_ITEM,
@@ -373,7 +443,8 @@ const ROSE_NAV: NavSection[] = [
         view: "settings",
         label: "Settings",
         icon: Settings,
-        requireRoles: ["SCP General Manager", "System Manager", "Administrator"],
+        // Open to everyone: the Accessibility tab is a per-viewer preference.
+        // The page itself shows the admin tabs only to these roles.
       },
       { ...STRUCTURE_ITEM, requireRoles: ["SCP General Manager", "System Manager", "Administrator"] },
       {
@@ -413,24 +484,7 @@ const ROSE_NAV: NavSection[] = [
 // crop gets its own dashboards/trends/scouting scoped to its farms.
 const AVOCADO_NAV: NavSection[] = [
   STORES_SECTION,
-  {
-    label: "Overview",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
-    ],
-  },
-  {
-    label: "Scouting",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections({ hideForRoles: [STORE_KEEPER_ROLE] }),
   {
     label: "Crop Protection",
     hideForRoles: [STORE_KEEPER_ROLE],
@@ -440,6 +494,7 @@ const AVOCADO_NAV: NavSection[] = [
       BLOCK_PLAN_ITEM,
       APPROVALS_ITEM,
       REENTRY_ITEM,
+      CHEMICALS_ITEM,
       SCHEDULE_ITEM,
       CHEMICAL_STOCK_ITEM,
       LOANING_ITEM,
@@ -469,6 +524,7 @@ const AVOCADO_NAV: NavSection[] = [
     // rosters and map, its thresholds and ordering. The site-wide tabs are
     // still here, marked as such, so nobody has to go to roses to find them.
     label: "Settings",
+    hideForRoles: [STORE_KEEPER_ROLE],
     items: [
       { kind: "view", view: "settings", label: "Settings", icon: Settings },
       STRUCTURE_ITEM,
@@ -476,29 +532,14 @@ const AVOCADO_NAV: NavSection[] = [
   },
 ];
 
-// Coffee — minimal nav for the triad tessellation test: Dashboard + the
-// (triad) Scouting map only.
+// Coffee (block > Hexa > triad): the standard pages plus the block plan.
 const COFFEE_NAV: NavSection[] = [
   STORES_SECTION,
-  {
-    label: "Overview",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-    ],
-  },
-  {
-    label: "Scouting",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections({ hideForRoles: [STORE_KEEPER_ROLE] }),
   {
     label: "Crop Protection",
     hideForRoles: [STORE_KEEPER_ROLE],
-    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, SCHEDULE_ITEM, CHEMICAL_STOCK_ITEM, LOANING_ITEM, PROCUREMENT_ITEM, POSTPONEMENTS_ITEM, TANK_MIXES_ITEM],
+    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, CHEMICALS_ITEM, SCHEDULE_ITEM, CHEMICAL_STOCK_ITEM, LOANING_ITEM, PROCUREMENT_ITEM, POSTPONEMENTS_ITEM, TANK_MIXES_ITEM],
   },
   {
     label: "Reports",
@@ -521,6 +562,7 @@ const COFFEE_NAV: NavSection[] = [
     // rosters and map, its thresholds and ordering. The site-wide tabs are
     // still here, marked as such, so nobody has to go to roses to find them.
     label: "Settings",
+    hideForRoles: [STORE_KEEPER_ROLE],
     items: [
       { kind: "view", view: "settings", label: "Settings", icon: Settings },
       STRUCTURE_ITEM,
@@ -532,29 +574,11 @@ const COFFEE_NAV: NavSection[] = [
 // yet — so a newly-scouted crop appears with a working sidebar automatically.
 const DEFAULT_CROP_NAV: NavSection[] = [
   STORES_SECTION,
-  {
-    label: "Overview",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "dashboard", label: "Dashboards", icon: LayoutDashboard },
-      { kind: "view", view: "trends", label: "Trends", icon: LineChart },
-    ],
-  },
-  {
-    label: "Scouting",
-    hideForRoles: [STORE_KEEPER_ROLE],
-    items: [
-      { kind: "view", view: "scouting-map", label: "Scouting Map", icon: Sprout },
-      { kind: "view", view: "observations", label: "Observations", icon: Search },
-      { kind: "view", view: "heatmaps", label: "Heatmaps", icon: Flame },
-      { kind: "view", view: "traps", label: "Traps", icon: Crosshair },
-      { kind: "view", view: "gallery", label: "Visual findings", icon: Images },
-    ],
-  },
+  ...standardScoutingSections({ hideForRoles: [STORE_KEEPER_ROLE] }),
   {
     label: "Crop Protection",
     hideForRoles: [STORE_KEEPER_ROLE],
-    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, SCHEDULE_ITEM, CHEMICAL_STOCK_ITEM, LOANING_ITEM, PROCUREMENT_ITEM, POSTPONEMENTS_ITEM, TANK_MIXES_ITEM],
+    items: [BLOCK_PLAN_ITEM, APPROVALS_ITEM, REENTRY_ITEM, CHEMICALS_ITEM, SCHEDULE_ITEM, CHEMICAL_STOCK_ITEM, LOANING_ITEM, PROCUREMENT_ITEM, POSTPONEMENTS_ITEM, TANK_MIXES_ITEM],
   },
   {
     label: "Reports",
@@ -574,7 +598,10 @@ const DEFAULT_CROP_NAV: NavSection[] = [
   {
     label: "Settings",
     hideForRoles: [STORE_KEEPER_ROLE],
-    items: [STRUCTURE_ITEM],
+    items: [
+      { kind: "view", view: "settings", label: "Settings", icon: Settings },
+      STRUCTURE_ITEM,
+    ],
   },
 ];
 
@@ -616,7 +643,7 @@ function withFarmAccess(sections: NavSection[]): NavSection[] {
   });
 }
 
-function navForCrop(crop: string): NavSection[] {
+export function navForCrop(crop: string): NavSection[] {
   // Any other block-grown crop (avocado, pivot vegetables) gets the block nav; the
   // crop's stations decide, not its name.
   const base =
@@ -624,7 +651,65 @@ function navForCrop(crop: string): NavSection[] {
     : crop === "coffee" ? COFFEE_NAV
     : isBlockGrown(crop) ? AVOCADO_NAV
     : DEFAULT_CROP_NAV;
-  return [...withFarmAccess(base), IT_SECTION];
+  return settingsLast(withoutEmptyPages([...withFarmAccess(base), IT_SECTION], crop));
+}
+
+/** Whether a view is switched on for this site and crop: its capability is on and, for
+ *  Traps, the crop has a trap. Hidden, not greyed: the item is not in the rail at all. */
+function viewAvailable(view: View, crop: string): boolean {
+  const cap = VIEW_CAPABILITY[view];
+  if (cap && !hasCapability(cap)) return false;
+  if (view === "traps" && !hasTraps(crop)) return false;
+  if (!biologicalViewAvailable(view, crop)) return false;
+  return true;
+}
+
+/** Biologicals: only once predators are set up (Settings links them to an Item Group); the
+ *  applicators page also needs population for the crop (bed, tree or hexa). See
+ *  serverscripts/biologicals/availability.py. */
+function biologicalViewAvailable(view: View, crop: string): boolean {
+  if (view === "biologicals") return biologicalsSetUp();
+  if (view === "biological-applicators") return hasBiologicalPopulation(crop);
+  return true;
+}
+
+/** Pages the site has switched off (Settings > Site) or that need data the crop doesn't
+ *  have yet (Traps until one of the crop's farms has a trap: bootstrap `trap_crops`) are
+ *  left out. A section left empty is dropped. A crop the site does not run has no rail. */
+function withoutEmptyPages(sections: NavSection[], crop: string): NavSection[] {
+  if (!cropEnabled(crop)) return [];
+  return sections
+    .map((sec) => ({
+      ...sec,
+      items: sec.items.filter((it) => it.kind !== "view" || viewAvailable(it.view, crop)),
+    }))
+    .filter((sec) => sec.items.length > 0);
+}
+
+/** The views that make up a rail's Settings section. */
+const SETTINGS_VIEWS = new Set<View>(["settings", "spray-plan-access", "structure"]);
+
+/** Settings sits at the very bottom of every rail: the settings views are lifted out of whatever
+ *  section declares them (each keeps its own role rules) into one last "Settings" section, and a
+ *  section left empty is dropped. */
+function settingsLast(sections: NavSection[]): NavSection[] {
+  const settings: NavItem[] = [];
+  const rest: NavSection[] = [];
+  // A role every source section hides from (the store keeper, whose rail is Stores only)
+  // does not see the lifted section either.
+  let hide: string[] | null = null;
+  for (const sec of sections) {
+    const keep = sec.items.filter((it) => !(it.kind === "view" && SETTINGS_VIEWS.has(it.view)));
+    const lifted = sec.items.filter((it) => it.kind === "view" && SETTINGS_VIEWS.has(it.view));
+    if (lifted.length) {
+      settings.push(...lifted);
+      const own = sec.hideForRoles ?? [];
+      hide = hide === null ? [...own] : hide.filter((r) => own.includes(r));
+    }
+    if (keep.length) rest.push(keep.length === sec.items.length ? sec : { ...sec, items: keep });
+  }
+  if (!settings.length) return rest;
+  return [...rest, { label: "Settings", ...(hide && hide.length ? { hideForRoles: hide } : {}), items: settings }];
 }
 
 function userHasAnyRole(required: string[] | undefined, userRoles: string[]): boolean {
@@ -675,6 +760,13 @@ function isHiddenForUser(
  *  "denied" would break navigation the moment someone adds a page.
  */
 export function canOpenView(view: View, crop: string, userRoles: string[]): boolean {
+  // 0. What the site runs, before any role: a crop or area the site has switched off is
+  //    closed to everyone, by URL as much as by link. (The server refuses the data too.)
+  if (!cropEnabled(crop)) return false;
+  const cap = VIEW_CAPABILITY[view];
+  if (cap && !hasCapability(cap)) return false;
+  if (!biologicalViewAvailable(view, crop)) return false;
+
   // 1. The crop the user is actually in. A section hidden from them hides every
   //    view inside it, whatever the item says.
   for (const section of navForCrop(crop)) {
@@ -921,7 +1013,7 @@ export function AppSidebar({
         className={cn(
           "transition-shadow duration-200",
           moreBelow &&
-            "border-t border-sidebar-border shadow-[0_-6px_14px_-10px_rgba(10,10,10,0.16)]",
+            "border-t border-sidebar-border shadow-[0_-6px_14px_-10px_var(--sd-edge)]",
         )}
       >
         {/* Notifications — a normal sidebar item, pinned to the footer rather

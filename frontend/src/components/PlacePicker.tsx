@@ -27,6 +27,7 @@ import {
   type FarmHouses, type Place,
 } from "@/lib/places";
 import { routeCrop } from "@/lib/router";
+import { useCropFarmNames } from "@/hooks/use-crop-farm-names";
 import { cn } from "@/lib/utils";
 
 export type PlaceLevel = "both" | "farm" | "greenhouse";
@@ -92,10 +93,15 @@ export function PlacePicker({
   const baseId = useId();
   const crop = cropProp ?? routeCrop();
 
-  const farmMap = useMemo<FarmHouses>(
-    () => (Array.isArray(farms) ? Object.fromEntries(farms.filter(Boolean).map((f) => [f, []])) : farms),
-    [farms],
-  );
+  // Only the route crop's farms are ever offered, whatever list the page built.
+  const cropFarms = useCropFarmNames(crop);
+  const farmMap = useMemo<FarmHouses>(() => {
+    const all: FarmHouses = Array.isArray(farms)
+      ? Object.fromEntries(farms.filter(Boolean).map((f) => [f, []]))
+      : farms;
+    if (!cropFarms) return all;
+    return Object.fromEntries(Object.entries(all).filter(([f]) => cropFarms.has(f)));
+  }, [farms, cropFarms]);
   const farmNames = useMemo(() => Object.keys(farmMap).filter(Boolean), [farmMap]);
   const single = farmNames.length === 1 && fixedWhenSingle;
   const withHouses = level !== "farm";

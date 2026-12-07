@@ -145,6 +145,9 @@ def get_pending_work_orders(
     Anything unrecognised falls back to ``scheduled``, so an older caller that
     sends nothing keeps exactly the behaviour it had.
     """
+    # The crop section the page is open in (`#/avocado/approvals`): only plans for
+    # places growing that crop. Blank keeps every crop, as older callers expect.
+    crop = crop_catalog.resolve_crop(crop)
     params = {"type": AFP_TYPE}
     where = [
         "custom_type = %(type)s",

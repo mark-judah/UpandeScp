@@ -353,7 +353,10 @@ K_DASH_AGG_PREFIX = "scp:dash_agg"
 # (common/prevalence.py), and payloads carry margin / sections / reliability.
 # "pha1": a block-grown crop's Overview / Pests / Diseases payloads carry per-hectare
 # figures (``perHa``) and judge alerts against the per-ha threshold.
-K_DASH_AGG_SCHEMA = "pha1"
+# "grp1": payloads carry ``_sets`` (members of their distinct counts, full figures
+# behind their top-N lists) so a crop group's dashboard is put together from its
+# crops' payloads (_multi_crop); dailyPercent rows carry ``stations``.
+K_DASH_AGG_SCHEMA = "grp1"
 # Versioning the key with K_SCOUTING_PAYLOAD_VERSION was the original design,
 # but every Scouting Entry insert/update bumps that stamp via
 # cache_utils.invalidate_on_change — on a busy site (mobile syncs) the

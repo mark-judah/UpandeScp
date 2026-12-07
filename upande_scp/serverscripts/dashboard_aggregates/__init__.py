@@ -7,6 +7,7 @@ actual SQL and aggregation work.
 import frappe
 
 from upande_scp.serverscripts.common import crop_catalog
+from upande_scp.serverscripts.dashboard_aggregates import _multi_crop
 
 from upande_scp.serverscripts.dashboard_aggregates._overview        import overview as _overview
 from upande_scp.serverscripts.dashboard_aggregates._pests_diseases  import pests    as _pests
@@ -52,42 +53,54 @@ def _truthy(v) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "y")
 
 
-def _call(impl, **kwargs):
+def _call(impl, multi: str | None = None, **kwargs):
     """Common entry: read force flag, drop it, resolve the crop, delegate.
 
     The crop is canonicalised and access-checked here, once, so every aggregate's
     cache key holds `Rose` (never `rose`) and a user can never ask for a crop
     they may not see.
+
+    ``crop`` may name several crops (a crop group's page: a JSON list, read by
+    ``crop_scope.crop_list``). An endpoint with a ``multi`` merger computes each
+    crop on its own — each cached exactly as that crop's own page caches it — and
+    puts the payloads together (``_multi_crop``). Any other endpoint shows one crop
+    at a time and refuses several.
     """
     force = _truthy(kwargs.pop("force", "")) if "force" in kwargs else False
+    crops = crop_catalog.resolve_crops(kwargs.get("crop")) if "crop" in kwargs else []
+    if len(crops) > 1:
+        if not multi:
+            frappe.throw("This view shows one crop at a time.")
+        parts = [(c, impl({**kwargs, "crop": c}, force=force)) for c in crops]
+        return _multi_crop.MERGERS[multi](parts)
     if "crop" in kwargs:
-        kwargs["crop"] = crop_catalog.resolve_crop(kwargs.get("crop"))
-    return impl(kwargs, force=force)
+        kwargs["crop"] = crops[0] if crops else ""
+    return _multi_crop.strip_private(impl(kwargs, force=force))
 
 
 @frappe.whitelist()
 def overview(**kwargs):
-    return _call(_overview, **kwargs)
+    return _call(_overview, multi="overview", **kwargs)
 
 
 @frappe.whitelist()
 def pests(**kwargs):
-    return _call(_pests, **kwargs)
+    return _call(_pests, multi="pests", **kwargs)
 
 
 @frappe.whitelist()
 def diseases(**kwargs):
-    return _call(_diseases, **kwargs)
+    return _call(_diseases, multi="diseases", **kwargs)
 
 
 @frappe.whitelist()
 def traps(**kwargs):
-    return _call(_traps, **kwargs)
+    return _call(_traps, multi="traps", **kwargs)
 
 
 @frappe.whitelist()
 def kpi_series(**kwargs):
-    return _call(_kpi_series, **kwargs)
+    return _call(_kpi_series, multi="kpi_series", **kwargs)
 
 
 @frappe.whitelist()
@@ -154,7 +167,7 @@ def quality(**kwargs):
     force = _truthy(kwargs.pop("force", "")) if "force" in kwargs else False
     if "crop" in kwargs:
         kwargs["crop"] = crop_catalog.resolve_crop(kwargs.get("crop"))
-    return _quality(kwargs, force=force, farms_map=farms_map)
+    return _multi_crop.strip_private(_quality(kwargs, force=force, farms_map=farms_map))
 
 
 @frappe.whitelist()

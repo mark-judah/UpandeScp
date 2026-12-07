@@ -76,9 +76,14 @@ def _build(from_date, to_date, crop, scope, job_id: str = "") -> dict:
     recent = _recent_activity(where, params)
 
     kpis["highAlerts"] = alerts_total
+    sets = _private_sets(where, params, obs)
 
     publish_progress(job_id, 100, "")
     return {
+        # Members behind the distinct counts, so a crop group's payload can be put
+        # together from its crops' without counting a scout twice (_multi_crop).
+        # Stripped from every response.
+        "_sets": sets,
         "kpis": kpis,
         "daily": daily,
         "rangeTotals": range_totals,
@@ -89,6 +94,51 @@ def _build(from_date, to_date, crop, scope, job_id: str = "") -> dict:
         "recentActivity": recent,
         "activeAlerts": active,
         **({"perHa": {"round": per_ha["round"], "overTotal": per_ha["overTotal"]}} if per_ha else {}),
+    }
+
+
+def _private_sets(where: str, params: dict, obs: list) -> dict:
+    """The members of the Overview's distinct counts and its full per-scout figures
+    (the payload keeps only the top rows), for ``_multi_crop.merge_overview``."""
+    scouts = sorted(
+        r[0] for r in frappe.db.sql(
+            f"SELECT DISTINCT se.scouts_name FROM `tabScouting Entry` se WHERE {where}", params,
+        ) if r[0]
+    )
+    houses = {"Greenhouse": set(), "Block": set()}
+    for name, kind in frappe.db.sql(
+        f"""
+        SELECT DISTINCT w.name, w.warehouse_type
+        FROM `tabScouting Entry` se
+        JOIN `tabWarehouse` w ON w.name IN (se.greenhouse, se.block)
+        WHERE {where}
+        """,
+        params,
+    ):
+        if kind in houses:
+            houses[kind].add(name)
+    days: dict = {}
+    per_scout: dict = {}
+    seen = set()
+    for r in obs:
+        sid = (r.scouts_name or "").strip()
+        if not sid:
+            continue
+        b = per_scout.setdefault(sid, {"entries": 0, "pests": 0, "diseases": 0})
+        if r.name not in seen:
+            seen.add(r.name)
+            b["entries"] += 1
+            days.setdefault(str(r.date_of_capture)[:10], set()).add(sid)
+        if r.kind == "pest":
+            b["pests"] += 1
+        elif r.kind == "disease":
+            b["diseases"] += 1
+    return {
+        "scouts": scouts,
+        "greenhouses": sorted(houses["Greenhouse"]),
+        "blocks": sorted(houses["Block"]),
+        "scoutDays": {d: sorted(v) for d, v in days.items()},
+        "perScout": per_scout,
     }
 
 

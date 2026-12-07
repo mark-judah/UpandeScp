@@ -188,6 +188,9 @@ class TestScoutingUnitMapping(IntegrationTestCase):
 		return zone
 
 	def test_greenhouse_entry_without_bed_maps_to_nearest_zone(self):
+		# Opt-in per site (Settings: map greenhouse entries with no bed to the nearest zone).
+		frappe.db.set_single_value(SETTINGS, "map_greenhouse_entries_from_gps", 1)
+		frappe.clear_cache()
 		# North Pole-side of Kenya, away from other zones.
 		zone = self._zone(None, GH, 36.9, 0.2)
 		doc = self._send(
@@ -197,7 +200,42 @@ class TestScoutingUnitMapping(IntegrationTestCase):
 		self.assertEqual(doc.bed, zone.bed)
 		self.assertEqual(doc.mapping_status, "Mapped")
 
+	def test_greenhouse_entry_without_bed_keeps_gps_zone_when_setting_off(self):
+		# The default (Kaitet's greenhouses): an entry with no bed is not put on a zone by GPS.
+		frappe.db.set_single_value(SETTINGS, "map_greenhouse_entries_from_gps", 0)
+		frappe.clear_cache()
+		self._zone(None, GH, 36.9, 0.2)
+		doc = self._send(
+			block=None, greenhouse=GH, latitude=0.2 + 1 / M_PER_DEG, longitude=36.9001, accuracy=3
+		)
+		self.assertFalse(doc.zone)
+		self.assertFalse(doc.bed)
+
+	def test_block_entry_is_mapped_whatever_the_greenhouse_setting(self):
+		frappe.db.set_single_value(SETTINGS, "map_greenhouse_entries_from_gps", 0)
+		frappe.clear_cache()
+		t, lat, lon = self._tree()
+		doc = self._send(latitude=lat, longitude=lon, accuracy=3)
+		self.assertEqual(doc.tree, t.name)
+		self.assertEqual(doc.mapping_status, "Mapped")
+
+	def test_missing_coordinates_refused_without_the_gps_setting(self):
+		# The doctype no longer requires latitude/longitude; the endpoint does, unless a picked
+		# zone, a trap count or "save without a GPS fix" stands in for them.
+		frappe.db.set_single_value(SETTINGS, "save_without_gps_fix", 0)
+		frappe.clear_cache()
+		result = self._post(latitude=None, longitude=None, accuracy=None)
+		self.assertEqual(result["status"], "error", result)
+		self.assertIn("Latitude and longitude are required", result["message"])
+
+	def test_missing_coordinates_saved_with_the_gps_setting(self):
+		doc = self._send(latitude=None, longitude=None, accuracy=None)
+		self.assertIsNone(doc.latitude)
+		self.assertIsNone(doc.longitude)
+
 	def test_greenhouse_entry_far_from_zone_is_to_be_mapped(self):
+		frappe.db.set_single_value(SETTINGS, "map_greenhouse_entries_from_gps", 1)
+		frappe.clear_cache()
 		self._zone(None, GH, 36.9, 0.2)
 		doc = self._send(block=None, greenhouse=GH, latitude=0.2 + 500 / M_PER_DEG, longitude=36.9001, accuracy=3)
 		self.assertFalse(doc.zone)

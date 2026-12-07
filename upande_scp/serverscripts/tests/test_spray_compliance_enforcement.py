@@ -20,6 +20,11 @@ def _set_mode(rule, mode):
 class _Base(unittest.TestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# Capability switches read tabSingles directly; tests that patch frappe.db.sql
+		# would otherwise be handed them. They are not what these tests are about.
+		p = mock.patch("upande_scp.serverscripts.common.site_capabilities.has", return_value=True)
+		p.start()
+		self.addCleanup(p.stop)
 		self._modes = {r: frappe.db.get_single_value(S, f"rule_{r}") for r in E.RULES}
 		for r in E.RULES:
 			_set_mode(r, "Off")
@@ -350,6 +355,8 @@ class TestDraftWiring(_Base):
 			mock.patch.object(D, "_resolve_cost_center_with_override", return_value=None),
 			mock.patch.object(D, "_assert_same_company"),
 			mock.patch.object(D, "_resolve_kit_warehouse", return_value=None),
+			# the spray-team rule reads the site's team setting (blank = Block); not under test here
+			mock.patch.object(D.team_rules, "enforce", return_value=[]),
 			mock.patch.object(bom_resolver, "create_bom_for_plan", self.mint),
 			mock.patch("frappe.model.document.Document.insert", self.write),
 			mock.patch("frappe.model.document.Document.save", self.write),

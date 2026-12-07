@@ -78,6 +78,13 @@ def _run_bulk(names, transfer_maker):
 
 
 class TestBulkApproveCreatesTransfer(unittest.TestCase):
+    def setUp(self):
+        # The site's capability switches are read straight from tabSingles, which the fake
+        # database below refuses: they are not what this test is about.
+        p = mock.patch("upande_scp.serverscripts.common.site_capabilities.has", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_every_bulk_approved_work_order_gets_a_material_transfer(self):
         made = []
         _run_bulk(

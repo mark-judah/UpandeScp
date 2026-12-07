@@ -90,9 +90,10 @@ class TestApprovalRealtime(unittest.TestCase):
         from upande_scp import hooks
         wo = hooks.doc_events["Work Order"]
         base = "upande_scp.serverscripts.spray_plan_ops.approval_realtime."
-        self.assertEqual(wo["after_insert"], base + "after_insert")
-        self.assertEqual(wo["on_submit"], base + "on_submit")
-        self.assertEqual(wo["on_update"], base + "on_update")
+        as_list = lambda v: v if isinstance(v, list) else [v]  # other handlers may share the event
+        self.assertIn(base + "after_insert", as_list(wo["after_insert"]))
+        self.assertIn(base + "on_submit", as_list(wo["on_submit"]))
+        self.assertIn(base + "on_update", as_list(wo["on_update"]))
 
 
 class TestRecipients(unittest.TestCase):

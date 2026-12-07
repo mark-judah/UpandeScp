@@ -1,0 +1,74 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const call = vi.fn();
+vi.mock("@/lib/frappe", async (orig) => ({
+  ...(await orig<typeof import("@/lib/frappe")>()),
+  call: (...a: unknown[]) => call(...a),
+}));
+
+import { CropGroupsTab, CopyPreview } from "@/components/settings/CropGroupsTab";
+import type { CopyPlan, CropGroupSettings } from "@/lib/crop-groups";
+
+const crop = (c: string, unit: string, link = "") => ({
+  crop: c, label: c, slug: c.toLowerCase(), primary_unit: unit, block_grown: unit !== "Zone",
+  production_field_crop: link,
+});
+
+const SETTINGS = (production: boolean): CropGroupSettings => ({
+  groups: [
+    {
+      name: "Pivots", group_name: "Pivots", slug: "pivots", enabled: 1, sort_order: 1,
+      source: "Production Section", source_name: "Pivots", crops: ["Onion"], unit: "Triad",
+    },
+  ],
+  production_available: production,
+  can_manage: true,
+  crops: [crop("Onion", "Triad", "Onion"), crop("Potato", "Triad"), crop("Rose", "Zone"), crop("New", "")],
+  field_crops: production ? ["Onion", "Maize"] : [],
+});
+
+describe("Settings ▸ Crop groups", () => {
+  beforeEach(() => call.mockReset());
+
+  it("a crop on another unit is disabled with the reason; unknown units stay open", async () => {
+    call.mockResolvedValue(SETTINGS(true));
+    render(<CropGroupsTab />);
+    await waitFor(() => screen.getByTestId("crop-group-row"));
+    fireEvent.click(screen.getByRole("button", { name: "Crops in this group" }));
+    const rose = screen.getByTestId("group-crop-rose");
+    expect(rose.getAttribute("aria-disabled")).toBe("true");
+    expect(rose.getAttribute("title")).toContain("cannot share a group");
+    expect(screen.getByTestId("group-crop-new").getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByTestId("group-crop-potato").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("Copy from Production only shows where production is installed", async () => {
+    call.mockResolvedValue(SETTINGS(false));
+    const { unmount } = render(<CropGroupsTab />);
+    await waitFor(() => screen.getByTestId("crop-group-row"));
+    expect(screen.queryByText("Copy from Production")).toBeNull();
+    unmount();
+    call.mockResolvedValue(SETTINGS(true));
+    render(<CropGroupsTab />);
+    await waitFor(() => screen.getByText("Copy from Production"));
+  });
+
+  it("the preview names splits, unmapped Production crops and skipped groups", () => {
+    const plan: CopyPlan = {
+      source: "Production Section", production_available: true, applied: false, autolinked: { Corn: "Maize" },
+      stale: [],
+      unmapped: [{ source_name: "Pivots", field_crops: ["Lettuce"] }],
+      groups: [
+        { action: "create", name: null, group_name: "Pivots · Triads", source_name: "Pivots", crops: ["Onion"], unit: "Triad", added: ["Onion"], removed: [], note: "Pivots mixes scouting units; these are its triads crops." },
+        { action: "conflict", name: "Phases", group_name: "Phases", source_name: "Phases", crops: ["Avocado"], unit: "", added: [], removed: [], note: "A Manual group is already called Phases; it is left alone." },
+      ],
+    };
+    render(<CopyPreview plan={plan} labelOf={(c) => c} />);
+    expect(screen.getByText("Pivots · Triads")).toBeTruthy();
+    expect(screen.getByText(/mixes scouting units/)).toBeTruthy();
+    expect(screen.getByText(/Pivots: Lettuce/)).toBeTruthy();
+    expect(screen.getByText("Skipped")).toBeTruthy();
+    expect(screen.getByText(/Corn → Maize/)).toBeTruthy();
+  });
+});

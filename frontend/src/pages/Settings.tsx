@@ -8,6 +8,8 @@
  *   • Farms & Map       — Map Settings + per-farm coordinates.
  *   • Chemicals         — Item rows in the chemical groups with full
  *                         per-item edit drawer (rate, codes, targets).
+ *   • Crop groups       — which crops sit together behind one section, Copy
+ *                         from Production, each crop's Production link.
  *
  * The active tab persists via the URL hash (?tab=spray-plan), so a deep
  * link or browser back keeps the operator on the same section.
@@ -17,6 +19,7 @@ import { useEffect, useState } from "react";
 import {
   Beaker,
   Gauge,
+  Layers,
   ListOrdered,
   MapPin,
   Scale,
@@ -36,6 +39,7 @@ import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
 import { OrderingTab } from "@/components/settings/OrderingTab";
 import { CropOverridesCard } from "@/components/settings/CropOverridesCard";
+import { CropGroupsTab } from "@/components/settings/CropGroupsTab";
 import { fetchCropSettings, type CropSettings } from "@/lib/settings-api";
 import { FrappeError } from "@/lib/frappe";
 import { errorText } from "@/lib/errors";
@@ -45,7 +49,7 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals",
+  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "chemicals", "crop-groups",
 ] as const;
 type TabId = (typeof TABS)[number];
 
@@ -56,8 +60,11 @@ function getInitialTab(): TabId {
 }
 
 function pushTabHash(tab: TabId) {
-  const base = window.location.hash.split("?")[0] || "#/settings";
-  window.location.hash = `${base}?tab=${tab}`;
+  const [base, query] = window.location.hash.split("?");
+  // Keep the rest of the query (a crop group's `crops`), replace only the tab.
+  const params = new URLSearchParams(query || "");
+  params.set("tab", tab);
+  window.location.hash = `${base || "#/settings"}?${params.toString().replace(/%2C/g, ",")}`;
 }
 
 /** A short note on a tab whose values are the same for every crop, so nobody
@@ -233,6 +240,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 <Beaker />
                 Chemicals
               </TabsTrigger>
+              <TabsTrigger value="crop-groups">
+                <Layers />
+                Crop groups
+              </TabsTrigger>
             </TabsList>
 
             <TabsContent value="access">
@@ -302,6 +313,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
             <TabsContent value="chemicals">
               {crop ? <SiteWideNote /> : null}
               <ChemicalsTab />
+            </TabsContent>
+            <TabsContent value="crop-groups">
+              {crop ? <SiteWideNote /> : null}
+              <CropGroupsTab />
             </TabsContent>
           </Tabs>
           );

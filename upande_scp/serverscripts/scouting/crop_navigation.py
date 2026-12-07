@@ -173,47 +173,109 @@ def _slug(label: str) -> str:
 	return (label or "").strip().lower().replace(" ", "-")
 
 
+def _tiles_for(label: str, block_grown: bool):
+	# Try the crop as named, then its singular — a farm that calls the crop
+	# "Roses" should still get the rose tiles and the rose mark.
+	return (
+		CROP_TILES.get(label)
+		or CROP_TILES.get(label.rstrip("s"))
+		or (BLOCK_TILES if block_grown else DEFAULT_TILES)
+	)
+
+
+def _mark_for(slug: str):
+	return CROP_MARKS.get(slug) or CROP_MARKS.get(slug.rstrip("s"))
+
+
+def representative_crop(crops: list, profiles: dict) -> str | None:
+	"""The crop whose pages a group's section offers: the first with a known scouting
+	unit (a group's crops share one, so any of them reads the same), else the first.
+	Pure."""
+	for c in crops:
+		if (profiles.get(c) or {}).get("primary_unit"):
+			return c
+	return crops[0] if crops else None
+
+
+def build_navigation(crops: list, profiles: dict, groups: list) -> list:
+	"""The desk sections. Pure.
+
+	``crops``     [{"name", "crop_name"}] the user may see, in order
+	``profiles``  {crop: crop profile}
+	``groups``    enabled crop groups, each holding only crops the user may see
+
+	Without groups: one section per crop, as always. With groups: one section per
+	group (its tiles are its crops' pages, linked under the group's slug), then a
+	section for every crop that is in no group — nothing disappears.
+	"""
+	out = []
+	grouped: set = set()
+	labels = {r["name"]: (r.get("crop_name") or r["name"] or "").strip() for r in crops}
+	for g in groups:
+		members = [c for c in g.get("crops") or [] if c in labels]
+		if not members:
+			continue
+		grouped.update(members)
+		rep = representative_crop(members, profiles)
+		rep_label = labels.get(rep, rep or "")
+		tiles = _tiles_for(rep_label, bool((profiles.get(rep) or {}).get("block_grown")))
+		mark = _mark_for(_slug(rep_label)) if len(members) == 1 else None
+		out.append(
+			{
+				"kind": "group",
+				"crop": g["group_name"],
+				"slug": g["slug"],
+				"crops": [labels[c] for c in members],
+				"icon": mark[0] if mark else "",
+				"accent": mark[1] if mark else "",
+				"tiles": [_tile(g["slug"], view, tl, sub) for (view, tl, sub) in tiles],
+			}
+		)
+	for row in crops:
+		if row["name"] in grouped:
+			continue
+		label = labels[row["name"]]
+		if not label:
+			continue
+		slug = _slug(label)
+		tiles = _tiles_for(label, bool((profiles.get(row["name"]) or {}).get("block_grown")))
+		mark = _mark_for(slug)
+		out.append(
+			{
+				"kind": "crop",
+				"crop": label,
+				"slug": slug,
+				"crops": [label],
+				"icon": mark[0] if mark else "",
+				"accent": mark[1] if mark else "",
+				"tiles": [_tile(slug, view, tl, sub) for (view, tl, sub) in tiles],
+			}
+		)
+	return out
+
+
 @frappe.whitelist()
 def get_crop_navigation() -> list:
-	"""One entry per scouted crop: its mark, its accent and its own links.
+	"""One entry per scouted crop — or, once crop groups exist, per enabled group and
+	per crop in no group: its mark, its accent and its own links.
 
 	Read by the "SCP Navigation" workspace block. Every scouted crop appears,
 	including one this module has never heard of — it gets the default tiles and
 	a generic mark, which is a working section rather than an absence.
 	"""
+	from upande_scp.serverscripts.common import crop_groups, crop_profile, crop_scope
+
 	crops = frappe.get_all(
 		"Crop Scouted", fields=["name", "crop_name"], order_by="crop_name asc"
 	)
-	from upande_scp.serverscripts.common import crop_profile
-
-	block_grown = {p["crop"]: p["block_grown"] for p in crop_profile.compute_profiles()}
-	out = []
-	for row in crops:
-		label = (row.get("crop_name") or row.get("name") or "").strip()
-		if not label:
-			continue
-		slug = _slug(label)
-		# Try the crop as named, then its singular — a farm that calls the crop
-		# "Roses" should still get the rose tiles and the rose mark.
-		tiles = (
-			CROP_TILES.get(label)
-			or CROP_TILES.get(label.rstrip("s"))
-			or (BLOCK_TILES if block_grown.get(row.get("name")) else DEFAULT_TILES)
-		)
-		mark = CROP_MARKS.get(slug) or CROP_MARKS.get(slug.rstrip("s"))
-		out.append(
-			{
-				"crop": label,
-				"slug": slug,
-				"icon": mark[0] if mark else "",
-				"accent": mark[1] if mark else "",
-				"tiles": [
-					_tile(slug, view, tile_label, sub)
-					for (view, tile_label, sub) in tiles
-				],
-			}
-		)
-	return out
+	allowed = crop_scope.allowed_crops(frappe.session.user)
+	if allowed is not None:
+		crops = [c for c in crops if c["name"] in allowed]
+	profiles = {p["crop"]: p for p in crop_profile.compute_profiles()}
+	groups = crop_groups.visible_groups(
+		[g for g in crop_groups.load_groups() if g["enabled"]], allowed
+	)
+	return build_navigation(crops, profiles, groups)
 
 
 def _tile(crop_slug: str, view: str, label: str, sub: str) -> dict:

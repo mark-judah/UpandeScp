@@ -140,7 +140,7 @@ def application_plan_diagnose(**kwargs):
 
 @frappe.whitelist()
 def trends(**kwargs):
-    return _call(_trends, **kwargs)
+    return _call(_trends, multi="trends", **kwargs)
 
 
 @frappe.whitelist()

@@ -72,3 +72,18 @@ class TestSharedFarm(unittest.TestCase):
 		for row in group["dailyPercent"]:
 			parts = [x for p in singles.values() for x in p["dailyPercent"] if x["week"] == row["week"]]
 			self.assertEqual(row["stations"], sum(x["stations"] for x in parts))
+
+	def test_the_group_trends_add_up(self):
+		rng = {"from_date": RANGE["from_date"], "to_date": RANGE["to_date"]}
+		singles = [DA.trends(crop=c, force=1, **rng) for c in PIVOTS]
+		group = DA.trends(crop=json.dumps(PIVOTS), **rng)
+		for key, col in (("byAny", 2), ("byKindName", 3), ("byKindNameStage", 4), ("scoutedByStation", 2)):
+			self.assertEqual(sum(r[col] for r in group[key]), sum(r[col] for p in singles for r in p[key]), key)
+		self.assertEqual(sorted(group["vocab"]["stations"]), sorted(s for p in singles for s in p["vocab"]["stations"]))
+		self.assertFalse(any(k.startswith("_") for k in group))
+
+	def test_the_group_traps_add_up(self):
+		rng = {"from_date": RANGE["from_date"], "to_date": RANGE["to_date"], "farm": "", "greenhouse": ""}
+		singles = [DA.traps(crop=c, force=1, **rng) for c in PIVOTS]
+		group = DA.traps(crop=json.dumps(PIVOTS), **rng)
+		self.assertEqual(group["kpis"]["totalCatches"], sum(p["kpis"]["totalCatches"] for p in singles))

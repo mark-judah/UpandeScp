@@ -388,10 +388,140 @@ def merge_kpi_series(parts: list) -> dict:
     }
 
 
+# ─────────────────────────────────── trends ───────────────────────────────────
+
+
+def _vocab_index(values) -> dict:
+    return {v: i for i, v in enumerate(values)}
+
+
+def merge_trends(parts: list) -> dict:
+    """Trends over a crop group. Each crop's payload indexes its own ``vocab``; the
+    merged one indexes the union (weeks, stations, observations, stages with the
+    empty-stage sentinel first, farms). Counts add up cell by cell — a group's
+    crops share one scouting unit, so a farm line over several crops is the same
+    sum it is over several houses. Prevalence rows that land on the same cell
+    (a farm grown by several of the crops) are station-weighted like
+    ``prevalence.combine``, from the weights each payload carries in ``_sets``."""
+    payloads = [p for _, p in parts]
+    vocabs = [p.get("vocab") or {} for p in payloads]
+
+    weeks = sorted(_union(v.get("weeks") for v in vocabs))
+    stations = sorted(_union(v.get("stations") for v in vocabs))
+    obs = sorted(_union(v.get("obs") for v in vocabs))
+    stages = [""] + sorted(_union(v.get("stages") for v in vocabs) - {""})
+    farms = sorted(_union(v.get("farms") for v in vocabs))
+    iw, is_, io, ig, if_ = (_vocab_index(x) for x in (weeks, stations, obs, stages, farms))
+    rel = list(P.RELIABILITY)
+
+    def maps(v):
+        return (
+            [iw[x] for x in v.get("weeks") or []],
+            [is_[x] for x in v.get("stations") or []],
+            [io[x] for x in v.get("obs") or []],
+            [ig[x] for x in v.get("stages") or []],
+            [if_[x] for x in v.get("farms") or []],
+        )
+
+    def add(acc: dict, key: tuple, value) -> None:
+        acc[key] = acc.get(key, 0) + (value or 0)
+
+    tables = {k: {} for k in ("byAny", "byKindName", "byKindNameStage", "scoutedByStation", "intensityByStation")}
+    prev = {"prevalenceByStation": {}, "prevalenceByFarm": {}}
+    signs: dict = {}
+    for p, v in zip(payloads, vocabs):
+        w, s, o, g, f = maps(v)
+        for r in p.get("byAny") or []:
+            add(tables["byAny"], (w[r[0]], s[r[1]]), r[2])
+        for r in p.get("byKindName") or []:
+            add(tables["byKindName"], (w[r[0]], s[r[1]], o[r[2]]), r[3])
+        for r in p.get("byKindNameStage") or []:
+            add(tables["byKindNameStage"], (w[r[0]], s[r[1]], o[r[2]], g[r[3]]), r[4])
+        for r in p.get("scoutedByStation") or []:
+            add(tables["scoutedByStation"], (w[r[0]], s[r[1]]), r[2])
+        for r in p.get("intensityByStation") or []:
+            add(tables["intensityByStation"], (w[r[0]], s[r[1]], o[r[2]]), r[3])
+        weights = _sets(p)
+        for key, place in (("prevalenceByStation", s), ("prevalenceByFarm", f)):
+            ws = weights.get(key) or []
+            for i, r in enumerate(p.get(key) or []):
+                prev[key].setdefault((w[r[0]], place[r[1]], o[r[2]]), []).append(
+                    {"value": r[3], "margin": r[4], "reliability": (v.get("reliability") or rel)[r[5]],
+                     "stations": ws[i] if i < len(ws) else 0, "date": "", "week": ""}
+                )
+        for r in p.get("signsByStation") or []:
+            signs.setdefault((w[r[0]], s[r[1]], o[r[2]]), r[3])
+
+    def rows(acc: dict) -> list:
+        return [[*k, round(val, 4) if isinstance(val, float) else val] for k, val in sorted(acc.items())]
+
+    def prevalence_rows(acc: dict) -> list:
+        out = []
+        for key, pts in sorted(acc.items()):
+            if len(pts) == 1:
+                pt = pts[0]
+                out.append([*key, pt["value"], pt["margin"], rel.index(pt["reliability"])])
+                continue
+            m = merge_daily_percent([pts])[0]
+            out.append([*key, m["value"], m["margin"], rel.index(m["reliability"])])
+        return out
+
+    options: dict = {"farmStations": {}, "pests": {}, "diseases": {}, "stagesByObs": {}}
+    stations_by_farm: dict = {}
+    units: dict = {}
+    unit_totals: dict = {}
+    spray: dict = {}
+    labels: dict = {}
+    for p in payloads:
+        o = p.get("options") or {}
+        for farm, sts in (o.get("farmStations") or {}).items():
+            acc = options["farmStations"].setdefault(farm, {})
+            for st, n in (sts or {}).items():
+                acc[st] = acc.get(st, 0) + (n or 0)
+        for k in ("pests", "diseases"):
+            for name, n in (o.get(k) or {}).items():
+                options[k][name] = options[k].get(name, 0) + (n or 0)
+        for key, sts in (o.get("stagesByObs") or {}).items():
+            options["stagesByObs"].setdefault(key, set()).update(sts or [])
+        for farm, sts in (p.get("stationsByFarm") or {}).items():
+            stations_by_farm.setdefault(farm, set()).update(sts or [])
+        for st, n in (p.get("unitsByStation") or {}).items():
+            units[st] = units.get(st, 0) + (n or 0)
+        unit_totals.update(p.get("unitTotalsByStation") or {})
+        for key, events in (p.get("sprayEvents") or {}).items():
+            spray.setdefault(key, events)
+        if p.get("unitLabel"):
+            labels[p["unitLabel"]] = labels.get(p["unitLabel"], 0) + 1
+    options["stagesByObs"] = {k: sorted(v) for k, v in options["stagesByObs"].items()}
+    label = max(sorted(labels), key=labels.get) if labels else "zone"
+
+    return {
+        "options": options,
+        "vocab": {"weeks": weeks, "stations": stations, "obs": obs, "stages": stages,
+                  "farms": farms, "reliability": rel},
+        "byAny": rows(tables["byAny"]),
+        "byKindName": rows(tables["byKindName"]),
+        "byKindNameStage": rows(tables["byKindNameStage"]),
+        "scoutedByStation": rows(tables["scoutedByStation"]),
+        "intensityByStation": rows(tables["intensityByStation"]),
+        "stationsByFarm": {f: sorted(s) for f, s in stations_by_farm.items()},
+        "unitsByStation": units,
+        "allWeeks": weeks,
+        "unitTotalsByStation": unit_totals,
+        "unitLabel": label,
+        "unitLabelPlural": label + "s",
+        "sprayEvents": spray,
+        "prevalenceByStation": prevalence_rows(prev["prevalenceByStation"]),
+        "prevalenceByFarm": prevalence_rows(prev["prevalenceByFarm"]),
+        "signsByStation": [[*k, val] for k, val in sorted(signs.items())],
+    }
+
+
 MERGERS = {
     "overview": merge_overview,
     "pests": lambda parts: merge_kind("pest", parts),
     "diseases": lambda parts: merge_kind("disease", parts),
     "traps": merge_traps,
     "kpi_series": merge_kpi_series,
+    "trends": merge_trends,
 }

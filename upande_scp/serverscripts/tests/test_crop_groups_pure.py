@@ -285,3 +285,58 @@ class TestDashboardMerge(unittest.TestCase):
 		self.assertEqual([(r["crop"], r["total"]) for r in m["ranking"]], [("Potato", 9), ("Onion", 5)])
 		self.assertEqual(m["trendSeries"]["rows"], [{"date": "2026-11-02", "Thrips": 14}])
 		self.assertEqual(m["sectionSplit"], [{"name": "Leaf", "zones": 2, "pct": 100.0}])
+
+
+def _trends(stations, farm, obs, rows, prev_farm, weights, label="triad"):
+	"""A minimal trends payload: one week, the given stations / observations."""
+	return {
+		"options": {"farmStations": {farm: {s: 1 for s in stations}}, "pests": {o.split(":", 1)[1]: 1 for o in obs},
+		            "diseases": {}, "stagesByObs": {o: ["Adult"] for o in obs}},
+		"vocab": {"weeks": ["2026-W47"], "stations": stations, "obs": obs, "stages": ["", "Adult"],
+		          "farms": [farm], "reliability": ["Good", "Fair", "Low"]},
+		"byAny": [[0, i, 2] for i in range(len(stations))],
+		"byKindName": rows,
+		"byKindNameStage": [[w, s, o, 1, n] for w, s, o, n in rows],
+		"scoutedByStation": [[0, i, 10] for i in range(len(stations))],
+		"intensityByStation": [[w, s, o, 1.5] for w, s, o, _n in rows],
+		"stationsByFarm": {farm: stations},
+		"unitsByStation": {s: 2 for s in stations},
+		"allWeeks": ["2026-W47"],
+		"unitTotalsByStation": {s: 100 for s in stations},
+		"unitLabel": label, "unitLabelPlural": label + "s",
+		"sprayEvents": {},
+		"prevalenceByStation": [],
+		"prevalenceByFarm": prev_farm,
+		"signsByStation": [],
+		"_sets": {"prevalenceByStation": [], "prevalenceByFarm": weights},
+	}
+
+
+class TestTrendsMerge(unittest.TestCase):
+	ONION = _trends(["P1-B5"], "Mutara", ["pest:Thrips"], [[0, 0, 0, 3]], [[0, 0, 0, 20.0, 4.0, 0]], [300])
+	CABBAGE = _trends(["P1-B3", "P1-B4"], "Mutara", ["pest:Aphids", "pest:Thrips"],
+	                  [[0, 0, 0, 1], [0, 1, 1, 4]], [[0, 0, 1, 10.0, 3.0, 1]], [100])
+
+	def test_counts_add_up_over_one_vocabulary(self):
+		m = M.merge_trends([("Onion", self.ONION), ("Cabbage", self.CABBAGE)])
+		self.assertEqual(m["vocab"]["stations"], ["P1-B3", "P1-B4", "P1-B5"])
+		self.assertEqual(m["vocab"]["obs"], ["pest:Aphids", "pest:Thrips"])
+		self.assertEqual(m["vocab"]["stages"][0], "")
+		thrips = m["vocab"]["obs"].index("pest:Thrips")
+		self.assertEqual(sum(r[3] for r in m["byKindName"] if r[2] == thrips), 7)
+		self.assertEqual(sum(r[2] for r in m["scoutedByStation"]), 30)
+		self.assertEqual(m["options"]["pests"], {"Thrips": 2, "Aphids": 1})
+		self.assertEqual(m["stationsByFarm"], {"Mutara": ["P1-B3", "P1-B4", "P1-B5"]})
+		self.assertEqual(m["unitLabel"], "triad")
+
+	def test_a_farm_grown_by_both_crops_is_station_weighted(self):
+		m = M.merge_trends([("Onion", self.ONION), ("Cabbage", self.CABBAGE)])
+		(row,) = m["prevalenceByFarm"]
+		self.assertEqual(row[:3], [0, 0, m["vocab"]["obs"].index("pest:Thrips")])
+		self.assertEqual(row[3], 17.5)          # (20 x 300 + 10 x 100) / 400
+		self.assertEqual(m["vocab"]["reliability"][row[5]], "Fair")  # the worse of the two
+
+	def test_no_private_keys_and_merged_is_registered(self):
+		m = M.merge_trends([("Onion", self.ONION)])
+		self.assertFalse(any(k.startswith("_") for k in m))
+		self.assertIs(M.MERGERS["trends"], M.merge_trends)

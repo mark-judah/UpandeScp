@@ -62,7 +62,9 @@ from upande_scp.serverscripts.dashboard_aggregates._common import (
 # Bumped from "trends" when the payload moved to ISO-week buckets and gained
 # scoutedByStation. A cached v1 payload has no scouted counts and daily keys, so
 # the new client must not be allowed to read one.
-_ENDPOINT = "trends_v2"
+# "trends_v3": prevalence rows' station weights ride along in ``_sets`` so a crop
+# group's trends can be put together from its crops' (_multi_crop.merge_trends).
+_ENDPOINT = "trends_v3"
 
 
 def trends(args: dict, force: bool = False) -> dict:
@@ -562,7 +564,9 @@ def _prevalence_tables(payload: dict, weeks, crop: str = "") -> dict:
         return station_to_farm.get(station, "Unknown")
 
     def _row(a, b, o, fig):
-        return [a, b, o, fig["prevalence"], fig["margin"], rel[fig["reliability"]]]
+        # The 7th cell (the figure's station count) is split off below into
+        # ``_sets``: a crop group weighs each crop's rows by it (_multi_crop).
+        return [a, b, o, fig["prevalence"], fig["margin"], rel[fig["reliability"]], fig.get("stations") or 0]
 
     seen_at_house: set = set()   # (station idx, obs idx)
     seen_on_farm: set = set()    # (farm, obs idx)
@@ -611,9 +615,15 @@ def _prevalence_tables(payload: dict, weeks, crop: str = "") -> dict:
             if fig and fig.get("prevalence") is not None:
                 by_farm.append(_row(w_i, idx_farm[farm], o_i, fig))
 
+    by_station = sorted(by_station, key=lambda r: r[:3])
+    by_farm = sorted(by_farm, key=lambda r: r[:3])
     return {
-        "prevalenceByStation": sorted(by_station, key=lambda r: r[:3]),
-        "prevalenceByFarm": sorted(by_farm, key=lambda r: r[:3]),
+        "prevalenceByStation": [r[:6] for r in by_station],
+        "prevalenceByFarm": [r[:6] for r in by_farm],
+        "_sets": {
+            "prevalenceByStation": [r[6] for r in by_station],
+            "prevalenceByFarm": [r[6] for r in by_farm],
+        },
         "signsByStation": sorted(signs_rows, key=lambda r: r[:3]),
         "vocab": {**vocab, "farms": farms, "reliability": list(prevalence.RELIABILITY)},
     }

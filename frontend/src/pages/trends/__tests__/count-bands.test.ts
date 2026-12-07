@@ -20,6 +20,6 @@ describe("Trends reference lines follow the row's measure", () => {
   });
 
   it("builds the lookup from the bundle helper", () => {
-    expect(page).toContain("thresholdMapFromBundle(thresholdBundle)");
+    expect(page).toContain("thresholdBundles.map(thresholdMapFromBundle)");
   });
 });

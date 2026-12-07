@@ -45,15 +45,31 @@ function defaultRange() {
   return { from: ymd(from), to: ymd(today) };
 }
 
-export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
-  // The crop is the route's (spec D1); the page carries no crop picker.
-  const crop = initialCrop ?? DEFAULT_CROP;
+/** `crops`: a crop group's selection. The group's crops share one scouting unit,
+ *  so their counts add up on one chart (the server merges them, as for the
+ *  dashboard); each crop's own threshold lines still apply to its observations. */
+/** Several crops' threshold maps as one: the first map to set a key keeps it. */
+export function mergeThresholdMaps<K, V>(maps: Array<Map<K, V>>): Map<K, V> {
+  if (maps.length === 1) return maps[0];
+  const out = new Map<K, V>();
+  for (const m of maps) for (const [k, v] of m) if (!out.has(k)) out.set(k, v);
+  return out;
+}
+
+export function Trends({ initialCrop, crops }: { initialCrop?: string; crops?: string[] } = {}) {
+  // The crop is the route's (spec D1) — or the group's selection; the page
+  // carries no crop picker of its own.
+  const names = useMemo(
+    () => (crops && crops.length ? crops : [initialCrop ?? DEFAULT_CROP]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [(crops ?? []).join("|"), initialCrop],
+  );
+  const crop = names.length > 1 ? JSON.stringify(names) : names[0];
   const [{ from, to }, setRange] = useState(defaultRange);
   const [stationChecks, setStationChecks] = useState<Set<string>>(new Set());
   const [obsChecks, setObsChecks] = useState<Set<string>>(new Set());
   const [showThresholds, setShowThresholds] = useState(true);
-  const [thresholdBundle, setThresholdBundle] =
-    useState<ThresholdsBundle | null>(null);
+  const [thresholdBundles, setThresholdBundles] = useState<ThresholdsBundle[]>([]);
 
   const { data, loading, error, progress, reload } =
     useDashboardAggregate<TrendsPayload>(
@@ -96,28 +112,28 @@ export function Trends({ initialCrop }: { initialCrop?: string } = {}) {
   // literal crop name (NOT the empty-string convention the aggregate
   // endpoint uses for the default crop) — thresholds_api keys by the
   // Crop Scouted doc name and needs the real value.
+  // A group loads each crop's bundle; a crop that fails just draws no lines.
   useEffect(() => {
-    if (!crop) {
-      setThresholdBundle(null);
+    const wanted = names.filter(Boolean);
+    if (!wanted.length) {
+      setThresholdBundles([]);
       return;
     }
     let cancelled = false;
-    getThresholds(crop)
-      .then((b) => {
-        if (!cancelled) setThresholdBundle(b);
-      })
-      .catch(() => {
-        if (!cancelled) setThresholdBundle(null);
+    Promise.all(wanted.map((c) => getThresholds(c).catch(() => null)))
+      .then((bs) => {
+        if (!cancelled) setThresholdBundles(bs.filter((b): b is ThresholdsBundle => !!b));
       });
     return () => {
       cancelled = true;
     };
-  }, [crop]);
+  }, [names]);
 
   // Flat lookup keyed by `${kind}::${name}::${stage}` (stage "" = the row), each
   // band carrying its measure and unit. Unset and misordered bands are left out,
-  // as the server leaves them out (thresholds spec §5).
-  const thresholdMap = useMemo(() => thresholdMapFromBundle(thresholdBundle), [thresholdBundle]);
+  // as the server leaves them out (thresholds spec §5). In a group an observation
+  // takes the first crop's band that sets one.
+  const thresholdMap = useMemo(() => mergeThresholdMaps(thresholdBundles.map(thresholdMapFromBundle)), [thresholdBundles]);
 
   const thresholdLookup: ThresholdLookup = useCallback(
     (kind, name, stage) => {

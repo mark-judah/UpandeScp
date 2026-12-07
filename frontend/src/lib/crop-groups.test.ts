@@ -66,6 +66,16 @@ describe("crop group routes", () => {
     expect(two.all).toBe(false);
   });
 
+  it("Trends and Traps show the group's crops together, like the dashboard", () => {
+    for (const view of ["trends", "traps"] as const) {
+      expect(supportsMultiCrop(view)).toBe(true);
+      const s = resolveScope("pivots", [], view, GROUPS);
+      if (s.kind !== "group") throw new Error("group");
+      expect(s.multi).toBe(true);
+      expect(s.selected).toEqual(["onion", "potato", "passion-fruit"]);
+    }
+  });
+
   it("a page that is not multi-crop yet shows one crop, the first by default", () => {
     expect(supportsMultiCrop("observations")).toBe(false);
     const s = resolveScope("pivots", [], "observations", GROUPS);

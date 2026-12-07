@@ -34,11 +34,12 @@ export interface CropGroup {
 }
 
 /**
- * Views that show several crops at once inside a group. Every other view shows one
- * crop at a time (the crop dropdown in single-select mode, the group's first crop by
- * default) until Phase 2 moves it here.
+ * Views that show several crops at once inside a group. A group's crops share one
+ * scouting unit, so unit-based figures add up. Every other view shows one crop at a
+ * time (the crop dropdown in single-select mode, the group's first crop by default)
+ * until it moves here.
  */
-export const MULTI_CROP_VIEWS: ReadonlySet<View> = new Set<View>(["dashboard"]);
+export const MULTI_CROP_VIEWS: ReadonlySet<View> = new Set<View>(["dashboard", "trends", "traps"]);
 
 export function supportsMultiCrop(view: View): boolean {
   return MULTI_CROP_VIEWS.has(view);

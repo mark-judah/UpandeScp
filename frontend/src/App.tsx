@@ -266,7 +266,7 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
 
   switch (view) {
     case "trends":
-      return <Trends initialCrop={cropName} />;
+      return <Trends initialCrop={cropName} crops={groupCrops} />;
     case "observations":
       return !blockGrown ? (
         <Observations initialCrop={cropName} />
@@ -275,9 +275,9 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       );
     case "traps":
       return !blockGrown ? (
-        <TrapsMap initialCrop={cropName} />
+        <TrapsMap initialCrop={cropName} crops={groupCrops} />
       ) : (
-        <AvocadoTraps crop={cropName} />
+        <AvocadoTraps crop={cropName} crops={groupCrops} />
       );
     case "heatmaps":
       return !blockGrown ? (

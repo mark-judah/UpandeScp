@@ -11,6 +11,12 @@ crops are never classified by a name list. So the profile is derived from data:
 * ``block_grown`` is ``station_type`` not being the greenhouse type.
 * ``level_labels`` are the warehouse types of the group levels between the farm
   root and the stations, top first (``["Phase", "Section"]``, ``["Pivot"]``).
+* ``primary_unit`` is what a scout records against inside a station, the most common
+  across the crop's stations (``station_unit``): ``Triad`` for a block laid out as
+  Hexa -> Triad (it has Triad rows), ``Tree`` for a block with Orchard Trees, ``Zone``
+  for a greenhouse or any station with Zones. ``""`` when none of the crop's stations
+  has a unit yet (no stations, or bare blocks not gridded yet). Crops with different
+  primary units cannot share a crop group (``SCP Crop Group``).
 
 Everything is batched: one query for the crops, one for their farms, one for the
 farms' warehouses, and one per tree level for the ancestors.
@@ -49,11 +55,35 @@ def _levels_above(station: str, warehouses: dict) -> list:
 	return [t for t in reversed(chain) if t]
 
 
+UNIT_ZONE = "Zone"
+UNIT_TRIAD = "Triad"
+UNIT_TREE = "Tree"
+UNITS = (UNIT_ZONE, UNIT_TRIAD, UNIT_TREE)
+
+
+def station_unit(station: dict, triad_blocks, tree_blocks, zone_houses, greenhouse_type) -> str | None:
+	"""The scouting unit inside one station. Pure.
+
+	A Triad grid wins over trees (it replaces them as the count, as in
+	``scouting_metrics.get_units_by_warehouse``); a greenhouse is always scouted by
+	zone. A station with none of these (a block not gridded yet) has no unit."""
+	name = station.get("name")
+	if name in triad_blocks:
+		return UNIT_TRIAD
+	if name in tree_blocks:
+		return UNIT_TREE
+	if name in zone_houses or station.get("warehouse_type") == greenhouse_type:
+		return UNIT_ZONE
+	return None
+
+
 def _most_common(items):
 	return Counter(items).most_common(1)[0][0] if items else None
 
 
-def build_profiles(crops, crop_farms, stations, resolved, warehouses, greenhouse_type) -> list:
+def build_profiles(
+	crops, crop_farms, stations, resolved, warehouses, greenhouse_type, station_units=None
+) -> list:
 	"""Fold the loaded rows into one profile per crop. Pure.
 
 	``crops``       [{"name", "crop_name"}]
@@ -61,7 +91,9 @@ def build_profiles(crops, crop_farms, stations, resolved, warehouses, greenhouse
 	``stations``    [{"name", "warehouse_type", "custom_farm"}]
 	``resolved``    {station: crop or None}   (planting.crops_for_stations)
 	``warehouses``  {name: {"parent_warehouse", "warehouse_type"}} incl. ancestors
+	``station_units`` {station: unit or None}   (``station_unit``); omitted: none known
 	"""
+	station_units = station_units or {}
 	out = []
 	for c in crops:
 		name = c["name"]
@@ -78,6 +110,9 @@ def build_profiles(crops, crop_farms, stations, resolved, warehouses, greenhouse
 		level_labels = _most_common(
 			[tuple(_levels_above(s["name"], warehouses)) for s in of_type]
 		)
+		primary_unit = _most_common(
+			[u for u in (station_units.get(s["name"]) for s in mine) if u]
+		) or ""
 		out.append(
 			{
 				"crop": name,
@@ -86,9 +121,34 @@ def build_profiles(crops, crop_farms, stations, resolved, warehouses, greenhouse
 				"station_type": station_type,
 				"block_grown": bool(station_type) and station_type != greenhouse_type,
 				"level_labels": list(level_labels or ()),
+				"primary_unit": primary_unit,
 			}
 		)
 	return out
+
+
+def _stations_with(doctype: str, field: str, stations) -> set:
+	"""The stations some ``doctype`` row hangs on (Triad.block, Zone.greenhouse …).
+	Empty when that doctype is not installed on this site."""
+	if not stations or not frappe.db.table_exists(doctype):
+		return set()
+	return set(
+		frappe.db.sql_list(
+			f"select distinct `{field}` from `tab{doctype}` where `{field}` in %(s)s",
+			{"s": tuple(stations)},
+		)
+	)
+
+
+def load_station_units(stations, greenhouse_type) -> dict:
+	"""``{station: unit or None}`` in three queries, however many stations."""
+	names = [s["name"] for s in stations]
+	triads = _stations_with("Triad", "block", names)
+	trees = _stations_with("Orchard Tree", "block", names)
+	zones = _stations_with("Zone", "greenhouse", names)
+	return {
+		s["name"]: station_unit(s, triads, trees, zones, greenhouse_type) for s in stations
+	}
 
 
 def _load_ancestors(stations) -> dict:
@@ -144,13 +204,32 @@ def compute_profiles(on_date=None) -> list:
 	resolved = planting.crops_for_stations(names, on_date)
 	warehouses = _load_ancestors(names)
 	return build_profiles(
-		crops, crop_farms, stations, resolved, warehouses, farm_map.GREENHOUSE_TYPE
+		crops,
+		crop_farms,
+		stations,
+		resolved,
+		warehouses,
+		farm_map.GREENHOUSE_TYPE,
+		load_station_units(stations, farm_map.GREENHOUSE_TYPE),
 	)
+
+
+def primary_units(crops=None) -> dict:
+	"""``{crop: primary_unit}`` ("" when not known yet), for every crop or the given
+	ones. Reads every profile: a crop's stations are only known once all are
+	resolved."""
+	wanted = set(crops) if crops is not None else None
+	return {
+		p["crop"]: p.get("primary_unit") or ""
+		for p in compute_profiles()
+		if wanted is None or p["crop"] in wanted
+	}
 
 
 @frappe.whitelist()
 def get_crop_profiles() -> list:
-	"""[{crop, label, slug, station_type, block_grown, level_labels}] per scouted crop.
+	"""[{crop, label, slug, station_type, block_grown, level_labels, primary_unit}] per
+	scouted crop.
 
 	Narrowed to the crops the user may see, like ``get_crops_with_farms``.
 	"""

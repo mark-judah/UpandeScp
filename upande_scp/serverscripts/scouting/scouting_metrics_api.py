@@ -152,8 +152,9 @@ def get_farms_and_warehouses(crop=None):
         scouting_metrics.get_farms_and_warehouses,
         ttl=TTL_MEDIUM,
     ) or {}
-    crop = crop_catalog.resolve_crop(crop) or None
-    allowed = crop_scope.scoped_farms(crop, frappe.session.user)
+    # One crop or a crop group's several (the union of their farms).
+    crops = crop_catalog.resolve_crops(crop) or None
+    allowed = crop_scope.scoped_farms(crops, frappe.session.user)
     if allowed is None:
         return farms
     return {f: whs for f, whs in farms.items() if f in allowed}

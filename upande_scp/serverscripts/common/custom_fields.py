@@ -59,6 +59,25 @@ def _field_spec() -> dict:
 				),
 			}
 		)
+	# Production's crop for each scouted crop: the explicit link crop groups are
+	# copied through (common/crop_groups) — crops are never matched by name. Only
+	# where upande_production is installed; without it the key is still declared,
+	# empty, so the reconciliation below removes a field whose target is gone.
+	spec["Crop Scouted"] = []
+	if frappe.db.exists("DocType", "Production Field Crop"):
+		spec["Crop Scouted"].append(
+			{
+				"fieldname": "production_field_crop",
+				"label": "Production Crop",
+				"fieldtype": "Link",
+				"options": "Production Field Crop",
+				"insert_after": "production_items",
+				"description": (
+					"The upande_production crop this scouted crop is. Filled from the "
+					"items where they decide it; Copy from Production groups crops by it."
+				),
+			}
+		)
 	return spec
 
 

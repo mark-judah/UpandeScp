@@ -145,6 +145,18 @@ def resolve_crop(crop, user: str | None = None) -> str:
     return canon
 
 
+def resolve_crops(crop_or_crops, user: str | None = None) -> list[str]:
+	"""``resolve_crop`` for one crop or several (``crop_scope.crop_list``): the
+	canonical names in the order given, each refused when unknown or not allowed.
+	``[]`` for no crop."""
+	out: list[str] = []
+	for name in crop_scope.crop_list(crop_or_crops):
+		canon = resolve_crop(name, user)
+		if canon and canon not in out:
+			out.append(canon)
+	return out
+
+
 def pests_for_crop(crop) -> list[str]:
     return list(catalog().get("pests", {}).get(canonical(crop), []))
 

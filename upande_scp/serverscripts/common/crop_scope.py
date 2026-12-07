@@ -228,14 +228,52 @@ def allowed_greenhouses(user: str | None = None) -> set[str] | None:
 # unrestricted. The two compose: the answer is always the intersection.
 
 
-def farms_for_crop(crop: str | None) -> set[str] | None:
-	"""Farms this crop is grown on. `None` when no crop is given."""
-	if not crop:
+def crop_list(crop_or_crops) -> list[str]:
+	"""One crop or several, as a list. The one normaliser for "crop" arguments.
+
+	A crop group's page sends several crops where a crop's page sends one, through
+	the same ``crop`` argument, so every endpoint that may be asked for a group reads
+	the argument through here. Accepts ``None`` / ``""`` (no crop: ``[]``), a plain
+	crop name, a JSON array string (``'["Onion", "Potato"]'``, what a form-encoded
+	request carries) or a list / tuple / set. Blanks and repeats are dropped; order
+	is kept. Crop names are never split on commas: a name is a name. Pure.
+	"""
+	if crop_or_crops is None:
+		return []
+	if isinstance(crop_or_crops, str):
+		text = crop_or_crops.strip()
+		if not text:
+			return []
+		if text.startswith("["):
+			import json
+
+			try:
+				parsed = json.loads(text)
+			except ValueError:
+				parsed = None
+			if isinstance(parsed, list):
+				return crop_list(parsed)
+		return [text]
+	if isinstance(crop_or_crops, (list, tuple, set, frozenset)):
+		out: list[str] = []
+		for c in crop_or_crops:
+			name = str(c or "").strip() if not isinstance(c, (list, tuple)) else ""
+			if name and name not in out:
+				out.append(name)
+		return out
+	return crop_list(str(crop_or_crops))
+
+
+def farms_for_crop(crop) -> set[str] | None:
+	"""Farms this crop is grown on (several crops: the union). `None` when no crop
+	is given."""
+	crops = crop_list(crop)
+	if not crops:
 		return None
 	farms: set[str] = set()
 	for row in frappe.get_all(
 		"Farm Filter",
-		filters={"parenttype": "Crop Scouted", "parent": crop},
+		filters={"parenttype": "Crop Scouted", "parent": ["in", crops]},
 		fields=["farm"],
 	):
 		if row.get("farm"):
@@ -243,8 +281,9 @@ def farms_for_crop(crop: str | None) -> set[str] | None:
 	return farms
 
 
-def scoped_farms(crop: str | None = None, user: str | None = None) -> set[str] | None:
-	"""The farms a user may see, narrowed to a crop's farms when one is in play.
+def scoped_farms(crop=None, user: str | None = None) -> set[str] | None:
+	"""The farms a user may see, narrowed to a crop's farms when one is in play
+	(several crops — a crop group — narrow to the union of their farms).
 
 	`None` means "no restriction at all" and can only come back when the user is
 	unrestricted *and* no crop context was given.

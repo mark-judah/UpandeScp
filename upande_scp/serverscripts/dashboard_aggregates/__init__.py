@@ -172,6 +172,15 @@ def quality(**kwargs):
 
 @frappe.whitelist()
 def observation_gallery(**kwargs):
+    """A crop group's dashboard asks with several crops: the gallery is one crop's,
+    the first of them whose pest / disease list names the observation (each crop
+    keeps its own rows and photos; Phase 2 may merge them)."""
+    crops = crop_catalog.resolve_crops(kwargs.get("crop")) if "crop" in kwargs else []
+    if len(crops) > 1:
+        kind = (kwargs.get("kind") or "").strip().lower()
+        name = (kwargs.get("name") or "").strip()
+        lists = crop_catalog.pests_for_crop if kind == "pest" else crop_catalog.diseases_for_crop
+        kwargs["crop"] = next((c for c in crops if name in lists(c)), crops[0])
     return _call(_observation_gallery, **kwargs)
 
 

@@ -382,7 +382,9 @@ K_DASH_AGG_PREFIX = "scp:dash_agg"
 # "grp2": a shared farm's blocks belong to the crop planted on them (crop_catalog)
 # and a Hexa block's triads are its stations, so each crop there has its own
 # per-ha and weekly figures.
-K_DASH_AGG_SCHEMA = "grp2"
+# "grp3": the mutara + main merge: payloads from the merged aggregates (crops the site
+# switched off left out, main's farm/block bounds), none of the pre-merge ones reused.
+K_DASH_AGG_SCHEMA = "grp3"
 # Versioning the key with K_SCOUTING_PAYLOAD_VERSION was the original design,
 # but every Scouting Entry insert/update bumps that stamp via
 # cache_utils.invalidate_on_change — on a busy site (mobile syncs) the

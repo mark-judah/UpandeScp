@@ -15,6 +15,10 @@ What this does, each step safe to repeat:
      (Predator Targets with efficacy, stage and cited source) and its Biologicals item.
 
     bench --site kaitet.local execute upande_scp.serverscripts.biologicals.seed_predators.run
+
+The Biologicals item group, its stock items (and the bottle UOM) and the accounts copied from
+CHEMICALS are only made on a site that releases biologicals (``biologicals_site``). Every
+other site gets the predator master clean-up and nothing in its stock or chart of accounts.
 """
 
 import frappe
@@ -72,6 +76,30 @@ def _bottle_uom(report) -> str:
 	frappe.get_doc({"doctype": "UOM", "uom_name": "Bottle", "must_be_whole_number": 1}).insert(ignore_permissions=True)
 	_log(report, "uom_created", "Bottle")
 	return "Bottle"
+
+
+def biologicals_site() -> bool:
+	"""Does this site release biologicals (so it wants the item group, items and accounts)?
+
+	Yes when it already has them (the Item Group, or one of the predator items), or when the
+	Site tab's Biologicals switch is explicitly stored. Before that switch exists (the patch
+	runs ahead of after_migrate's defaults) a site that grows roses is taken as one: the
+	greenhouse rose clients are the ones that release predators. Avocado / vegetable sites
+	(Mutara) are not, even with predators in their scouting master."""
+	if frappe.db.exists("Item Group", ITEM_GROUP):
+		return True
+	if any(frappe.db.exists("Item", spec["item"]) for spec in PREDATORS.values()):
+		return True
+	stored = frappe.db.sql(
+		"SELECT value FROM tabSingles WHERE doctype = %s AND field = 'cap_biologicals'",
+		("Scouting and Crop Protection Settings",),
+	)
+	if stored and stored[0][0] not in (None, ""):
+		try:
+			return bool(int(float(stored[0][0])))
+		except (TypeError, ValueError):
+			pass
+	return bool(frappe.db.exists("Crop Scouted", "Rose"))
 
 
 def ensure_group_and_items(report):
@@ -154,6 +182,8 @@ def fill_predators(report):
 		for field, value in (("scientific_name", spec["scientific_name"]), ("kind", spec["kind"]),
 		                     ("predator_legend_color", spec["color"]), ("item", spec["item"]),
 		                     ("identification_guideline", spec["identification_guideline"])):
+			if field == "item" and not frappe.db.exists("Item", value):
+				continue  # no Biologicals items on this site (see biologicals_site)
 			if not doc.get(field):
 				doc.set(field, value)
 				changed = True
@@ -196,7 +226,10 @@ def ensure_filter(report):
 def run():
 	report = {}
 	ensure_stages(report)
-	ensure_group_and_items(report)
+	if biologicals_site():
+		ensure_group_and_items(report)
+	else:
+		_log(report, "skipped", "Biologicals item group, items and accounts: not a biologicals site")
 	rename_californicus(report)
 	repoint_scouting(report)
 	drop_stage_predators(report)

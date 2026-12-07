@@ -252,5 +252,47 @@ def ensure_defaults() -> list:
 	return written
 
 
+def enable_new_crop(crop: str) -> bool:
+	"""A ``Crop Scouted`` just created joins the site's crop list (``after_insert``).
+
+	The rule for crops added after the first migrate: the stored list holds what the site
+	runs, and a crop someone unticks stays off; but creating a crop is itself the decision
+	to run it, so a new crop is appended (it would otherwise be refused everywhere until
+	someone thought to tick it on the Site tab). An empty list already means every crop,
+	so nothing is written then. Returns whether a row was added."""
+	if not crop or not frappe.db.table_exists(CROP_TABLE):
+		return False
+	if frappe.get_meta(SETTINGS).get_field(CROP_FIELD) is None:
+		return False
+	have = frappe.db.sql(
+		f"SELECT crop, idx FROM `tab{CROP_TABLE}` WHERE parenttype = %s AND parentfield = %s",
+		(SETTINGS, CROP_FIELD),
+	)
+	if not have or any((c or "").lower() == crop.lower() for c, _i in have):
+		return False
+	frappe.get_doc(
+		{
+			"doctype": CROP_TABLE,
+			"parent": SETTINGS,
+			"parenttype": SETTINGS,
+			"parentfield": CROP_FIELD,
+			"idx": max(int(i or 0) for _c, i in have) + 1,
+			"crop": crop,
+		}
+	).db_insert()
+	frappe.clear_document_cache(SETTINGS, SETTINGS)
+	clear_cache()
+	return True
+
+
+def forget_crop(crop: str) -> None:
+	"""A ``Crop Scouted`` being deleted leaves the site's crop list (``on_trash``)."""
+	if not crop or not frappe.db.table_exists(CROP_TABLE):
+		return
+	frappe.db.delete(CROP_TABLE, {"parenttype": SETTINGS, "parentfield": CROP_FIELD, "crop": crop})
+	frappe.clear_document_cache(SETTINGS, SETTINGS)
+	clear_cache()
+
+
 def after_migrate() -> None:
 	ensure_defaults()

@@ -59,7 +59,19 @@ class CropScouted(Document):
 				indicator="orange",
 			)
 
+	def after_insert(self):
+		# A crop made after the site's crop list was stored is run, not silently refused
+		# (common/site_capabilities.enable_new_crop explains the rule).
+		from upande_scp.serverscripts.common import site_capabilities
+
+		site_capabilities.enable_new_crop(self.name)
+
 	def on_trash(self):
+		# Off the site's crop list too: a deleted crop left there breaks every Settings save
+		# (a Link to nothing).
+		from upande_scp.serverscripts.common import site_capabilities
+
+		site_capabilities.forget_crop(self.name)
 		# Pest Filter / Disease Filter are now standalone docs linked by
 		# `crop_scouted`, so Frappe no longer auto-deletes them with the parent.
 		# Delete them explicitly; their Pests/Disease Stages children cascade.

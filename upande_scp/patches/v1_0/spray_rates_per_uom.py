@@ -8,7 +8,9 @@
   stays the per-1000 Litre Water fallback.
 * Fills ``Spray Product.stock_uom`` from the Item and the readable ``rate_line``.
 
-Idempotent.
+A site without the ``Litre`` or ``Hectare`` UOM leaves those rows' unit blank, which every
+reader takes as the same legacy unit (spray_rates.per_unit), instead of writing a Link to a
+UOM that does not exist. Idempotent.
 """
 import frappe
 
@@ -25,6 +27,9 @@ def convert_rate_rows() -> int:
 	T = "`tabSpray Product Crop Rate`"
 	n = 0
 	for basis, qty, uom in (("Water", 1000, "Litre"), ("Hectarage", 1, "Hectare")):
+		if not frappe.db.exists("UOM", uom):
+			print(f"spray_rates_per_uom: no UOM {uom!r} on this site; {basis} rows keep the legacy unit")
+			continue
 		frappe.db.sql(
 			f"""UPDATE {T} SET per_qty=%s, per_uom=%s
 			    WHERE IFNULL(per_uom,'')='' AND IFNULL(NULLIF(basis,''),'Water')=%s""",
@@ -35,7 +40,7 @@ def convert_rate_rows() -> int:
 		"""UPDATE `tabSpray Product` sp JOIN `tabItem` i ON i.name = sp.item
 		   SET sp.stock_uom = i.stock_uom WHERE IFNULL(sp.stock_uom,'')=''"""
 	)
-	from upande_scp.serverscripts.common.spray_rates import rate_line
+	from upande_scp.serverscripts.common.spray_rates import LEGACY_UNIT, _norm_basis, rate_line
 
 	for r in frappe.db.sql(
 		f"""SELECT c.name, c.basis, c.lower_rate_limit, c.upper_rate_limit, c.per_qty, c.per_uom,
@@ -43,7 +48,11 @@ def convert_rate_rows() -> int:
 		    FROM {T} c JOIN `tabSpray Product` sp ON sp.name = c.parent AND c.parenttype='Spray Product'""",
 		as_dict=True,
 	):
+		# a row left without a unit is described in the legacy one it is read in
+		legacy_qty, legacy_uom = LEGACY_UNIT[_norm_basis(r.basis or "Water")]
+		per_uom = r.per_uom or legacy_uom
+		per_qty = r.per_qty or (legacy_qty if not r.per_uom else 1)
 		line = rate_line(r.pn, r.stock_uom, r.basis or "Water", r.lower_rate_limit,
-		                 r.upper_rate_limit, r.per_qty, r.per_uom)
+		                 r.upper_rate_limit, per_qty, per_uom)
 		frappe.db.set_value("Spray Product Crop Rate", r.name, "rate_line", line, update_modified=False)
 	return int(n)

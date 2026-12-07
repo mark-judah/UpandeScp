@@ -2,6 +2,7 @@ import type { KpiSeries } from "./Sparkline";
 import { useEffect, useState } from "react";
 import { isBlockGrown, useCropProfiles } from "@/lib/crop-profile";
 import { cropSlug } from "@/lib/router";
+import { CropChip } from "@/components/CropChip";
 import {
   AreaChart,
   Area,
@@ -76,6 +77,7 @@ export function OverviewTab({
   fromDate,
   toDate,
   crop = "",
+  crops,
   farm = "",
   greenhouse = "",
   series: kpiSeries,
@@ -86,6 +88,8 @@ export function OverviewTab({
   fromDate: string;
   toDate: string;
   crop?: string;
+  /** A crop group's dashboard: every crop shown (rows then say which crop they are) */
+  crops?: string[];
   farm?: string;
   greenhouse?: string;
   /** First load (no payload yet): the cards stand, their contents are skeletons. */
@@ -134,14 +138,17 @@ export function OverviewTab({
   const [acking, setAcking] = useState<string | null>(null);
   const [ackNote, setAckNote] = useState<Record<string, string>>({});
   const [showAllAlerts, setShowAllAlerts] = useState(false);
+  // The open alerts of every crop shown (the server sorts them together).
+  const multi = (crops?.length ?? 0) > 1;
+  const alertCrop = multi ? JSON.stringify(crops) : crop;
   useEffect(() => {
-    if (!crop) {
+    if (!alertCrop) {
       setAlerts([]);
       return;
     }
     let cancelled = false;
     setAlertsLoading(true);
-    listOpenAlerts({ crop, farm, greenhouse })
+    listOpenAlerts({ crop: alertCrop, farm, greenhouse })
       .then((rows) => {
         if (!cancelled) setAlerts(rows);
       })
@@ -154,7 +161,7 @@ export function OverviewTab({
     return () => {
       cancelled = true;
     };
-  }, [crop, farm, greenhouse]);
+  }, [alertCrop, farm, greenhouse]);
   const acknowledge = async (name: string) => {
     setAcking(name);
     setAckNote((n) => ({ ...n, [name]: "" }));
@@ -180,6 +187,8 @@ export function OverviewTab({
     name: scoutLookup[p.scoutId] || p.scoutId,
   }));
   const [openGh, setOpenGh] = useState<string | null>(null);
+  // Several crops: a house opens under its own crop (the detail is one crop's).
+  const [openGhCrop, setOpenGhCrop] = useState<string>("");
 
   return (
     <div className="flex flex-col gap-4" aria-busy={loading || undefined}>
@@ -398,6 +407,7 @@ export function OverviewTab({
                     <span className="text-sm font-medium truncate">
                       {a.observation}
                       {a.stage ? ` · ${a.stage}` : ""}
+                      {multi && a.crop ? <CropChip crop={a.crop} className="ml-1.5 align-middle" /> : null}
                     </span>
                     <AlertActionPill action={a.action} />
                     {alertLevel(a) ? <AlertLevelPill level={alertLevel(a)!} /> : null}
@@ -526,8 +536,11 @@ export function OverviewTab({
               ghs.slice(0, 12).map((g) => (
                 <button
                   type="button"
-                  key={g.name}
-                  onClick={() => setOpenGh(g.name)}
+                  key={`${g.crop ?? ""}|${g.name}`}
+                  onClick={() => {
+                    setOpenGhCrop(g.crop ?? "");
+                    setOpenGh(g.name);
+                  }}
                   className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border bg-[var(--sd-bg-soft)] hover:bg-[var(--sd-pistachio)] transition-colors text-left"
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -535,6 +548,7 @@ export function OverviewTab({
                     <span className="font-medium text-sm text-foreground truncate">
                       {g.name}
                     </span>
+                    {multi && g.crop ? <CropChip crop={g.crop} /> : null}
                     {g.alerts > 0 && (
                       <Badge variant="destructive" className="ml-1 text-[0.65rem]">
                         {g.alerts} alert{g.alerts !== 1 ? "s" : ""}
@@ -566,7 +580,7 @@ export function OverviewTab({
             ) : recent.length ? (
               recent.map((r) => (
                 <div
-                  key={r.name}
+                  key={`${r.crop ?? ""}|${r.name}`}
                   className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border bg-[var(--sd-bg-soft)]"
                 >
                   <div className="min-w-0">
@@ -652,7 +666,7 @@ export function OverviewTab({
         greenhouse={openGh}
         fromDate={fromDate}
         toDate={toDate}
-        crop={crop}
+        crop={multi ? openGhCrop || crop : crop}
         onClose={() => setOpenGh(null)}
       />
     </div>

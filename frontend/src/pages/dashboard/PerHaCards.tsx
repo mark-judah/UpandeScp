@@ -23,6 +23,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { RevealLTR } from "@/components/RevealLTR";
 import { ChartSkeleton } from "@/components/Loading";
 import { ObservationName } from "@/components/gallery/ObservationGallery";
+import { CropChip } from "@/components/CropChip";
+import { rowKey } from "@/lib/multi-crop-rows";
 import { formatPerHa, perHaLabel } from "@/lib/cumulative-api";
 import { CardRowsSkeleton } from "./slot-skeletons";
 import { EmptyHint } from "./EmptyHint";
@@ -114,7 +116,7 @@ export function PerHaSeverityCard({
           <div className="flex flex-col gap-1.5">
             {rows.map((r) => (
               <div
-                key={r.name}
+                key={rowKey(r)}
                 data-testid="per-ha-row"
                 className="grid grid-cols-[1fr_auto] gap-3 items-center px-3 py-2 rounded-md border bg-[var(--sd-bg-soft)]"
               >
@@ -122,6 +124,7 @@ export function PerHaSeverityCard({
                   <div className="text-sm font-medium truncate flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full shrink-0 border" style={{ background: colorFor(r.name) }} aria-hidden />
                     <ObservationName kind={kind} name={r.name} className="truncate" />
+                    {r.crop ? <CropChip crop={r.crop} /> : null}
                   </div>
                   <div className="mt-1 text-[0.7rem] text-muted-foreground tabular-nums">
                     {judged(r.perHa, r.threshold)}

@@ -31,6 +31,8 @@ import { CardRowsSkeleton } from "./slot-skeletons";
 import { EmptyHint } from "./EmptyHint";
 import { DashFilterRow } from "./DashFilterRow";
 import { PrevalenceFigure } from "./PrevalenceFigure";
+import { labelByCrop, rowKey } from "@/lib/multi-crop-rows";
+import { CropChip } from "@/components/CropChip";
 import { PerHaBlocksCard, PerHaDistributionCard, PerHaSeverityCard } from "./PerHaCards";
 import { formatPerHa, perHaLabel } from "@/lib/cumulative-api";
 import { stagesFor, type DiseasesPayload } from "./pests-diseases-types";
@@ -63,9 +65,10 @@ export function DiseasesTab({
   const opts = data?.filterOptions ?? { diseases: [], sections: [], stages: [] };
   const ranking = data?.ranking ?? [];
   const trendRows = data?.perHa?.trend ?? data?.dailyPercent ?? [];
-  const distribution = data?.distribution ?? [];
+  // A crop group's rows say their crop: charts name them "Thrips · Onion".
+  const distribution = labelByCrop(data?.distribution);
   const sectionSplit = data?.sectionSplit ?? [];
-  const ghPressure = data?.greenhousePressure ?? [];
+  const ghPressure = labelByCrop(data?.greenhousePressure);
   // Block-grown crops (avocado): per hectare this ISO week instead of station prevalence.
   const perHa = data?.perHa;
 
@@ -227,7 +230,7 @@ export function DiseasesTab({
                     />
                     <Bar isAnimationActive={false} dataKey="pct" radius={[3, 3, 3, 3]}>
                       {distribution.slice(0, 12).map((row) => (
-                        <Cell key={row.name} fill={diseaseColor(row.name)} />
+                        <Cell key={row.name} fill={diseaseColor(row.obs)} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -299,7 +302,7 @@ export function DiseasesTab({
                   const tot = Math.max(1, r.high + r.moderate + r.low);
                   return (
                     <div
-                      key={r.name}
+                      key={rowKey(r)}
                       className="grid grid-cols-[1fr_auto] gap-3 items-center px-3 py-2 rounded-md border bg-[var(--sd-bg-soft)]"
                     >
                       <div className="min-w-0">
@@ -310,6 +313,7 @@ export function DiseasesTab({
                             aria-hidden
                           />
                           <ObservationName kind="disease" name={r.name} className="truncate" />
+                          {r.crop ? <CropChip crop={r.crop} /> : null}
                         </div>
                         <div className="mt-1.5 h-2 rounded-full overflow-hidden bg-[var(--sd-line)] flex">
                           <div

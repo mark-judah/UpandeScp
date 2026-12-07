@@ -48,9 +48,24 @@ function tabFromHash(): string | null {
   return q ? new URLSearchParams(q).get("tab") : null;
 }
 
-export function Dashboard({ initialCrop, initialTab }: { initialCrop?: string; initialTab?: string } = {}) {
-  // The crop is the route's (spec D1); the page carries no crop picker.
-  const crop = initialCrop ?? DEFAULT_CROP;
+export function Dashboard({
+  initialCrop,
+  initialTab,
+  crops,
+}: {
+  initialCrop?: string;
+  initialTab?: string;
+  /** A crop group's dashboard: the crops it shows together (the group's crop
+   *  dropdown in the toolbar picks them; App passes the selection). */
+  crops?: string[];
+} = {}) {
+  // The crop is the route's (spec D1). A crop group's dashboard shows several: the
+  // server takes them as one JSON list in the same `crop` argument and puts each
+  // crop's figures together (dashboard_aggregates/_multi_crop).
+  const names = crops && crops.length ? crops : [initialCrop ?? DEFAULT_CROP];
+  const crop = names.length > 1 ? JSON.stringify(names) : names[0];
+  /** The crop whose identity applies (labels, the remembered place, links). */
+  const primary = names[0];
   // "" is "all" at each level (the place picker's value).
   const [farm, setFarm] = useState("");
   const [greenhouse, setGreenhouse] = useState("");
@@ -135,7 +150,7 @@ export function Dashboard({ initialCrop, initialTab }: { initialCrop?: string; i
               </TabsList>
               {/* Data quality lives under Reports ▸ Coverage now (personnel spec P2). */}
               <a
-                href={routeHash({ crop: cropSlug(crop), view: "coverage" })}
+                href={routeHash({ crop: cropSlug(primary), view: "coverage" })}
                 className="inline-flex items-center gap-1.5 rounded-[var(--sd-radius-pill)] px-3 py-1.5 text-[12.5px] text-[var(--sd-muted)] transition-colors hover:bg-[var(--sd-bg-soft)] hover:text-[var(--sd-ink)]"
               >
                 <Gauge className="h-3.5 w-3.5" />
@@ -146,7 +161,7 @@ export function Dashboard({ initialCrop, initialTab }: { initialCrop?: string; i
           >
               <PlacePicker
                 farms={farms}
-                crop={crop}
+                crop={primary}
                 value={{ farm, greenhouse }}
                 onChange={(p) => {
                   setFarm(p.farm);
@@ -203,7 +218,8 @@ export function Dashboard({ initialCrop, initialTab }: { initialCrop?: string; i
               scoutLookup={scoutLookup}
               fromDate={from}
               toDate={to}
-              crop={base.crop}
+              crop={primary}
+              crops={names.length > 1 ? names : undefined}
               farm={base.farm}
               greenhouse={base.greenhouse}
               series={series}

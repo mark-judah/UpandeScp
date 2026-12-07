@@ -87,7 +87,10 @@ const KNOWN_VIEWS: ReadonlySet<View> = new Set<View>([
 export const DEFAULT_CROP_SLUG = "rose";
 const DEFAULT_VIEW: View = "dashboard";
 
-export type Route = { crop: string; view: View };
+/** `crop` is the first route segment: a crop slug, or a crop group's slug
+ *  (lib/crop-groups). `crops` is the group's crop selection (`?crops=onion,potato`,
+ *  slugs; empty = every crop of the group). */
+export type Route = { crop: string; view: View; crops?: string[] };
 
 /** Display name -> URL slug: "Passion Fruit" -> "passion-fruit". */
 export function cropSlug(name: string): string {
@@ -114,9 +117,19 @@ function isKnownView(v: string): v is View {
   return (KNOWN_VIEWS as Set<string>).has(v);
 }
 
+/** `?crops=` of a hash, as slugs. */
+function cropsOf(hash: string): string[] {
+  const q = hash.split("?")[1];
+  if (!q) return [];
+  const raw = new URLSearchParams(q).get("crops") || "";
+  return [...new Set(raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))];
+}
+
 function parseHash(): Route {
-  const raw = (window.location.hash || "").replace(/^#\/?/, "");
+  const hash = window.location.hash || "";
+  const raw = hash.replace(/^#\/?/, "");
   const parts = raw.split("?")[0].split("/").filter(Boolean);
+  const crops = cropsOf(hash);
 
   if (parts.length >= 2) {
     const raw = parts[1].toLowerCase();
@@ -124,6 +137,7 @@ function parseHash(): Route {
     return {
       crop: cropSlug(parts[0]),
       view: isKnownView(view) ? view : DEFAULT_VIEW,
+      ...(crops.length ? { crops } : {}),
     };
   }
   if (parts.length === 1) {
@@ -136,14 +150,24 @@ function parseHash(): Route {
   return { crop: DEFAULT_CROP_SLUG, view: DEFAULT_VIEW };
 }
 
+/** Maps a route to the crop slug a page shows. lib/crop-groups installs one that
+ *  reads a group route as its selected crop; by default the segment is the crop. */
+let routeCropSlug: (route: Route) => string = (r) => r.crop;
+
+export function setRouteCropResolver(fn: (route: Route) => string) {
+  routeCropSlug = fn;
+}
+
 /** The current route's crop display name ("Rose"), read from the live hash —
- *  for components that live on crop-less pages but keep per-crop state. */
+ *  for components that live on crop-less pages but keep per-crop state. Inside a
+ *  crop group: the crop the page shows (its first selected crop). */
 export function routeCrop(): string {
-  return cropDisplayName(parseHash().crop);
+  return cropDisplayName(routeCropSlug(parseHash()));
 }
 
 export function routeHash(route: Route): string {
-  return `#/${route.crop}/${route.view}`;
+  const crops = (route.crops ?? []).filter(Boolean);
+  return `#/${route.crop}/${route.view}${crops.length ? `?crops=${crops.join(",")}` : ""}`;
 }
 
 export function useRoute(): [Route, (next: Partial<Route>) => void] {
@@ -155,7 +179,7 @@ export function useRoute(): [Route, (next: Partial<Route>) => void] {
       const r = parseHash();
       const h = routeHash(r);
       const raw = (window.location.hash || "").split("?")[0];
-      if (raw !== h && Object.keys(VIEW_ALIASES).some((a) => raw.toLowerCase().endsWith(`/${a}`)))
+      if (raw !== h.split("?")[0] && Object.keys(VIEW_ALIASES).some((a) => raw.toLowerCase().endsWith(`/${a}`)))
         window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${h}`);
     };
     canonical();

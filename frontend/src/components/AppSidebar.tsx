@@ -674,13 +674,21 @@ function cropLabel(crop: string): string {
 
 export function AppSidebar({
   crop,
+  routeSegment,
+  label,
   view,
   onNavigate,
 }: {
+  /** the crop whose nav applies (a crop group's: its representative crop) */
   crop: string;
+  /** the route's first segment the links keep (a crop group's slug); defaults to `crop` */
+  routeSegment?: string;
+  /** the subtitle under the brand (a crop group's name); defaults to the crop's */
+  label?: string;
   view: View;
   onNavigate: (next: View) => void;
 }) {
+  const segment = routeSegment || crop;
   const { state, toggle, highlightCollapse } = useSidebar();
   const collapsed = state === "collapsed";
   const { unread: unreadNotifications } = useUnreadNotifications();
@@ -749,7 +757,7 @@ export function AppSidebar({
               Upande SCP
             </span>
             <span className="mt-0.5 truncate text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--sd-quiet)]">
-              {cropLabel(crop)}
+              {label || cropLabel(crop)}
             </span>
           </div>
         </div>
@@ -809,7 +817,7 @@ export function AppSidebar({
                             >
                               {item.kind === "view" ? (
                                 <a
-                                  href={routeHash({ crop, view: item.view })}
+                                  href={routeHash({ crop: segment, view: item.view })}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     onNavigate(item.view);

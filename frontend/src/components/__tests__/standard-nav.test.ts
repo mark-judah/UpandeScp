@@ -27,9 +27,17 @@ describe("standard pages in every crop's nav", () => {
   }
 
   it("lists the pages once per rail", () => {
+    // Stores is the store keeper's whole rail and every other section hides from
+    // them, so a page may appear once in Stores and once in the rest (Procurement).
+    const viewsIn = (crop: string, stores: boolean): View[] =>
+      navForCrop(crop)
+        .filter((s) => (s.label === "Stores") === stores)
+        .flatMap((s) => s.items.flatMap((i) => (i.kind === "view" ? [i.view] : [])));
     for (const crop of ["rose", "avocado", "coffee", "tea"]) {
-      const views = viewsOf(crop);
-      expect(new Set(views).size).toBe(views.length);
+      for (const stores of [true, false]) {
+        const views = viewsIn(crop, stores);
+        expect(new Set(views).size).toBe(views.length);
+      }
     }
   });
 

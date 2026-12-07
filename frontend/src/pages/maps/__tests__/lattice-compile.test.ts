@@ -40,6 +40,7 @@ function fakeGl(state: { done: boolean; parallel: boolean; linkOk?: boolean }) {
 function fakeMap() {
   return {
     getZoom: () => 19,
+    getCenter: () => ({ lng: 0, lat: 0 }),
     getBounds: () => ({ getWest: () => -180, getEast: () => 180, getNorth: () => 80, getSouth: () => -80 }),
     triggerRepaint: vi.fn(),
   };

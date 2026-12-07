@@ -1002,7 +1002,7 @@ export function BlockHeatMap({ initialCrop = "Coffee" }: { initialCrop?: string 
             </span>
           ) : null}
           <LoadProgress
-            className="pointer-events-none absolute bottom-3 left-1/2 z-[1001] -translate-x-1/2 rounded-xl bg-card/90 p-2 text-xs"
+            className="pointer-events-none absolute bottom-3 left-1/2 z-[var(--z-map-control)] -translate-x-1/2 rounded-xl bg-card/90 p-2 text-xs"
             active={loading}
             progress={progress}
             label="Loading scouting data"
@@ -1031,7 +1031,7 @@ export function BlockHeatMap({ initialCrop = "Coffee" }: { initialCrop?: string 
               </MapKpiPill>
 
               {emptyMsg ? (
-                <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card/95 px-4 py-3 text-sm shadow-[var(--sd-shadow-1)]">
+                <div className="pointer-events-none absolute left-1/2 top-1/2 z-[var(--z-map-panel)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card/95 px-4 py-3 text-sm shadow-[var(--sd-shadow-1)]">
                   {emptyMsg}
                 </div>
               ) : null}
@@ -1039,7 +1039,7 @@ export function BlockHeatMap({ initialCrop = "Coffee" }: { initialCrop?: string 
               {hover ? (
                 <div
                   role="tooltip"
-                  className="bhm-tip absolute z-[1001] w-56 -translate-x-1/2 -translate-y-full rounded-xl border bg-card px-3 py-2 text-xs shadow-[var(--sd-shadow-1)]"
+                  className="bhm-tip absolute z-[var(--z-map-control)] w-56 -translate-x-1/2 -translate-y-full rounded-xl border bg-card px-3 py-2 text-xs shadow-[var(--sd-shadow-1)]"
                   style={{ left: hover.x, top: hover.y - 12 }}
                 >
                   <div className="font-semibold">{labels.get(hover.block) || hover.block}</div>
@@ -1078,7 +1078,7 @@ export function BlockHeatMap({ initialCrop = "Coffee" }: { initialCrop?: string 
               ) : null}
 
               <RampLegend
-                className="bhm-lift bhm-pe absolute bottom-3 left-3 z-[1000] max-sm:hidden"
+                className="bhm-lift bhm-pe absolute bottom-3 left-3 z-[var(--z-map-panel)] max-sm:hidden"
                 title={obsLabel}
                 unit={unit}
                 max={farmMax}

@@ -9,6 +9,7 @@ vi.mock("@/lib/idb", async (orig) => ({
   getMeta: async (k: string) => (await tick(), meta.get(k) ?? null),
   setMeta: async (k: string, v: unknown) => (await tick(), void meta.set(k, v)),
   putEntries: async () => tick(),
+  replaceWeekEntries: async () => (await tick(), 0),
 }));
 vi.mock("@/lib/frappe", () => ({ call: async () => (await tick(), { entries: [] }) }));
 

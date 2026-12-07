@@ -35,6 +35,10 @@ export interface UseScoutingArgs {
    *  are set. */
   greenhouses?: string[];
   crop?: string;
+  /** A crop group's selection: every crop is fetched and cached as its own
+   *  slice (as on its own page) and the rows are put together. Wins over
+   *  ``crop`` when set. */
+  crops?: string[];
   /** False keeps the hook idle (no fetch, no IndexedDB read): the page is on another data path. */
   enabled?: boolean;
 }
@@ -50,16 +54,27 @@ export interface UseScoutingResult {
   reload: () => void;
 }
 
+/** The crop slices to read: the group's selection when there is one (a single
+ *  picked crop included), else the one crop (undefined = all). */
+export function cropSlices(crop?: string, crops?: string[]): Array<string | undefined> {
+  const list = (crops ?? []).filter(Boolean);
+  return list.length ? Array.from(new Set(list)) : [crop || undefined];
+}
+
 async function loadAndProcess(args: UseScoutingArgs): Promise<ProcessedData> {
-  const rows = await readEntries(args.from, args.to, {
-    greenhouse:
-      args.greenhouse && args.greenhouse !== "__all__"
-        ? args.greenhouse
-        : undefined,
-    greenhouses: args.greenhouses,
-    crop: args.crop,
-  });
-  return buildScoutingData(rows as unknown as RawEntry[]);
+  const parts = await Promise.all(
+    cropSlices(args.crop, args.crops).map((c) =>
+      readEntries(args.from, args.to, {
+        greenhouse:
+          args.greenhouse && args.greenhouse !== "__all__"
+            ? args.greenhouse
+            : undefined,
+        greenhouses: args.greenhouses,
+        crop: c,
+      }),
+    ),
+  );
+  return buildScoutingData(parts.flat() as unknown as RawEntry[]);
 }
 
 export function useScouting({
@@ -68,6 +83,7 @@ export function useScouting({
   greenhouse,
   greenhouses,
   crop,
+  crops,
   enabled = true,
 }: UseScoutingArgs): UseScoutingResult {
   const [data, setData] = useState<ProcessedData | null>(null);
@@ -85,6 +101,8 @@ export function useScouting({
   const greenhousesKey = greenhouses
     ? greenhouses.slice().sort().join("|")
     : "";
+  const slices = cropSlices(crop, crops);
+  const slicesKey = slices.map((c) => c ?? "").join("|");
 
   // Shared filter+render — used by both effects below. Flips ``loading``
   // for the duration of the IDB read+rebuild so consumers see the orbit
@@ -103,6 +121,7 @@ export function useScouting({
         greenhouse,
         greenhouses,
         crop,
+        crops,
       });
       if (tokenRef.current === token) setData(processed);
     } catch (e) {
@@ -124,7 +143,8 @@ export function useScouting({
     // Every crop is fetched as its own server-side slice — Rose included — so
     // the server applies the crop's farm and pest/disease scope (spec D4/D5).
     // No crop keeps the shared all-crop path.
-    const scopedCrop = crop || undefined;
+    // A crop group's page fetches each of its crops as that crop's own slice.
+    const scopedCrops = slices;
     // Scope the fetch to a single greenhouse when the page picked exactly one
     // and isn't asking for a multi-greenhouse list — that's the all/multi
     // mode's unfiltered path, which must keep working exactly as it does
@@ -140,8 +160,11 @@ export function useScouting({
       // weeks look "missing" and forced the loading overlay over an otherwise
       // instant cached paint (Effect B reads IDB on mount). Freshness for
       // recent weeks now happens in the non-blocking refresh below.
-      const missing = await getMissingWeeks(from, to, scopedCrop, scopedGreenhouse);
+      const missingBy = await Promise.all(
+        scopedCrops.map((c) => getMissingWeeks(from, to, c, scopedGreenhouse)),
+      );
       if (tokenRef.current !== token) return;
+      const missing = missingBy.flat();
 
       if (missing.length === 0) {
         // Warm cache — don't touch ``loading``. Effect B owns the IDB
@@ -157,13 +180,21 @@ export function useScouting({
         setWeeksTotal(missing.length);
 
         try {
-          await hydrateRange(from, to, (loaded, total, week) => {
+          // One slice after another; progress counts every slice's weeks.
+          let done = 0;
+          for (let i = 0; i < scopedCrops.length; i++) {
+            if (!missingBy[i].length) continue;
+            const base = done;
+            await hydrateRange(from, to, (loaded, total, week) => {
+              if (tokenRef.current !== token) return;
+              done = base + loaded;
+              setWeeksLoaded(done);
+              setWeeksTotal(Math.max(missing.length, base + total));
+              setProgress(Math.round((100 * done) / Math.max(1, missing.length)));
+              console.log(`[scouting] hydrated week ${week} (${loaded}/${total})`);
+            }, scopedCrops[i], scopedGreenhouse);
             if (tokenRef.current !== token) return;
-            setWeeksLoaded(loaded);
-            setWeeksTotal(total);
-            setProgress(Math.round((100 * loaded) / Math.max(1, total)));
-            console.log(`[scouting] hydrated week ${week} (${loaded}/${total})`);
-          }, scopedCrop, scopedGreenhouse);
+          }
           if (tokenRef.current !== token) return;
           setProgress(100);
           // ONE rebuild, once every week is in IDB. This used to happen
@@ -190,7 +221,10 @@ export function useScouting({
       // ``modified`` predates our delta watermark — the reason this refresh
       // exists) and advances the watermark via delta. Re-renders SILENTLY,
       // only when rows actually changed, so there's no overlay flash.
-      void refreshRecentWeeks(from, to, 7, scopedCrop, scopedGreenhouse)
+      void Promise.all(
+        scopedCrops.map((c) => refreshRecentWeeks(from, to, 7, c, scopedGreenhouse)),
+      )
+        .then((all) => all.some(Boolean))
         .then(async (changed) => {
           if (changed && tokenRef.current === token) {
             await buildAndSet(token, { silent: true });
@@ -199,7 +233,7 @@ export function useScouting({
         .catch((e) => console.error("[scouting] background refresh failed", e));
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, tick, crop, greenhouse, greenhousesKey, enabled]);
+  }, [from, to, tick, slicesKey, greenhouse, greenhousesKey, enabled]);
 
   // Effect B — Render. Runs whenever filters change (and also after Effect A
   // mutates IDB, because `tick` and range are shared). Pure IDB-read +
@@ -216,7 +250,7 @@ export function useScouting({
     // page load. Effect A now calls ``buildAndSet`` once when hydration
     // finishes; per-week progress belongs to the overlay, not to a rebuild.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, greenhouse, greenhousesKey, crop, tick, enabled]);
+  }, [from, to, greenhouse, greenhousesKey, slicesKey, tick, enabled]);
 
   // Realtime: invalidate the affected month and re-render.
   useRealtime("scp:scouting:dirty", async (payload: { months?: string[] }) => {

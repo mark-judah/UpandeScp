@@ -126,7 +126,17 @@ function farmBoundsFromBlocks(
   return out;
 }
 
-export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; crop?: string }) {
+/** `crops`: a crop group's selection — the scouting rows of all of them (the
+ *  Traps view); `crop` stays the group's lead crop for everything else. */
+export function AvocadoTreeMap({
+  view,
+  crop = "Avocado",
+  crops,
+}: {
+  view: AvocadoView;
+  crop?: string;
+  crops?: string[];
+}) {
   const [filters, setFilters] = useState<MapFilterValue>(() => ({
     crop,
     farm: ALL,
@@ -149,6 +159,7 @@ export function AvocadoTreeMap({ view, crop = "Avocado" }: { view: AvocadoView; 
     to: filters.to,
     greenhouse: scopedGreenhouse,
     crop: filters.crop,
+    crops,
     enabled: summary.state === "off" || summary.state === "raw",
   });
   const aggregated = summary.state === "aggregated";

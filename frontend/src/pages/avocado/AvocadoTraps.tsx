@@ -9,7 +9,8 @@ import { useObservationColors } from "@/lib/observation-colors";
 import { TrapReadingCard } from "@/components/traps/TrapReadingCard";
 import { trapPlacement } from "@/lib/trap-units";
 
-export function AvocadoTraps({ crop }: { crop?: string } = {}) {
+/** `crops`: a crop group's selection (several crops): their traps on one map. */
+export function AvocadoTraps({ crop, crops }: { crop?: string; crops?: string[] } = {}) {
   // Fixed trap locations (Trap.geojson); traps without one fall back to the
   // average of their entries' coordinates.
   const [fixed, setFixed] = useState<TrapLocations>({});
@@ -104,5 +105,5 @@ export function AvocadoTraps({ crop }: { crop?: string } = {}) {
     [fixed, pestColor],
   );
 
-  return <AvocadoTreeMap view={view} crop={crop} />;
+  return <AvocadoTreeMap view={view} crop={crop} crops={crops} />;
 }

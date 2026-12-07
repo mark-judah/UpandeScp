@@ -37,12 +37,20 @@ NO_MATCH = "__scp_no_match__"
 _OBS_PARAM = {"pest": "crop_pests", "disease": "crop_diseases"}
 
 
-def build_index(crop_names, pest_rows, disease_rows, farm_rows, house_rows) -> dict:
+def build_index(crop_names, pest_rows, disease_rows, farm_rows, house_rows, planted=None) -> dict:
     """Fold the raw rows into the lookup index. Pure.
 
     ``farm_rows`` must arrive ordered by (idx, parent): the first crop to list a
     farm owns it.
+
+    A farm several crops share (Mutara: avocado phases and vegetable pivots) does
+    not hand its blocks to its first crop: a Block warehouse there belongs to the
+    crop planted on it (``planted`` = ``{block: crop or None}``, the
+    ``crop_for_greenhouse`` rule), and an unplanted block to no crop. So each crop
+    on the farm gets its own blocks — and its own area for per-ha figures.
+    Greenhouses and single-crop farms keep the first-crop rule.
     """
+    planted = planted or {}
     pests: dict[str, set] = {}
     for r in pest_rows:
         if r.get("crop_scouted") and r.get("pest"):
@@ -62,9 +70,15 @@ def build_index(crop_names, pest_rows, disease_rows, farm_rows, house_rows) -> d
         farms.setdefault(crop, set()).add(farm)
         farm_crop.setdefault(farm, crop)
 
+    shared = {f for f in farm_crop if sum(1 for fs in farms.values() if f in fs) > 1}
+    known = {c for c in crop_names if c}
     houses: dict[str, set] = {}
     for r in house_rows:
-        owner = farm_crop.get(r.get("custom_farm") or "")
+        farm = r.get("custom_farm") or ""
+        owner = farm_crop.get(farm)
+        if farm in shared and r.get("warehouse_type") == "Block":
+            owner = planted.get(r.get("name"))
+            owner = owner if owner in known else None
         if owner and r.get("name"):
             houses.setdefault(owner, set()).add(r["name"])
 
@@ -82,8 +96,38 @@ def build_index(crop_names, pest_rows, disease_rows, farm_rows, house_rows) -> d
     }
 
 
+def _shared_farm_blocks(farm_rows, house_rows) -> list:
+    """Block warehouses on farms more than one crop lists."""
+    crops_of: dict = {}
+    for r in farm_rows:
+        if r.get("parent") and r.get("farm"):
+            crops_of.setdefault(r["farm"], set()).add(r["parent"])
+    shared = {f for f, cs in crops_of.items() if len(cs) > 1}
+    return [
+        r["name"] for r in house_rows
+        if r.get("warehouse_type") == "Block" and (r.get("custom_farm") or "") in shared
+    ]
+
+
 def _load() -> dict:
     sql = frappe.db.sql
+    farm_rows = sql(
+        """select parent, farm from `tabFarm Filter`
+           where parenttype = 'Crop Scouted' and parentfield = 'farms'
+           order by idx, parent""",
+        as_dict=True,
+    )
+    house_rows = sql(
+        """select name, custom_farm, warehouse_type from `tabWarehouse`
+           where is_group = 0 and ifnull(custom_farm, '') != ''""",
+        as_dict=True,
+    )
+    blocks = _shared_farm_blocks(farm_rows, house_rows)
+    planted = {}
+    if blocks:
+        from upande_scp.serverscripts.common import planting
+
+        planted = planting.crops_for_stations(blocks)
     return build_index(
         [r[0] for r in sql("select name from `tabCrop Scouted`")],
         sql(
@@ -96,17 +140,9 @@ def _load() -> dict:
                where ifnull(crop_scouted, '') != '' and ifnull(disease, '') != ''""",
             as_dict=True,
         ),
-        sql(
-            """select parent, farm from `tabFarm Filter`
-               where parenttype = 'Crop Scouted' and parentfield = 'farms'
-               order by idx, parent""",
-            as_dict=True,
-        ),
-        sql(
-            """select name, custom_farm from `tabWarehouse`
-               where is_group = 0 and ifnull(custom_farm, '') != ''""",
-            as_dict=True,
-        ),
+        farm_rows,
+        house_rows,
+        planted,
     )
 
 

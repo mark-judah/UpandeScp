@@ -351,6 +351,10 @@ doc_events = {
     "Cost Center": _SCP_CACHE_EVENTS,
     "Disease Filter": _SCP_CACHE_EVENTS,
     "Crop Scouted": _SCP_CACHE_EVENTS,
+    # A shared farm's blocks follow what is planted on them (crop_catalog). These
+    # are upande_production's; without it they never fire.
+    "Production Crop Cycle": _SCP_CACHE_EVENTS,
+    "Production Unit": _SCP_CACHE_EVENTS,
     "Tank And Valve": _SCP_CACHE_EVENTS,
     "Scouting and Crop Protection Settings": _SCP_CACHE_EVENTS,
     "Spray Plan Allowed Farm": _SCP_CACHE_EVENTS,

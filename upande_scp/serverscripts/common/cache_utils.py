@@ -75,7 +75,7 @@ K_CROPS_SCOUTED = "scp:crops_scouted_v1"
 # What belongs to each crop — pests, diseases, farms, greenhouses, farm→crop.
 # One site-wide entry (see common/crop_catalog.py); built with raw SQL so no
 # user's permission scope is ever stored in it.
-K_CROP_CATALOG = "scp:crop_catalog_v1"
+K_CROP_CATALOG = "scp:crop_catalog_v2"
 #: Stage roles (Life stage / Form / Sign), master weights and per-crop weight
 #: overrides — common/stage_roles.py (stage & variety spec S1–S6).
 K_STAGE_ROLES = "scp:stage_roles_v1"
@@ -755,6 +755,11 @@ _DOC_INVALIDATIONS = {
     "Cost Center": (K_AFP_WAREHOUSES, "scp:afp_cost_centers_v1"),
     "Map Settings": (K_MAP_SETTINGS,),
     "Farm Map Coordinate": (K_MAP_SETTINGS,),
+    # On a farm several crops share, a block belongs to the crop planted on it
+    # (crop_catalog): a new or ended Production cycle moves it. Only fired when
+    # upande_production is installed — the doctypes don't exist otherwise.
+    "Production Crop Cycle": (K_CROP_CATALOG,),
+    "Production Unit": (K_CROP_CATALOG,),
 }
 
 

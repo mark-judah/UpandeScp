@@ -72,6 +72,29 @@ class TestPure(unittest.TestCase):
 		self.assertEqual(P.stations_for_crop("", "x"), [])
 
 
+class TestPickArea(unittest.TestCase):
+	def test_live_cycle_area_wins(self):
+		cycles = [
+			{"start_date": "2026-01-01", "status": "Active", "area_ha": 1.5},
+			{"start_date": "2026-05-01", "status": "Harvesting", "area_ha": 0.8},
+		]
+		self.assertEqual(P.pick_area(cycles, 2.0, "2026-06-01"), 0.8)
+
+	def test_falls_back_to_the_unit_area(self):
+		cycles = [{"start_date": "2026-05-01", "status": "Active", "area_ha": 0}]
+		self.assertEqual(P.pick_area(cycles, 2.0, "2026-06-01"), 2.0)
+		closed = [{"start_date": "2026-05-01", "status": "Closed", "area_ha": 3}]
+		self.assertEqual(P.pick_area(closed, 2.0, "2026-06-01"), 2.0)
+
+	def test_nothing_above_zero_is_none(self):
+		self.assertIsNone(P.pick_area([], 0, "2026-06-01"))
+		self.assertIsNone(P.pick_area(None, None, "2026-06-01"))
+
+	def test_no_production_app_gives_no_areas(self):
+		with mock.patch.object(P, "production_available", return_value=False):
+			self.assertEqual(P.production_areas(["P1-B1 - MUT"]), {})
+
+
 class TestResolution(unittest.TestCase):
 	def setUp(self):
 		if not frappe.db.exists("Production Crop Cycle", {"unit": UNIT, "item": "Potatoes", "status": "Active"}):
@@ -193,6 +216,15 @@ class TestMutaraBlocks(unittest.TestCase):
 		got = P.crops_for_stations(["P4-B2 - MUT", "Avocado Block A - MUT", "PH1-B10 - MUT", "PH1-B1 - MUT"])
 		for s in got:
 			self.assertIsNone(got[s], s)
+
+	def test_production_area_is_used_only_where_scp_has_none(self):
+		got = P.production_areas(["P4-B1 - MUT", "P1-B1 - MUT"])
+		self.assertIn("P1-B1 - MUT", got)
+		self.assertGreater(got["P1-B1 - MUT"], 0)
+		from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+		info = C.block_info(["P1-B1 - MUT"])
+		self.assertEqual(info["P1-B1 - MUT"]["area_ha"], 2.0)  # SCP's own area wins
 
 	def test_live_avocado_blocks_are_avocado(self):
 		got = P.crops_for_stations(["PH1-AV1B1 - MUT", "PH1-AV10B2 - MUT", "PH1-Pivot 1 Avo - MUT"])

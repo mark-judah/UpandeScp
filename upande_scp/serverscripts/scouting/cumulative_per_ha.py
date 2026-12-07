@@ -9,7 +9,9 @@ scouting *round*:
 * **Round**: the ISO week, Monday to Sunday. There is no round record
   elsewhere in SCP, so the round is derived from the calendar
   (``cumulative_rules.round_bounds``).
-* **Area**: ``Warehouse.custom_area_ha`` (hectares). A block without one has no
+* **Area**: ``Warehouse.custom_area_ha`` (hectares). When that is blank and
+  upande_production is installed, the block's Production planted area (live
+  cycle, else unit — ``planting.production_areas``). A block with neither has no
   per-ha figure; it is skipped with a logged reason, never divided by zero.
 * **What is counted**: a pest's count over the *live* stages (Life stage / Form —
   a Sign such as damage is not the pest), each at its stage weight, exactly as
@@ -86,6 +88,12 @@ def block_info(blocks) -> dict:
     for r in rows:
         area = float(r.get("custom_area_ha") or 0)
         out[r["name"]] = {"area_ha": area if area > 0 else None, "farm": r.get("custom_farm") or ""}
+    missing = [b for b, v in out.items() if v["area_ha"] is None]
+    if missing:
+        from upande_scp.serverscripts.common import planting
+
+        for b, area in planting.production_areas(missing).items():
+            out[b]["area_ha"] = area
     return out
 
 

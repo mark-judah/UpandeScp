@@ -69,6 +69,25 @@ def crop_for_item(item: str | None, item_crop: dict) -> str | None:
 	return item_crop.get(base) if base != item else None
 
 
+def pick_area(cycles, unit_area, on_date) -> float | None:
+	"""Planted area (ha) of a unit: the live cycle covering ``on_date`` with the
+	latest start, when it records one; else the unit's own area. None when neither
+	is above zero. Pure."""
+	on_date = getdate(on_date)
+	best = None
+	for c in cycles or []:
+		start = c.get("start_date")
+		if c.get("status") not in LIVE_STATUSES or not start or getdate(start) > on_date:
+			continue
+		if best is None or getdate(start) > getdate(best["start_date"]):
+			best = c
+	for value in ((best or {}).get("area_ha"), unit_area):
+		area = float(value or 0)
+		if area > 0:
+			return area
+	return None
+
+
 def unit_fallback_crop(unit_crop: str | None, known_crops) -> str | None:
 	"""A unit's own ``crop`` when it names a Crop Scouted. Pure."""
 	return unit_crop if unit_crop and unit_crop in known_crops else None
@@ -171,6 +190,52 @@ def _cycles_by_unit(units, on_date) -> dict:
 
 
 # ------------------------------------------------------------------ public API
+
+
+def production_areas(stations, on_date=None) -> dict:
+	"""``{station: hectares}`` from upande_production, for stations whose own
+	``custom_area_ha`` is blank: the live cycle's planted area, else the Production
+	Unit's. Stations with neither are left out. Empty without upande_production —
+	SCP's own area always wins and SCP never needs Production for it."""
+	stations = [s for s in dict.fromkeys(stations or []) if s]
+	if not stations or not production_available():
+		return {}
+	on_date = _date(on_date)
+	if not frappe.get_meta("Warehouse").has_field("custom_production_unit"):
+		return {}
+	unit_of = {
+		r["name"]: r["custom_production_unit"]
+		for r in frappe.get_all(
+			"Warehouse",
+			filters={"name": ["in", stations], "custom_production_unit": ["is", "set"]},
+			fields=["name", "custom_production_unit"],
+			limit_page_length=0,
+		)
+	}
+	units = set(unit_of.values())
+	if not units:
+		return {}
+	unit_area = {
+		r["name"]: r.get("area_ha")
+		for r in frappe.get_all(
+			"Production Unit", filters={"name": ["in", list(units)]},
+			fields=["name", "area_ha"], limit_page_length=0,
+		)
+	}
+	cycles: dict = {}
+	for r in frappe.get_all(
+		"Production Crop Cycle",
+		filters={"unit": ["in", list(units)], "status": ["in", list(LIVE_STATUSES)], "start_date": ["<=", on_date]},
+		fields=["unit", "start_date", "status", "area_ha"],
+		limit_page_length=0,
+	):
+		cycles.setdefault(r["unit"], []).append(r)
+	out = {}
+	for station, unit in unit_of.items():
+		area = pick_area(cycles.get(unit), unit_area.get(unit), on_date)
+		if area:
+			out[station] = area
+	return out
 
 
 def crops_for_stations(stations: list, on_date=None) -> dict:

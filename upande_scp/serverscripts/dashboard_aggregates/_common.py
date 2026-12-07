@@ -356,7 +356,10 @@ K_DASH_AGG_PREFIX = "scp:dash_agg"
 # "grp1": payloads carry ``_sets`` (members of their distinct counts, full figures
 # behind their top-N lists) so a crop group's dashboard is put together from its
 # crops' payloads (_multi_crop); dailyPercent rows carry ``stations``.
-K_DASH_AGG_SCHEMA = "grp1"
+# "grp2": a shared farm's blocks belong to the crop planted on them (crop_catalog)
+# and a Hexa block's triads are its stations, so each crop there has its own
+# per-ha and weekly figures.
+K_DASH_AGG_SCHEMA = "grp2"
 # Versioning the key with K_SCOUTING_PAYLOAD_VERSION was the original design,
 # but every Scouting Entry insert/update bumps that stamp via
 # cache_utils.invalidate_on_change — on a busy site (mobile syncs) the

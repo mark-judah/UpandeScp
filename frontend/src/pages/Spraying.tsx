@@ -35,7 +35,7 @@ import {
 } from "@/lib/scouting-api";
 import { initialsOf } from "@/lib/scouts-api";
 import { ScoutRouteCard, type ScoutTrail } from "@/components/scouting/ScoutRouteCard";
-import { flyToFarm, useMapSettings } from "@/hooks/use-map-settings";
+import { useFrameOnce, useMapSettings } from "@/hooks/use-map-settings";
 import { currentWeekRange } from "@/lib/utils";
 import {
   flattenZones,
@@ -141,6 +141,8 @@ export function Spraying({ initialCrop }: { initialCrop?: string } = {}) {
   const [hiddenSprayers, setHiddenSprayers] = useState<Set<string>>(new Set());
 
   const mapSettings = useMapSettings();
+  const frameOnce = useFrameOnce();
+  const frameKey = `${filters.farm}|${filters.greenhouse}|${filters.from}|${filters.to}`;
 
   // Bed/zone geometry — IDB-cached on app boot.
   useEffect(() => {
@@ -419,14 +421,9 @@ export function Spraying({ initialCrop }: { initialCrop?: string } = {}) {
     });
     applyTrailSelection(trailLayers.current, layer, selectedRef.current);
 
-    if (bounds.isValid()) {
-      m.fitBounds(bounds.pad(0.05), { animate: false });
-    } else if (mapSettings.lat || mapSettings.lon) {
-      flyToFarm(m, mapSettings, filters.farm === ALL ? null : filters.farm, {
-        animate: false,
-      });
-    }
-  }, [aggByZone, zoneByName, trails, sprayerInfo, mapSettings, filters.farm, filters.greenhouse, nameOf]);
+    // Framed once per view (farm, houses, dates); redraws keep the operator's pan and zoom.
+    frameOnce(m, bounds, frameKey, mapSettings, filters.farm === ALL ? null : filters.farm, { settled: !loading });
+  }, [aggByZone, zoneByName, trails, sprayerInfo, mapSettings, filters.farm, filters.greenhouse, nameOf, frameKey, loading]);
 
   // Highlight the open route and dim the rest.
   const trailLayers = useRef(new Map<string, TrailLayer>());
@@ -436,22 +433,6 @@ export function Spraying({ initialCrop }: { initialCrop?: string } = {}) {
     applyTrailSelection(trailLayers.current, layerRef.current, selectedTrail);
   }, [selectedTrail]);
 
-  // Fly to the farm whenever the Farm dropdown changes.
-  const farmFlyMounted = useRef(false);
-  useEffect(() => {
-    if (!farmFlyMounted.current) {
-      farmFlyMounted.current = true;
-      const t = setTimeout(() => {
-        flyToFarm(mapRef.current, mapSettings, filters.farm === ALL ? null : filters.farm, {
-          animate: false,
-        });
-      }, 60);
-      return () => clearTimeout(t);
-    }
-    flyToFarm(mapRef.current, mapSettings, filters.farm === ALL ? null : filters.farm, {
-      animate: true,
-    });
-  }, [filters.farm, mapSettings]);
 
   const detail = selectedZone ? aggByZone.get(selectedZone) : null;
   const detailSprayers = detail

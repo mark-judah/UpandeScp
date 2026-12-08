@@ -29,7 +29,7 @@ import {
   type RangeFilterValue,
 } from "./maps/RangeHeader";
 import { fetchBedsAndZones } from "@/lib/scouting-api";
-import { flyToFarm, useMapSettings } from "@/hooks/use-map-settings";
+import { useFrameOnce, useMapSettings } from "@/hooks/use-map-settings";
 import { useObservationColors } from "@/lib/observation-colors";
 import { currentWeekRange } from "@/lib/utils";
 import {
@@ -103,6 +103,8 @@ export function Observations({ initialCrop }: { initialCrop?: string } = {}) {
 
   const { pest: pestColor, disease: diseaseColor } = useObservationColors();
   const mapSettings = useMapSettings();
+  const frameOnce = useFrameOnce();
+  const frameKey = `${filters.farm}|${filters.greenhouse}|${filters.from}|${filters.to}`;
   const resolveColor = (name: string): string =>
     kind === "disease" ? diseaseColor(name) : pestColor(name);
 
@@ -312,42 +314,11 @@ export function Observations({ initialCrop }: { initialCrop?: string } = {}) {
       }
     });
 
-    if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.08), { animate: false });
-    } else if (mapSettings.lat || mapSettings.lon) {
-      flyToFarm(
-        map,
-        mapSettings,
-        filters.farm === ALL ? null : filters.farm,
-        { animate: false },
-      );
-    }
+    // Framed once per view (farm, houses, dates); redraws keep the operator's pan and zoom.
+    frameOnce(map, bounds, frameKey, mapSettings, filters.farm === ALL ? null : filters.farm, { pad: 0.08, settled: !loading });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoneTotals, zoneByName, kind, maxIntensity, filters.greenhouse, mapSettings, filters.farm]);
+  }, [zoneTotals, zoneByName, kind, maxIntensity, filters.greenhouse, mapSettings, filters.farm, frameKey, loading]);
 
-  // Fly-to whenever the Farm dropdown changes, using the per-farm
-  // coordinates from the Map Settings doctype.
-  const farmFlyMounted = useRef(false);
-  useEffect(() => {
-    if (!farmFlyMounted.current) {
-      farmFlyMounted.current = true;
-      const t = setTimeout(() => {
-        flyToFarm(
-          mapRef.current,
-          mapSettings,
-          filters.farm === ALL ? null : filters.farm,
-          { animate: false },
-        );
-      }, 60);
-      return () => clearTimeout(t);
-    }
-    flyToFarm(
-      mapRef.current,
-      mapSettings,
-      filters.farm === ALL ? null : filters.farm,
-      { animate: true },
-    );
-  }, [filters.farm, mapSettings]);
 
   const toggleName = (name: string) =>
     setHidden((prev) => {

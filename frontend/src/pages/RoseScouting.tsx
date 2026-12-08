@@ -45,7 +45,7 @@ import {
 import { fetchBedsAndZones, fetchScoutImages, fetchScoutLookup } from "@/lib/scouting-api";
 import { initialsOf } from "@/lib/scouts-api";
 import { ScoutRouteCard, type ScoutTrail } from "@/components/scouting/ScoutRouteCard";
-import { flyToFarm, useMapSettings } from "@/hooks/use-map-settings";
+import { useFrameOnce, useMapSettings } from "@/hooks/use-map-settings";
 import {
   pestColor,
   diseaseColor,
@@ -181,6 +181,8 @@ export function RoseScouting() {
   // edits to Pest / Plant Disease colours).
   useObservationColors();
   const mapSettings = useMapSettings();
+  const frameOnce = useFrameOnce();
+  const frameKey = `${filters.farm}|${filters.greenhouse}|${filters.from}|${filters.to}`;
 
   // Geometry — IDB-cached on app boot.
   useEffect(() => {
@@ -534,18 +536,10 @@ export function RoseScouting() {
     });
     applySelection(selectedRef.current);
 
-    if (bounds.isValid()) {
-      m.fitBounds(bounds.pad(0.05), { animate: false });
-    } else if (mapSettings.lat || mapSettings.lon) {
-      // No scouting today — fall back to the picked-farm centre.
-      flyToFarm(
-        m,
-        mapSettings,
-        filters.farm === ALL ? null : filters.farm,
-        { animate: false },
-      );
-    }
-  }, [aggByZone, zoneByName, trails, scoutInfo, mapSettings, filters.farm, filters.greenhouse, nameOf]);
+    // Framed once per view (farm, houses, dates); redraws keep the operator's
+    // pan and zoom. No scouting in the view: the picked farm's centre, once.
+    frameOnce(m, bounds, frameKey, mapSettings, filters.farm === ALL ? null : filters.farm, { settled: !loading });
+  }, [aggByZone, zoneByName, trails, scoutInfo, mapSettings, filters.farm, filters.greenhouse, nameOf, frameKey, loading]);
 
   // Station markers (own pane, above the zones and routes).
   const stationLayerRef = useRef<StationLayerHandle | null>(null);
@@ -589,28 +583,6 @@ export function RoseScouting() {
   }, [selectedTrail]);
 
 
-  // Fly to the farm whenever the operator changes the Farm dropdown.
-  const farmFlyMounted = useRef(false);
-  useEffect(() => {
-    if (!farmFlyMounted.current) {
-      farmFlyMounted.current = true;
-      const t = setTimeout(() => {
-        flyToFarm(
-          mapRef.current,
-          mapSettings,
-          filters.farm === ALL ? null : filters.farm,
-          { animate: false },
-        );
-      }, 60);
-      return () => clearTimeout(t);
-    }
-    flyToFarm(
-      mapRef.current,
-      mapSettings,
-      filters.farm === ALL ? null : filters.farm,
-      { animate: true },
-    );
-  }, [filters.farm, mapSettings]);
 
 
   // ── Side detail card. ──

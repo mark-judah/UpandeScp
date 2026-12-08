@@ -136,6 +136,19 @@ vi.mock("@/lib/scouting-api", () => ({
   fetchTrapLocations: vi.fn(() => Promise.resolve(TRAPS)),
   fetchFarmsAndWarehousesResult: vi.fn().mockResolvedValue({ farms: { Mutara: ["P1-B1 - MUT"] } }),
 }));
+// Zoomed in far enough for triangles: the lattice names the triangle under a click.
+const TRI = vi.hoisted(() => ({ on: false, name: "" }));
+vi.mock("../../maps/use-field-lattice", async (orig) => {
+  const m = await orig<any>();
+  return {
+    ...m,
+    triangleClickable: (...a: any[]) => TRI.on || m.triangleClickable(...a),
+    useFieldLattice: (...a: any[]) => {
+      const f = m.useFieldLattice(...a);
+      return { ...f, pick: (...p: any[]) => (TRI.on ? TRI.name : f.pick(...p)) };
+    },
+  };
+});
 vi.mock("@/lib/field-geo", async (orig) => ({
   ...(await orig<any>()),
   fetchFieldIndex: vi.fn().mockRejectedValue(new Error("offline")),
@@ -263,6 +276,20 @@ describe("open-field Application Plan", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Remove from the plan" }));
     expect(pill()).toHaveTextContent("Select blocks");
     expect(screen.queryByText("complete P1-B1")).toBeNull();
+  });
+
+  it("zoomed in, a click on a triangle joins its block to the plan and opens the triad's card", async () => {
+    await renderPage();
+    TRI.on = true;
+    TRI.name = "P1-B1 - MUT - Hexa 2 - Triad 3";
+    try {
+      await act(async () => MAP.handlers.click[0]({ point: { x: 1, y: 1 }, lngLat: { lng: 36, lat: 0 } }));
+    } finally {
+      TRI.on = false;
+    }
+    expect(pill()).toHaveTextContent("P1-B1");
+    expect(screen.getByText("complete P1-B1")).toBeInTheDocument();
+    expect(selData()).toEqual(["P1-B1 - MUT"]);
   });
 
   it("a block ticked in the pill is highlighted on the map, flown to, and listed in the plan", async () => {

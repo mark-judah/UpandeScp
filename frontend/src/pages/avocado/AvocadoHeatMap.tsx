@@ -516,7 +516,11 @@ export function AvocadoHeatMap({ initialCrop = "Avocado" }: { initialCrop?: stri
     if (triangleClickable(map.getZoom(), fieldLattice.triZoom, showHexRef.current)) {
       const name = fieldLattice.pick(e.lngLat.lng, e.lngLat.lat);
       if (name) {
-        setDetail({ kind: "hex", unit: name, block: name.replace(/ - Hexa \d+ - Triad \d+$/, "") });
+        // The triangle's block joins the plan too: zoomed in, the triangles cover every
+        // block, so this is the only click there is.
+        const block = name.replace(/ - Hexa \d+ - Triad \d+$/, "");
+        pickOnMap(block);
+        setDetail({ kind: "hex", unit: name, block });
         return;
       }
     }

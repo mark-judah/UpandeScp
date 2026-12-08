@@ -764,7 +764,8 @@ _DOC_INVALIDATIONS = {
     # (crop_catalog): a new or ended Production cycle moves it. Only fired when
     # upande_production is installed — the doctypes don't exist otherwise.
     "Production Crop Cycle": (K_CROP_CATALOG,),
-    "Production Unit": (K_CROP_CATALOG,),
+    # ...and a block with no outline of its own is drawn from its Production Unit's (block_outline).
+    "Production Unit": (K_CROP_CATALOG, K_BLOCKS_GEOJSON),
 }
 
 

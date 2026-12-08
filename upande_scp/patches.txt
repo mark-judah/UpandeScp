@@ -99,3 +99,6 @@ upande_scp.patches.v1_0.create_pest_confirmation_workflow
 upande_scp.patches.v1_0.spray_rates_per_uom
 # A crop belongs to one crop group: report crops that are in several (nothing is changed).
 upande_scp.patches.v1_0.crop_groups_one_group_per_crop
+# Index the parent links of field units (Triad/Orchard Tree/Zone -> Hexa/Row/Bed -> block,
+# and Production Unit.warehouse): every per-block read scanned ~400k Triads.
+upande_scp.patches.v1_0.add_field_unit_parent_indexes

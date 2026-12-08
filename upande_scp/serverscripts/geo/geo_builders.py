@@ -72,6 +72,10 @@ def build_blocks_geojson():
         order_by="name",
         limit_page_length=0,
     )
+    # A block with no outline of its own is drawn from its Production Unit's (upande_production).
+    from upande_scp.serverscripts.geo.block_outline import as_collection, fill_outlines
+
+    fill_outlines(block_warehouses)
 
     features = []
     for wh in block_warehouses:
@@ -79,7 +83,7 @@ def build_blocks_geojson():
         if not raw:
             continue
         try:
-            geo = json.loads(raw)
+            geo = as_collection(raw) or json.loads(raw)
         except (TypeError, ValueError) as e:
             frappe.log_error(
                 title=f"Invalid GeoJSON in {wh['name']}",

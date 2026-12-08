@@ -72,6 +72,8 @@ doctype_js = {
     "Item": "public/js/item.js",
     "Spray Product": "public/js/spray_product.js",
     "Warehouse": "public/js/warehouse.js",
+    # The "Field units" card; only loads where upande_production installs Production Unit.
+    "Production Unit": "public/js/production_unit.js",
     "Pest": "public/js/pest.js",
     "BOM": "public/js/bom.js",
     "Field Unit Automation": "public/js/field_unit_automation.js",

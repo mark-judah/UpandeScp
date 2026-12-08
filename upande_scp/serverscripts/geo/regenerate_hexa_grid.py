@@ -66,17 +66,17 @@ def _ring(geojson):
 
 
 def _block_outline(block):
-	"""The block warehouse's own outline (custom_raw_geojson) in lng/lat, or None."""
+	"""The block's outline in lng/lat, or None: the warehouse's own (custom_raw_geojson), else its
+	Production Unit's (geo.block_outline)."""
 	from shapely.geometry import shape
 
-	raw = frappe.db.get_value("Warehouse", block, "custom_raw_geojson")
-	if not raw:
+	from upande_scp.serverscripts.geo.block_outline import as_collection, raw_outline
+
+	raw, _source = raw_outline(block)
+	g = as_collection(raw)
+	if not g:
 		return None
-	try:
-		g = json.loads(raw) if isinstance(raw, str) else raw
-	except ValueError:
-		return None
-	feats = g.get("features") if g.get("type") == "FeatureCollection" else [g]
+	feats = g["features"]
 	geoms = []
 	for f in feats or []:
 		geom = f.get("geometry") if f.get("type") == "Feature" else f

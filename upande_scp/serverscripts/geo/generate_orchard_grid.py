@@ -316,6 +316,9 @@ def avocado_blocks(farm=None, block=None):
 		w = frappe.db.get_value("Warehouse", n, ["name", "custom_farm", "custom_area_ha", "custom_raw_geojson"], as_dict=True)
 		if w:
 			out.append(w)
+	from upande_scp.serverscripts.geo.block_outline import fill_outlines
+
+	fill_outlines(out)  # no outline of its own: the Production Unit's
 	return out
 
 

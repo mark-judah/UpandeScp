@@ -179,7 +179,10 @@ def _version_uncached(farm):
 		" and (%(f)s = '' or custom_farm = %(f)s)", {"f": farm or ""},
 	)[0]
 	stamp = _stamp()
-	return hashlib.sha1(f"{FORMAT_TAG}|{t}|{w}|{stamp}".encode()).hexdigest()[:16]
+	from upande_scp.serverscripts.geo.block_outline import production_unit_stamp
+
+	pu = production_unit_stamp(farm)  # a block drawn from its Production Unit's outline
+	return hashlib.sha1(f"{FORMAT_TAG}|{t}|{w}|{pu}|{stamp}".encode()).hexdigest()[:16]
 
 
 def _build(farm):

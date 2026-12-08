@@ -10,8 +10,8 @@
  * after the first session boot.
  */
 
-import { useEffect, useState } from "react";
-import type { Map as LeafletMap } from "leaflet";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LatLngBounds, Map as LeafletMap } from "leaflet";
 import {
   fetchMapSettings,
   type FarmCoord,
@@ -81,4 +81,44 @@ export function flyToFarm(
   } else {
     map.setView([target.lat, target.lon], target.zoom);
   }
+}
+
+/**
+ * Frame a map once per view instead of on every redraw.
+ *
+ * ``key`` names the view (farm, greenhouses, dates). The first time the view's
+ * data is in (``settled``) the map fits it; with nothing to fit it falls back to
+ * the farm's saved centre, once. Later redraws for the same key (data arriving,
+ * a hover, a selection, a name lookup) leave the operator's pan and zoom alone,
+ * so the map never pulls them back to the default farm while they look around.
+ */
+export function useFrameOnce() {
+  const fitted = useRef<string | null>(null);
+  const fellBack = useRef<string | null>(null);
+  return useCallback(
+    (
+      map: LeafletMap | null | undefined,
+      bounds: LatLngBounds,
+      key: string,
+      settings: MapSettings,
+      farm: string | null,
+      opts: { pad?: number; settled?: boolean } = {},
+    ) => {
+      if (!map || fitted.current === key) return;
+      const settled = opts.settled !== false;
+      if (bounds.isValid()) {
+        if (!settled) return; // wait for the whole view before framing it
+        map.fitBounds(bounds.pad(opts.pad ?? 0.05), { animate: false });
+        fitted.current = key;
+        return;
+      }
+      if (!(settings.lat || settings.lon)) return;
+      const fbKey = `${key}#${settings.lat},${settings.lon}`;
+      if (fellBack.current === fbKey) return;
+      fellBack.current = fbKey;
+      // Not marked as framed: when the view's data turns up it is fitted, once.
+      flyToFarm(map, settings, farm, { animate: false });
+    },
+    [],
+  );
 }

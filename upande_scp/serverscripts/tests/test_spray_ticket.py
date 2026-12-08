@@ -221,3 +221,47 @@ class TestPrintFormat(unittest.TestCase):
 		finally:
 			frappe.set_user(prev)
 			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
+
+
+AREA_ROW = {"basis": "Hectarage", "lower": 10.0, "upper": 20.0, "per_qty": 1.0, "per_uom": "Hectare",
+            "per_base": 10000.0, "stock_uom": "Litre", "crop": None, "source": "crop"}
+WATER_ROW = {"basis": "Water", "lower": 1.0, "upper": 2.0, "per_qty": 1000.0, "per_uom": "Litre",
+             "per_base": 1000.0, "stock_uom": "Litre", "crop": None, "source": "crop"}
+
+
+class TestGreenhouseWaterRequirement(unittest.TestCase):
+	"""The ticket's water line on a greenhouse (not a block), by each line's own basis."""
+
+	def _required(self, products, water_l=None, is_block=False, rows=(WATER_ROW, AREA_ROW)):
+		from unittest.mock import patch
+
+		from upande_scp.serverscripts.common import spray_rates
+		from upande_scp.serverscripts.spray_plan_ops.spray_ticket import _water_required
+
+		with patch.object(spray_rates, "rates_for", side_effect=lambda code, crop: list(rows)):
+			return _water_required(products, "Rose", water_l, is_block)
+
+	def test_greenhouse_all_area_lines_need_no_water(self):
+		self.assertFalse(self._required([
+			{"item_code": "A", "basis": "Hectarage"}, {"item_code": "B", "basis": "Hectarage"}]))
+
+	def test_greenhouse_one_water_line_needs_water(self):
+		self.assertTrue(self._required([
+			{"item_code": "A", "basis": "Hectarage"}, {"item_code": "B", "basis": "Water"}]))
+
+	def test_greenhouse_area_line_without_an_area_rate_needs_water(self):
+		# chose Area, but the product only has a Water rate: it is dosed by water
+		self.assertTrue(self._required([{"item_code": "A", "basis": "Hectarage"}], rows=(WATER_ROW,)))
+
+	def test_a_typed_volume_is_always_shown(self):
+		self.assertTrue(self._required([{"item_code": "A", "basis": "Hectarage"}], water_l=500.0))
+
+	def test_no_products_greenhouse_expects_water_block_does_not(self):
+		self.assertTrue(self._required([]))
+		self.assertFalse(self._required([], is_block=True))
+
+	def test_blank_greenhouse_line_is_dosed_by_water(self):
+		from upande_scp.serverscripts.common import spray_rates
+
+		self.assertEqual(spray_rates.line_basis(None, "Rose", "greenhouse"), "Water")
+		self.assertEqual(spray_rates.line_basis("Hectarage", "Rose", "greenhouse"), "Hectarage")

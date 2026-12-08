@@ -154,6 +154,30 @@ class TestPlanCopy(unittest.TestCase):
 		again = G.plan_copy("Production Section", SECTIONS, LINKS, units, _as_existing(plan))
 		self.assertEqual({g["action"] for g in again["groups"]}, {"unchanged"})
 
+	def test_a_split_keeps_the_groups_rate_basis(self):
+		# Pivots was one group dosed by area; Onion moves to zones, so the copy splits it
+		first = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, [])
+		existing = _as_existing(first)
+		for g in existing:
+			g["rate_basis"] = "Hectarage" if g["group_name"] == "Pivots" else ""
+		units = {**SAME_UNIT, "Onion": "Zone"}
+		plan = G.plan_copy("Production Section", SECTIONS, LINKS, units, existing)
+		piv = {g["group_name"]: g for g in plan["groups"] if g["source_name"] == "Pivots"}
+		self.assertEqual(piv["Pivots · Triads"]["rate_basis"], "Hectarage")
+		self.assertEqual(piv["Pivots · Zones"]["rate_basis"], "Hectarage")
+		# Phases had no setting: nothing to pass on
+		self.assertNotIn("rate_basis", [g for g in plan["groups"] if g["source_name"] == "Phases"][0])
+
+	def test_split_groups_that_disagree_pass_on_nothing(self):
+		units = {**SAME_UNIT, "Onion": "Zone"}
+		split = _as_existing(G.plan_copy("Production Section", SECTIONS, LINKS, units, []))
+		for g in split:
+			g["rate_basis"] = {"Pivots · Triads": "Hectarage", "Pivots · Zones": "Water"}.get(g["group_name"], "")
+		# Onion back on triads: the split merges into one new "Pivots" group
+		plan = G.plan_copy("Production Section", SECTIONS, LINKS, SAME_UNIT, split)
+		piv = [g for g in plan["groups"] if g["source_name"] == "Pivots" and g["action"] == "create"]
+		self.assertEqual([(g["group_name"], g["rate_basis"]) for g in piv], [("Pivots", "")])
+
 	def test_unknown_unit_only_is_one_group_with_a_note(self):
 		plan = G.plan_copy("Production Section", SECTIONS[1:], LINKS, {}, [])
 		self.assertEqual(len(plan["groups"]), 1)

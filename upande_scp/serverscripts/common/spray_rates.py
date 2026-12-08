@@ -83,12 +83,17 @@ def _n(x):
 	return f"{flt(x):g}"
 
 
+def rate_unit(basis, per_qty, per_uom) -> str:
+	""""per 1000 Litre of water", "per Hectare of area": what a rate is measured against."""
+	denom = f"{_n(per_qty)} {per_uom}" if flt(per_qty) != 1 else f"{per_uom}"
+	return f"per {denom} {BASIS_NOUN[_norm_basis(basis)]}"
+
+
 def rate_line(name, stock_uom, basis, lower, upper, per_qty, per_uom):
 	""""Amisil: 0.3-1 Litre per 1000 Litre of water" (the product name is optional)."""
 	lo, up = flt(lower), flt(upper)
 	span = f"{_n(lo)}\u2013{_n(up)}" if lo and up and lo != up else _n(lo or up)
-	denom = f"{_n(per_qty)} {per_uom}" if flt(per_qty) != 1 else f"{per_uom}"
-	text = f"{span} {stock_uom or ''} per {denom} {BASIS_NOUN[_norm_basis(basis)]}".replace("  ", " ")
+	text = f"{span} {stock_uom or ''} {rate_unit(basis, per_qty, per_uom)}".replace("  ", " ")
 	return f"{name}: {text}" if name else text
 
 

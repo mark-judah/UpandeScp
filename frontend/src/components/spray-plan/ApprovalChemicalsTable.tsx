@@ -193,7 +193,14 @@ export function ApprovalChemicalsTable({ woName }: Props) {
                 </div>
               </td>
               <td className="text-right tabular-nums align-top">
-                {c.application_rate?.toFixed(2)} {c.stock_uom}
+                <div>
+                  {c.application_rate?.toFixed(2)} {c.stock_uom}
+                </div>
+                {c.rate_unit && (
+                  <div className="text-[0.6rem] text-muted-foreground" data-testid="rate-unit">
+                    {c.rate_unit}
+                  </div>
+                )}
               </td>
               <td className="align-top">
                 {c.rate_status === "ok" && (

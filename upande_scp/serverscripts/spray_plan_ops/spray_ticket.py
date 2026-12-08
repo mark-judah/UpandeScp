@@ -253,6 +253,21 @@ def _products(wo, crop, area_ha, water_l, prefer_area):
 	return out
 
 
+def _water_required(products, crop, water_l, is_block) -> bool:
+	"""Whether the ticket must show a water volume. A typed volume is always shown; with
+	none, a mix whose every line is dosed by area (each line's own basis, on blocks and
+	greenhouses alike) needs no water. No products: a greenhouse still expects water."""
+	if water_l:
+		return True
+	if not products:
+		return not is_block
+	from ..common import spray_rates
+
+	return spray_rates.needs_water(
+		[p["item_code"] for p in products], crop, line_bases=[p["basis"] for p in products]
+	)
+
+
 def gather(work_order: str) -> dict:
 	"""Read-only: the context ``build_ticket`` folds. Access and greenhouse scope come
 	from ``lifecycle.get_lifecycle`` and are checked before anything else is read."""
@@ -290,17 +305,7 @@ def gather(work_order: str) -> dict:
 		iso = getdate(when).isocalendar()
 		week = f"W{iso[1]:02d} {iso[0]}"
 
-	water_required = True
-	if not water_l:
-		from ..common import spray_rates
-
-		water_required = (
-			spray_rates.needs_water(
-				[p["item_code"] for p in products], crop, line_bases=[p["basis"] for p in products]
-			)
-			if products
-			else not is_block
-		)
+	water_required = _water_required(products, crop, water_l, is_block)
 
 	reentry = flt(wo.get("custom_reentry_period_hrs"))
 	phi = flt(wo.get("custom_phi_days"))

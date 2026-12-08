@@ -11,8 +11,10 @@ from upande_scp.serverscripts.common.spray_rates import (
     pick_row,
     place_kind_of,
     rate_from_quantity,
+    rate_unit,
     rates_for,
     rate_status as rate_status_for,
+    WATER,
 )
 from upande_scp.serverscripts.spray_compliance import context as C
 
@@ -52,11 +54,15 @@ def get_approval_review(wo_name: str) -> dict:
         if row:
             rate = rate_from_quantity(r.required_qty, row, area_m2, water_l)
             lower, upper = row["lower"] or None, row["upper"] or None
+            unit = rate_unit(row["basis"], row["per_qty"], row["per_uom"])
         else:
             rate = absolute_to_rate(r.required_qty, wo.custom_water_volume)
+            # absolute_to_rate gives per 1000 L, or the plain tank amount with no water
+            unit = rate_unit(WATER, 1000, "Litre") if water_l > 0 else None
         rate_status = rate_status_for(r.item_code, crop, r.required_qty, area_m2, water_l, basis=basis) if row else "ok"
         if rate is None:
             rate = flt(r.required_qty)
+            unit = None
 
         warnings: list[dict] = []
         for irac_code in irac_codes:
@@ -77,6 +83,10 @@ def get_approval_review(wo_name: str) -> dict:
             "item_name": r.item_name,
             "application_rate": rate,
             "stock_uom": r.stock_uom,
+            # What the rate is measured against: "per 1000 Litre of water", "per Hectare
+            # of area"; None when the rate is the plain tank amount.
+            "rate_basis": basis,
+            "rate_unit": unit,
             "rate_limits": {"lower": lower, "upper": upper} if (lower or upper) else None,
             "rate_status": rate_status,
             "irac_codes": irac_codes,

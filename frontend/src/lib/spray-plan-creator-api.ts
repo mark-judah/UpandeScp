@@ -383,6 +383,10 @@ export interface ChemicalReview {
   item_name: string;
   application_rate: number;
   stock_uom: string;
+  /** The line's dosing basis (Water / Hectarage). */
+  rate_basis?: "Water" | "Hectarage" | null;
+  /** What the rate is measured against, e.g. "per 1000 Litre of water"; null = plain tank amount. */
+  rate_unit?: string | null;
   rate_limits: { lower: number | null; upper: number | null } | null;
   rate_status: "ok" | "below" | "above";
   irac_code: string | null;

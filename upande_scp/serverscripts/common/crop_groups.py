@@ -159,12 +159,15 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 	                Production Section / Production Crop Group, in order.
 	``crop_links``  {scp_crop: field_crop}   (Crop Scouted.production_field_crop)
 	``units``       {scp_crop: primary unit or ""}
-	``existing``    [{"name", "group_name", "source", "source_name", "enabled", "crops"}]
+	``existing``    [{"name", "group_name", "source", "source_name", "enabled", "crops",
+	                "rate_basis"?}]
 
 	A record whose crops share one unit becomes one group named after it. A record
 	that mixes units is split into one group per unit ("Pivots · Triads"); crops with
 	no known unit go with the largest part. Groups already copied from the same
-	record are updated (a renamed one keeps its name); copied groups the plan no longer
+	record are updated (a renamed one keeps its name); a group created for a record
+	takes the ``rate_basis`` its earlier groups agree on, so a split keeps the
+	setting; copied groups the plan no longer
 	produces are ``stale`` (disabled on apply, never deleted). Manual groups are never
 	touched: a plan whose name a manual group already holds is a ``conflict``.
 
@@ -223,6 +226,10 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 				parts.append((f"{rec['name']}{SPLIT_SEPARATOR}{unit_plural(u)}", part, u, "split"))
 
 		same_record = [g for g in mine if g.get("source_name") == rec["name"]]
+		# A new group from a record (a split, or a split merging back) keeps the dosing
+		# the record's earlier groups agreed on; groups that disagree pass on nothing.
+		bases = {g.get("rate_basis") or "" for g in same_record} - {""}
+		inherited_basis = next(iter(bases)) if len(bases) == 1 else ""
 		for name, part, unit, why in parts:
 			match = next(
 				(g for g in same_record if g["group_name"].lower() == name.lower() and g["name"] not in used),
@@ -294,6 +301,7 @@ def plan_copy(source: str, records: list, crop_links: dict, units: dict, existin
 					"removed": [],
 					"sort_order": rec.get("sort_order") or 0,
 					"note": note,
+					"rate_basis": inherited_basis,
 				}
 			)
 
@@ -753,6 +761,8 @@ def copy_from_production(source=SOURCE_SECTION, apply=0) -> dict:
 			doc.source_name = g["source_name"]
 			doc.enabled = 1
 			doc.sort_order = g["sort_order"]
+			if g.get("rate_basis") and frappe.db.has_column(DOCTYPE, "rate_basis"):
+				doc.rate_basis = g["rate_basis"]
 			for c in g["crops"]:
 				doc.append("crops", {"crop": c})
 			doc.insert(ignore_permissions=True)

@@ -128,3 +128,16 @@ class TestRateBasisPlans(unittest.TestCase):
 		self._start(_plan_patches("block"))
 		self.assertFalse(D._mix_needs_water({"custom_greenhouse": "GH-T"}, [{"item_code": "A"}]))
 		self.assertTrue(D._mix_needs_water({"custom_greenhouse": "GH-T"}, [{"item_code": "A", "rate_basis": "Water"}]))
+
+	def test_approval_names_the_unit_of_each_rate(self):
+		self._start(_plan_patches("block"))
+		area = self._review(None, 15.0)
+		self.assertEqual((area["rate_basis"], area["rate_unit"]), ("Hectarage", "per Hectare of area"))
+		water = self._review("Water", 1.5)
+		self.assertEqual((water["rate_basis"], water["rate_unit"]), ("Water", "per 1000 Litre of water"))
+
+	def test_approval_unit_without_rate_rows_is_per_1000_l(self):
+		self._start(_plan_patches("greenhouse", rows=[]))
+		chem = self._review(None, 2.0)
+		self.assertEqual(chem["rate_unit"], "per 1000 Litre of water")
+		self.assertAlmostEqual(chem["application_rate"], 2.0)

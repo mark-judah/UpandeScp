@@ -38,6 +38,10 @@ export function rowQty(c: PlanChemical, area: number, water: number): string {
   return `${chemicalQty(c, area, water).toFixed(2)} ${c.stock_uom || ""}`;
 }
 
+/** The unit line fades in when the operator switches the rate basis (the app's shared
+ *  180 ms scp-fade-in, off with reduced motion). Typing a rate changes nothing here. */
+const SWITCH_FADE = "inline-block scp-fade-in";
+
 export function ChemicalTable({
   state,
   flagged,
@@ -114,42 +118,59 @@ export function ChemicalTable({
                 <div className="text-[0.65rem] text-muted-foreground font-mono">{c.item_code}</div>
               </TableCell>
               <TableCell className="text-right">
-                {showBasis &&
-                  (bases.length > 1 ? (
-                    <div className="mb-0.5 flex items-center justify-end gap-1 text-[0.65rem] text-muted-foreground" data-testid="rate-basis">
-                      <Select value={c.basis} onValueChange={(v) => state.setBasis(id, v as RateBasis)}>
-                        <SelectTrigger className="h-5 w-auto gap-1 px-1.5 text-[0.65rem]" aria-label={`Rate basis of ${name}`}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {bases.map((b) => (
-                            <SelectItem key={b} value={b} className="text-xs">
-                              {BASIS_NAME[b]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <span data-testid="rate-basis-unit">{unitText}</span>
-                    </div>
-                  ) : (
-                    <div className="mb-0.5 text-[0.65rem] text-muted-foreground" data-testid="rate-basis">
-                      {BASIS_NAME[c.basis]} · {unitText}
-                    </div>
-                  ))}
-                <Input
-                  value={c.rate?.toString() || (block ? "0" : "")}
-                  onChange={(e) => state.setRate(id, Number(e.target.value))}
-                  type="number"
-                  step="any"
-                  min={0}
-                  aria-label={`Rate of ${name}`}
-                  aria-invalid={!!limitErr}
-                  className={
-                    limitErr
-                      ? "h-7 text-xs text-right tabular-nums w-24 ml-auto border-[var(--sd-data-red)] focus-visible:ring-[var(--sd-data-red)]"
-                      : "h-7 text-xs text-right tabular-nums w-24 ml-auto"
-                  }
-                />
+                {/* The basis choice sits beside the rate box and the unit goes on its own line
+                    under both, so a narrow plan panel never wraps "per 1000 Litre of water"
+                    one word per line. */}
+                <div className="flex items-center justify-end gap-1">
+                  {showBasis && bases.length > 1 && (
+                    <Select value={c.basis} onValueChange={(v) => state.setBasis(id, v as RateBasis)}>
+                      <SelectTrigger
+                        className="h-7 w-auto shrink-0 gap-1 px-2 text-xs"
+                        aria-label={`Rate basis of ${name}`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {bases.map((b) => (
+                          <SelectItem key={b} value={b} className="text-xs">
+                            {BASIS_NAME[b]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <Input
+                    value={c.rate?.toString() || (block ? "0" : "")}
+                    onChange={(e) => state.setRate(id, Number(e.target.value))}
+                    type="number"
+                    step="any"
+                    min={0}
+                    aria-label={`Rate of ${name}`}
+                    aria-invalid={!!limitErr}
+                    className={
+                      limitErr
+                        ? "h-7 text-xs text-right tabular-nums w-20 shrink-0 border-[var(--sd-data-red)] focus-visible:ring-[var(--sd-data-red)]"
+                        : "h-7 text-xs text-right tabular-nums w-20 shrink-0"
+                    }
+                  />
+                </div>
+                {showBasis && (
+                  <div
+                    className="mt-0.5 text-right text-[0.6rem] leading-tight text-muted-foreground"
+                    data-testid="rate-basis"
+                  >
+                    {bases.length > 1 ? (
+                      // Keyed on the basis: a switch fades the new unit in, so the change shows.
+                      <span key={c.basis} data-testid="rate-basis-unit" className={SWITCH_FADE}>
+                        {unitText}
+                      </span>
+                    ) : (
+                      <>
+                        {BASIS_NAME[c.basis]} · {unitText}
+                      </>
+                    )}
+                  </div>
+                )}
                 {limitErr ? (
                   <div className="text-[0.65rem] text-[var(--sd-data-red)] mt-0.5 max-w-[10rem] ml-auto text-right">
                     {limitErr}

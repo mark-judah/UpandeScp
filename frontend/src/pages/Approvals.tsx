@@ -72,6 +72,7 @@ import {
   fetchPendingWorkOrders,
   formatQty,
   parseTargets,
+  sendBackWorkOrder,
   stopWorkOrder,
   type ApproveResult,
   type FarmsAndGreenhouses,
@@ -79,6 +80,7 @@ import {
 } from "@/lib/spray-plan-api";
 import { approveDraftsBulk } from "@/lib/spray-plan-creator-api";
 import { ApprovalChemicalsTable } from "@/components/spray-plan/ApprovalChemicalsTable";
+import { SendBackDialog } from "@/components/spray-plan/SendBackDialog";
 import { LifecycleTimelineFor } from "@/components/spray-plan/LifecycleTimeline";
 import {
   fetchLifecycleSummary,
@@ -154,6 +156,7 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
   const [busy, setBusy] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [stopConfirm, setStopConfirm] = useState(false);
+  const [sendBackOpen, setSendBackOpen] = useState(false);
   const [summary, setSummary] = useState<LifecycleSummaryRow[]>([]);
   // The lists start empty, so "has data" is "a response has landed" — one flag
   // per feed, since the stage summary arrives after the approval list.
@@ -433,6 +436,29 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
     toast.dismiss(loadingId);
     reportOutcome(`${ok} work order${ok !== 1 ? "s" : ""} stopped.`, ok, notes);
     setBusy(false);
+    window.setTimeout(() => void reload(), 500);
+  };
+
+  const runSendBack = async (note: string) => {
+    const names = Array.from(checked);
+    if (!names.length || busy) return;
+    setBusy(true);
+    let ok = 0;
+    const notes = { blocked: [] as string[], failed: [] as string[], skipped: [] as string[] };
+    for (const name of names) {
+      try {
+        const res = await sendBackWorkOrder(name, note);
+        if (res.status === "sent_back") ok++;
+        else if (res.status === "skipped") notes.skipped.push(`${name}: ${res.message || "skipped"}`);
+        else notes.failed.push(`${name}: ${res.message || "failed"}`);
+      } catch (e: any) {
+        notes.failed.push(`${name}: ${errorText(e, "could not connect to server")}`);
+      }
+    }
+    setBusy(false);
+    setSendBackOpen(false);
+    setChecked(new Set());
+    reportOutcome(`${ok} plan${ok !== 1 ? "s" : ""} sent back to the planner.`, ok, notes);
     window.setTimeout(() => void reload(), 500);
   };
 
@@ -811,6 +837,15 @@ export function Approvals({ initialCrop }: { initialCrop?: string } = {}) {
         onStop={onStopSelected}
         onConfirmStop={confirmStop}
         onCancelStop={() => setStopConfirm(false)}
+        onSendBack={tab === "pending" ? () => setSendBackOpen(true) : undefined}
+      />
+
+      <SendBackDialog
+        open={sendBackOpen}
+        count={checked.size}
+        busy={busy}
+        onCancel={() => setSendBackOpen(false)}
+        onSend={(note) => void runSendBack(note)}
       />
 
       <LoadingStrip active={loading} />

@@ -193,6 +193,8 @@ export interface DraftPayload {
   spray_rule_overrides?: OverrideInput[];
   /** the Scouting Alert this curative plan answers; saving marks it Converted */
   alert?: string;
+  /** the weather at planning time; an edit sends the draft's back so it is kept */
+  custom_weather_snapshot?: unknown;
 }
 
 export interface DraftSummary {
@@ -205,6 +207,15 @@ export interface DraftSummary {
   total_water_volume: number;
   has_warnings: boolean;
   warning_text?: string | null;
+  /** Set when an approver returned this plan; the note says what to change. */
+  sent_back?: SentBack | null;
+}
+
+export interface SentBack {
+  note: string;
+  by: string;
+  by_name?: string | null;
+  on: string | null;
 }
 
 export interface CreateDraftResponse {
@@ -249,6 +260,13 @@ export interface SprayPlanBlock {
 
 export interface DraftPlanDetail {
   name: string;
+  /** how a rate becomes a quantity here: by the block's area, or the greenhouse's rules */
+  place_kind?: "block" | "greenhouse" | null;
+  crop?: string | null;
+  farm?: string | null;
+  /** the plan's own BOM; the edit form opens on it so the saved rows stay */
+  bom_no?: string | null;
+  custom_weather_snapshot?: unknown;
   custom_greenhouse: string;
   custom_classification: string;
   custom_preventive_reason?: string | null;
@@ -280,6 +298,20 @@ export async function fetchDraftPlan(name: string): Promise<DraftPlanDetail> {
   return call<DraftPlanDetail>(
     "upande_scp.serverscripts.spray_plan_creator.drafts.get_draft_plan",
     { name },
+  );
+}
+
+export interface UpdateDraftResponse {
+  work_order: string;
+  warnings: string[];
+  compliance?: CheckResult;
+}
+
+/** Save an edited draft. The server re-runs every check a new plan gets. */
+export async function updateDraftPlan(name: string, payload: DraftPayload): Promise<UpdateDraftResponse> {
+  return call<UpdateDraftResponse>(
+    "upande_scp.serverscripts.spray_plan_creator.drafts.update_draft_plan",
+    { name, payload: JSON.stringify(payload) },
   );
 }
 

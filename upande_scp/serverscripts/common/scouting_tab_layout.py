@@ -32,6 +32,7 @@ SCP_FIELDS = {
         "custom_water_hardness", "custom_variety", "custom_spray_type", "custom_kit",
         "custom_method_of_application", "custom_targets", "custom_spray_team", "custom_spray_plan_team_members",
         "custom_chemical_scans", "custom_spray_application_logsheet",
+        "custom_sent_back_note", "custom_sent_back_by", "custom_sent_back_on",
     ],
     "Warehouse": [
         "custom_location", "custom_raw_geojson", "custom_cost_center",

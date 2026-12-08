@@ -18,6 +18,7 @@ const ENDPOINTS = {
   APPROVE:
     "upande_scp.serverscripts.spray_plan_ops.spray_plan_approval.approve_single_work_order",
   STOP: "upande_scp.serverscripts.spray_plan_ops.spray_plan_approval.stop_single_work_order",
+  SEND_BACK: "upande_scp.serverscripts.spray_plan_ops.spray_plan_approval.send_back_work_order",
 } as const;
 
 export interface RequiredItem {
@@ -90,6 +91,12 @@ export interface StopResult {
   message?: string;
 }
 
+export interface SendBackResult {
+  wo: string;
+  status: "sent_back" | "skipped" | "error";
+  message?: string;
+}
+
 export async function fetchPendingWorkOrders(args: {
   from_date?: string | null;
   to_date?: string | null;
@@ -125,6 +132,11 @@ export async function approveWorkOrder(wo_name: string): Promise<ApproveResult> 
 export async function stopWorkOrder(wo_name: string): Promise<StopResult> {
   const r = await call<StopResult>(ENDPOINTS.STOP, { wo_name });
   return r;
+}
+
+/** Return a plan awaiting approval to its creator, with a note they must read. */
+export async function sendBackWorkOrder(wo_name: string, note: string): Promise<SendBackResult> {
+  return call<SendBackResult>(ENDPOINTS.SEND_BACK, { wo_name, note });
 }
 
 /** Newline-separated targets string → cleaned array. */

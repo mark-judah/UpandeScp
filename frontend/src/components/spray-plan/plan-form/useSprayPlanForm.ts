@@ -73,7 +73,7 @@ export function greenhouseQty(c: PlanChemical, areaHa: number, waterL: number): 
 
 /** A greenhouse row on Water keeps the page's per-1000 L rate: no per-unit rescale, and its
  *  range comes from the page's own rate limits, not a rate row. */
-function greenhouseWater(c: PlanChemical, rate: number): PlanChemical {
+export function greenhouseWater(c: PlanChemical, rate: number): PlanChemical {
   if (c.basis !== "Water") return c;
   return { ...c, rate, per_qty: undefined, per_uom: undefined, per_base: undefined, lower: null, upper: null };
 }
@@ -111,6 +111,8 @@ export interface SprayPlanFormOptions {
   onChange?: (next: PlanValue) => void;
   /** the Scheduled Application shown when the plan has none */
   defaultScheduledAt?: string;
+  /** a saved draft being edited: its own reservation is not counted against it */
+  excludePlan?: string;
 }
 
 type Upd<T> = T | ((cur: T) => T);
@@ -691,7 +693,7 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
     }
     Promise.all(
       Array.from(bySource.entries()).map(([source, codes]) =>
-        getItemAvailability(source, Array.from(codes)).then((res) => ({ source, res })),
+        getItemAvailability(source, Array.from(codes), optsRef.current.excludePlan).then((res) => ({ source, res })),
       ),
     ).then((results) => {
       if (cancelled) return;

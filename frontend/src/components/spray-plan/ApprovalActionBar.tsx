@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, XCircle, Zap } from "lucide-react";
+import { CheckCircle2, Loader2, Undo2, XCircle, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const plans = (n: number) => `${n} plan${n === 1 ? "" : "s"}`;
@@ -10,6 +10,7 @@ export function actionCaptions(n: number) {
     approve: `Send ${plans(n)} to the store`,
     quick: "Skip the review",
     stop: `Cancel ${n === 1 ? "this plan" : `these ${n} plans`}`,
+    sendBack: "Return to the planner with a note",
   };
 }
 
@@ -28,6 +29,7 @@ export function ApprovalActionBar({
   onStop,
   onConfirmStop,
   onCancelStop,
+  onSendBack,
 }: {
   count: number;
   busy: boolean;
@@ -38,6 +40,8 @@ export function ApprovalActionBar({
   onStop: () => void;
   onConfirmStop: () => void;
   onCancelStop: () => void;
+  /** Opens the note dialog; the button shows only where sending back applies. */
+  onSendBack?: () => void;
 }) {
   const want = count > 0;
   const [mounted, setMounted] = useState(want);
@@ -94,6 +98,14 @@ export function ApprovalActionBar({
               </span>
               <span className="text-[0.62rem] font-normal text-muted-foreground">{cap.stop}</span>
             </button>
+            {onSendBack && (
+              <button type="button" disabled={off} onClick={onSendBack} className={cn(btn, "bg-background hover:bg-muted")}>
+                <span className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Undo2 className="h-3.5 w-3.5" /> Send back
+                </span>
+                <span className="text-[0.62rem] font-normal text-muted-foreground">{cap.sendBack}</span>
+              </button>
+            )}
             <button type="button" disabled={off} onClick={onQuick} className={cn(btn, "bg-background hover:bg-muted")}>
               <span className="flex items-center gap-1.5 text-xs font-semibold">
                 {bulkBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />} Quick approve

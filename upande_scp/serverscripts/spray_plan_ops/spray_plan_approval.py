@@ -516,6 +516,120 @@ def stop_single_work_order(wo_name):
         }
 
 
+@frappe.whitelist()
+def send_back_work_order(wo_name, note):
+    """Return a plan that is Awaiting Approval to its creator, with a note.
+
+    The mirror of ``bulk.submit_drafts_for_approval``: submit flipped the plan
+    to docstatus 1 by raw SQL without ERPNext's submit hooks, so sending it back
+    flips it to docstatus 0 the same way. The plan keeps its name and everything
+    linked to it (plan BOM, alert, overrides, history). Nothing in the store is
+    touched because no Stock Entry exists before approval; a plan that already
+    has a transfer is refused.
+
+    The creator hears by the SCP bell and by email. Returns {wo, status, message}.
+    """
+    _ensure_approval_role()
+    _ensure_wo_in_approver_scope(wo_name)
+    note = cstr(note).strip()
+    if not note:
+        frappe.throw("Write a note so the planner knows what to change.")
+
+    row = frappe.db.sql(
+        """SELECT name, docstatus, workflow_state, owner, company,
+                  custom_greenhouse, custom_scheduled_application_time
+           FROM `tabWork Order` WHERE name=%s FOR UPDATE""",
+        wo_name, as_dict=True,
+    )
+    if not row:
+        return {"wo": wo_name, "status": "error", "message": "Work order not found."}
+    row = row[0]
+    if row.workflow_state != "Awaiting Approval" or row.docstatus != 1:
+        return {
+            "wo": wo_name, "status": "skipped",
+            "message": f"Only a plan awaiting approval can be sent back; this one is "
+                       f"'{row.workflow_state or 'unset'}'.",
+        }
+    if frappe.db.exists("Stock Entry", {"work_order": wo_name, "docstatus": ("<", 2)}):
+        return {"wo": wo_name, "status": "skipped",
+                "message": "It already has a stock transfer, so it cannot be sent back."}
+
+    user = frappe.session.user
+    now = frappe.utils.now()
+    frappe.db.sql(
+        """UPDATE `tabWork Order`
+           SET docstatus=0, workflow_state='Pending Submission', status='Draft',
+               custom_sent_back_note=%s, custom_sent_back_by=%s,
+               custom_sent_back_on=%s, modified=%s, modified_by=%s
+           WHERE name=%s""",
+        (note, user, now, now, user, wo_name),
+    )
+    frappe.get_doc({
+        "doctype": "Comment",
+        "comment_type": "Workflow",
+        "reference_doctype": "Work Order",
+        "reference_name": wo_name,
+        "content": (
+            f"Sent back by {user}: {note}\n"
+            "State: Awaiting Approval -> Pending Submission."
+        ),
+    }).insert(ignore_permissions=True)
+    frappe.db.commit()
+
+    _tell_creator_sent_back(row, note, user)
+    return {"wo": wo_name, "status": "sent_back"}
+
+
+def _tell_creator_sent_back(row, note, by):
+    """SCP bell + email to the plan's creator. Best-effort: the send-back has
+    already been committed, and a mail or bell failure must not hide that."""
+    owner = row.owner
+    if not owner or owner in ("Administrator", "Guest"):
+        return
+    by_name = frappe.utils.get_fullname(by) or by
+    place = row.custom_greenhouse or "a block"
+    when = cstr(row.custom_scheduled_application_time or "").split(" ")[0]
+    subject = f"Spray plan {row.name} for {place} was sent back"
+    body = (
+        f"{by_name} sent back your spray plan for {place}"
+        + (f" (scheduled {when})" if when else "")
+        + f".\n\nNote: {note}\n\n"
+        "It is back in your drafts under Sent back. Make the change and submit it again."
+    )
+    crop = crop_catalog.crop_for_greenhouse(row.custom_greenhouse) if row.custom_greenhouse else None
+    slug = "-".join(cstr(crop or "rose").strip().lower().split())
+    link = f"#/{slug}/application-plan"
+
+    from upande_scp.serverscripts.common import notifications
+    notifications.notify([owner], subject, body, "Work Order", row.name,
+                         category="plan", link=link)
+
+    try:
+        email = frappe.db.get_value("User", owner, "email") or owner
+        from upande_scp.serverscripts.reports.report_sender import report_sender
+        from frappe.utils import escape_html
+        message = (
+            f"<p>{escape_html(by_name)} sent back your spray plan "
+            f"<b>{escape_html(row.name)}</b> for <b>{escape_html(place)}</b>"
+            + (f", scheduled {escape_html(when)}" if when else "")
+            + ".</p>"
+            f"<p><b>Note:</b><br>{escape_html(note).replace(chr(10), '<br>')}</p>"
+            "<p>It is back in your drafts under <b>Sent back</b>. "
+            "Make the change and submit it again.</p>"
+            f'<p><a href="{frappe.utils.get_url()}/scp_app{link}">Open the Application Floor Plan</a></p>'
+        )
+        frappe.sendmail(
+            recipients=[email],
+            sender=report_sender(row.company),
+            subject=subject,
+            message=message,
+            reference_doctype="Work Order",
+            reference_name=row.name,
+        )
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), f"Send back – email: {row.name}")
+
+
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 

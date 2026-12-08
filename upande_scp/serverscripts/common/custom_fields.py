@@ -421,6 +421,37 @@ def _base_field_spec() -> dict:
 					"submitted at end-spray. System-populated."
 				),
 			},
+			# Send-back: an approver returned the plan to its creator with a note
+			# (spray_plan_approval.send_back_work_order). Kept after a resubmit, so
+			# the last send-back stays readable on the plan; the latest overwrites.
+			{
+				"fieldname": "custom_sent_back_note",
+				"label": "Sent Back Note",
+				"fieldtype": "Small Text",
+				"insert_after": "custom_spray_application_logsheet",
+				"read_only": 1,
+				"allow_on_submit": 1,
+				"no_copy": 1,
+			},
+			{
+				"fieldname": "custom_sent_back_by",
+				"label": "Sent Back By",
+				"fieldtype": "Link",
+				"options": "User",
+				"insert_after": "custom_sent_back_note",
+				"read_only": 1,
+				"allow_on_submit": 1,
+				"no_copy": 1,
+			},
+			{
+				"fieldname": "custom_sent_back_on",
+				"label": "Sent Back On",
+				"fieldtype": "Datetime",
+				"insert_after": "custom_sent_back_by",
+				"read_only": 1,
+				"allow_on_submit": 1,
+				"no_copy": 1,
+			},
 		],
 		"Work Order Item": [
 			{

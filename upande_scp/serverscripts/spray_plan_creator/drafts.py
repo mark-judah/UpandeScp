@@ -630,6 +630,30 @@ def create_draft_spray_plan(payload):
             "compliance": compliance_result}
 
 
+_SENT_BACK = ("custom_sent_back_note", "custom_sent_back_by", "custom_sent_back_on")
+
+
+def _sent_back_fields() -> list[str]:
+    """The send-back columns, where this site has them yet (added on migrate)."""
+    return [f for f in _SENT_BACK if frappe.db.has_column("Work Order", f)]
+
+
+def _attach_sent_back(r: dict) -> None:
+    """A draft an approver returned carries its note; others carry None.
+
+    A plan sent back stays a draft until resubmitted, so "is in the drafts and
+    has a send-back stamp" is exactly the Sent back section. The stamp outlives a
+    resubmit on purpose; once resubmitted the plan simply leaves the drafts."""
+    note = r.pop("custom_sent_back_note", None)
+    by = r.pop("custom_sent_back_by", None)
+    on = r.pop("custom_sent_back_on", None)
+    r["sent_back"] = (
+        {"note": note, "by": by, "by_name": frappe.utils.get_fullname(by) if by else None,
+         "on": str(on) if on else None}
+        if on else None
+    )
+
+
 @frappe.whitelist()
 def list_my_draft_plans() -> list[dict]:
     user = _require_creator()
@@ -644,6 +668,7 @@ def list_my_draft_plans() -> list[dict]:
         fields=[
             "name", "custom_greenhouse", "custom_classification", "custom_targets",
             "custom_scheduled_application_time", "custom_water_volume",
+            *_sent_back_fields(),
         ],
         order_by="creation desc",
         limit=200,
@@ -655,6 +680,7 @@ def list_my_draft_plans() -> list[dict]:
         r["targets"] = (r.pop("custom_targets") or "").split("\n") if r.get("custom_targets") else []
         r["scheduled_date"] = r.pop("custom_scheduled_application_time")
         r["total_water_volume"] = r.pop("custom_water_volume")
+        _attach_sent_back(r)
         dups = _find_same_day_duplicates(
             r["greenhouse"], r["scheduled_date"], exclude_wo=r["name"],
         )
@@ -824,8 +850,19 @@ def _summarize(wo) -> dict:
 
 
 def _expand_wo(wo) -> dict:
+    from ..common.spray_rates import place_kind_of
+
+    gh = wo.custom_greenhouse
     return {
         "name": wo.name,
+        # What the edit form needs to rebuild the plan: the place's kind decides how a
+        # rate becomes a quantity, the crop picks the rate rows, the farm the stores.
+        # `bom_no` is the plan's own BOM (minted from its recipe), which the form opens
+        # with so the saved rows stay as they are.
+        "place_kind": place_kind_of(gh) if gh else None,
+        "crop": crop_catalog.crop_for_greenhouse(gh) if gh else None,
+        "farm": frappe.db.get_value("Warehouse", gh, "custom_farm") if gh else None,
+        "bom_no": wo.bom_no,
         "custom_greenhouse": wo.custom_greenhouse,
         "custom_classification": wo.custom_classification,
         "custom_preventive_reason": wo.custom_preventive_reason,

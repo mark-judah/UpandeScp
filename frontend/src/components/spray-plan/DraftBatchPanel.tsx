@@ -6,14 +6,17 @@
  * in a batch), followed by the Work Order ID. Clicking a row opens a
  * read-only modal with the full draft contents — chemicals, source
  * warehouses, targets, water, team — so the operator can verify what
- * was captured without leaving the page. The modal is read-only because
- * edits aren't supported in this iteration; remove + re-create is the
- * intended path for changes.
+ * was captured without leaving the page. The pencil opens the draft in
+ * the plan form (EditDraftDialog) to change it.
  *
  * Listens for the "spray-plan:draft-added" window event so newly
  * created drafts refresh the list without a manual reload.
  *
  * Submit-all calls submit_drafts_for_approval (race-free bulk transition).
+ *
+ * Plans an approver sent back sit at the top under "Sent back", each with the
+ * approver's note, so the planner sees what to change before anything else.
+ * Submit all sends them again with the rest.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -23,6 +26,8 @@ import {
   Send,
   AlertTriangle,
   Eye,
+  Pencil,
+  Undo2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -43,6 +48,7 @@ import {
 } from "@/lib/spray-plan-creator-api";
 import { FrappeError } from "@/lib/frappe";
 import { Bar, TextSkeleton, firstLoad } from "@/components/Loading";
+import { EditDraftDialog } from "@/components/spray-plan/EditDraftDialog";
 
 import { errorText } from "@/lib/errors";
 interface Props {
@@ -58,6 +64,7 @@ export function DraftBatchPanel({ onToast, onDismiss }: Props) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<DraftPlanDetail | null>(null);
+  const [editing, setEditing] = useState<DraftSummary | null>(null);
   // An empty batch is a valid answer, so "has data" is "a response has landed".
   // After that a refresh (a draft added, one removed) keeps the list on screen.
   const [loaded, setLoaded] = useState(false);
@@ -146,6 +153,100 @@ export function DraftBatchPanel({ onToast, onDismiss }: Props) {
     }
   };
 
+  const sentBack = drafts.filter((d) => d.sent_back);
+  const fresh = drafts.filter((d) => !d.sent_back);
+  const renderRow = (d: DraftSummary) => (
+                <li
+                  key={d.name}
+                  className="px-3 py-2 hover:bg-muted/30 cursor-pointer transition-colors"
+                  onClick={() => openDetail(d.name)}
+                  title="Click to view chemicals & sources"
+                >
+                  <div className="flex items-center gap-3">
+                    {/* Greenhouse — the major anchor on the left */}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-semibold truncate flex items-center gap-1">
+                        {d.has_warnings && (
+                          <span
+                            title={d.warning_text || "This draft has warnings."}
+                            aria-label="Has warnings"
+                            className="inline-flex shrink-0"
+                          >
+                            <AlertTriangle className="h-3 w-3 text-amber-500" />
+                          </span>
+                        )}
+                        <span className="truncate">{d.greenhouse}</span>
+                        {d.sent_back && (
+                          <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-px text-[0.6rem] font-medium leading-none text-amber-700 dark:text-amber-300">
+                            Sent back
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[0.65rem] text-muted-foreground truncate">
+                        {d.classification}
+                        {d.scheduled_date ? ` · ${d.scheduled_date}` : ""}
+                        {d.chemical_count
+                          ? ` · ${d.chemical_count} chemical${d.chemical_count === 1 ? "" : "s"}`
+                          : ""}
+                      </div>
+                    </div>
+                    {/* Work Order ID — secondary anchor */}
+                    <div className="text-[0.65rem] font-mono text-muted-foreground shrink-0 hidden sm:block">
+                      {d.name}
+                    </div>
+                    {/* Quick-view + Delete */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openDetail(d.name);
+                        }}
+                        title="View chemicals & sources"
+                      >
+                        <Eye className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditing(d);
+                        }}
+                        title="Edit this draft"
+                        aria-label={`Edit ${d.name}`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                        onClick={(e) => remove(d.name, e)}
+                        title="Remove from batch"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                  {d.has_warnings && d.warning_text && (
+                    <div className="mt-1 text-[0.65rem] text-amber-700 dark:text-amber-300">
+                      {d.warning_text}
+                    </div>
+                  )}
+                  {d.sent_back && <SentBackNote sb={d.sent_back} onEdit={() => setEditing(d)} />}
+                  {d.targets.length > 0 && (
+                    <div className="mt-0.5 text-[0.6rem] text-muted-foreground truncate">
+                      {d.targets.slice(0, 6).join(", ")}
+                      {d.targets.length > 6 && ` · +${d.targets.length - 6}`}
+                    </div>
+                  )}
+                </li>
+  );
+
   return (
     <>
       <Card>
@@ -204,83 +305,37 @@ export function DraftBatchPanel({ onToast, onDismiss }: Props) {
             </div>
           )}
           {!skeleton && !error && drafts.length > 0 && (
-            <ul className="divide-y">
-              {drafts.map((d) => (
-                <li
-                  key={d.name}
-                  className="px-3 py-2 hover:bg-muted/30 cursor-pointer transition-colors"
-                  onClick={() => openDetail(d.name)}
-                  title="Click to view chemicals & sources"
-                >
-                  <div className="flex items-center gap-3">
-                    {/* Greenhouse — the major anchor on the left */}
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-semibold truncate flex items-center gap-1">
-                        {d.has_warnings && (
-                          <span
-                            title={d.warning_text || "This draft has warnings."}
-                            aria-label="Has warnings"
-                            className="inline-flex shrink-0"
-                          >
-                            <AlertTriangle className="h-3 w-3 text-amber-500" />
-                          </span>
-                        )}
-                        <span className="truncate">{d.greenhouse}</span>
-                      </div>
-                      <div className="text-[0.65rem] text-muted-foreground truncate">
-                        {d.classification}
-                        {d.scheduled_date ? ` · ${d.scheduled_date}` : ""}
-                        {d.chemical_count
-                          ? ` · ${d.chemical_count} chemical${d.chemical_count === 1 ? "" : "s"}`
-                          : ""}
-                      </div>
-                    </div>
-                    {/* Work Order ID — secondary anchor */}
-                    <div className="text-[0.65rem] font-mono text-muted-foreground shrink-0 hidden sm:block">
-                      {d.name}
-                    </div>
-                    {/* Quick-view + Delete */}
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openDetail(d.name);
-                        }}
-                        title="View chemicals & sources"
-                      >
-                        <Eye className="h-3 w-3" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                        onClick={(e) => remove(d.name, e)}
-                        title="Remove from batch"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    </div>
+            <>
+              {sentBack.length > 0 && (
+                <section aria-label="Sent back" data-testid="sent-back-section">
+                  <div className="flex items-center gap-1.5 border-b px-3 pb-1 pt-2 text-[0.65rem] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                    <Undo2 className="h-3 w-3" /> Sent back · {sentBack.length}
                   </div>
-                  {d.has_warnings && d.warning_text && (
-                    <div className="mt-1 text-[0.65rem] text-amber-700 dark:text-amber-300">
-                      {d.warning_text}
+                  <ul className="divide-y">{sentBack.map(renderRow)}</ul>
+                </section>
+              )}
+              {fresh.length > 0 && (
+                <section aria-label="Drafts">
+                  {sentBack.length > 0 && (
+                    <div className="border-y px-3 pb-1 pt-2 text-[0.65rem] font-medium uppercase tracking-wide text-muted-foreground">
+                      Drafts · {fresh.length}
                     </div>
                   )}
-                  {d.targets.length > 0 && (
-                    <div className="mt-0.5 text-[0.6rem] text-muted-foreground truncate">
-                      {d.targets.slice(0, 6).join(", ")}
-                      {d.targets.length > 6 && ` · +${d.targets.length - 6}`}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+                  <ul className="divide-y">{fresh.map(renderRow)}</ul>
+                </section>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
+
+      <EditDraftDialog
+        name={editing?.name ?? null}
+        sentBack={editing?.sent_back}
+        onClose={() => setEditing(null)}
+        onSaved={() => setEditing(null)}
+        onToast={onToast}
+      />
 
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
         <DialogContent className="max-w-2xl">
@@ -444,6 +499,35 @@ function Field({ label, value }: { label: string; value: string }) {
         {label}
       </div>
       <div className="text-xs">{value}</div>
+    </div>
+  );
+}
+
+/** The approver's note on a plan they returned: who, when, and what to change. */
+function SentBackNote({ sb, onEdit }: { sb: NonNullable<DraftSummary["sent_back"]>; onEdit: () => void }) {
+  const when = sb.on ? sb.on.slice(0, 16).replace("T", " ") : null;
+  return (
+    <div
+      className="mt-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-[0.7rem]"
+      data-testid="sent-back-note"
+    >
+      <div className="text-[0.62rem] font-medium text-amber-800 dark:text-amber-200">
+        {sb.by_name || sb.by}
+        {when ? ` · ${when}` : ""}
+      </div>
+      <div className="whitespace-pre-wrap text-foreground">{sb.note}</div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="mt-1.5 h-6 px-2 text-[0.7rem]"
+        onClick={(e) => {
+          e.stopPropagation();
+          onEdit();
+        }}
+      >
+        <Pencil className="h-3 w-3" /> Edit plan
+      </Button>
     </div>
   );
 }

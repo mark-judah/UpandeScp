@@ -35,6 +35,7 @@ DOCTYPE = "SCP Crop Group"
 CHILD = "SCP Crop Group Crop"
 LINK_FIELD = "production_field_crop"
 MANAGER_ROLES = ("SCP General Manager", "System Manager")
+RATE_BASES = ("", "Hectarage", "Water")
 
 MANUAL = "Manual"
 SOURCE_SECTION = "Production Section"
@@ -351,7 +352,7 @@ def load_groups() -> list:
 	if not frappe.db.table_exists(DOCTYPE):
 		return []
 	rows = frappe.db.sql(
-		f"""select name, group_name, enabled, sort_order, source, source_name
+		f"""select name, group_name, enabled, sort_order, source, source_name, rate_basis
 		    from `tab{DOCTYPE}` order by sort_order asc, group_name asc""",
 		as_dict=True,
 	)
@@ -372,6 +373,7 @@ def load_groups() -> list:
 			"sort_order": int(r.sort_order or 0),
 			"source": r.source or MANUAL,
 			"source_name": r.source_name or "",
+			"rate_basis": r.rate_basis or "",
 			"crops": crops.get(r.name, []),
 		}
 		for r in rows
@@ -618,10 +620,15 @@ def _parse_list(value) -> list:
 
 
 @frappe.whitelist(methods=["POST"])
-def save_crop_group(group_name, crops=None, enabled=1, sort_order=None, name=None) -> dict:
+def save_crop_group(group_name, crops=None, enabled=1, sort_order=None, name=None, rate_basis=None) -> dict:
 	"""Create or update a group. A manager scoped to some crops keeps the crops of
-	the group they cannot see — saving never drops a crop somebody else put there."""
+	the group they cannot see — saving never drops a crop somebody else put there.
+
+	``rate_basis`` ("", "Hectarage" or "Water"; blank = the farm rule) is how the
+	group's spray chemicals are dosed; omitted (None) leaves the stored value alone."""
 	_assert_manager()
+	if rate_basis is not None and rate_basis not in RATE_BASES:
+		frappe.throw(f"Dose chemicals by must be blank, Hectarage or Water, not {rate_basis}.")
 	allowed = crop_scope.allowed_crops(frappe.session.user)
 	wanted = _parse_list(crops)
 	for c in wanted:
@@ -641,6 +648,8 @@ def save_crop_group(group_name, crops=None, enabled=1, sort_order=None, name=Non
 		hidden = []
 	doc.group_name = group_name
 	doc.enabled = 1 if int(enabled or 0) else 0
+	if rate_basis is not None:
+		doc.rate_basis = rate_basis
 	if sort_order is not None and str(sort_order).strip() != "":
 		doc.sort_order = int(sort_order)
 	elif not name:

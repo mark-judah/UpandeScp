@@ -16,6 +16,7 @@
 import type { CreatorAlert } from "./scouting-alerts-api";
 import type { CheckResult, MixIngredient, OverrideInput, ReviewCompliance } from "@/lib/spray-compliance-api";
 import { call } from "./frappe";
+import type { RateBasis } from "./spray-rates";
 
 // ---------- Bootstrap ----------
 
@@ -149,6 +150,8 @@ export interface DraftPayloadChemical {
   source_warehouse?: string;
   /** Batch reserved at planning time (optional). */
   batch_no?: string | null;
+  /** what the rate is dosed against; blank/absent = the crop's default */
+  rate_basis?: RateBasis;
   application_rate?: number;
 }
 
@@ -232,6 +235,7 @@ export interface DraftPlanChemical {
   stock_uom?: string;
   source_warehouse?: string;
   batch_no?: string | null;
+  rate_basis?: RateBasis | null;
   application_rate?: number;
 }
 

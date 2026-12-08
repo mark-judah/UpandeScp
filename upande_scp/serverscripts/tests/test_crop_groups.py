@@ -279,3 +279,23 @@ class TestGroupDashboard(unittest.TestCase):
 		# Heatmaps still show one crop at a time (Trends and Traps take a group).
 		with self.assertRaises(frappe.ValidationError):
 			D.heatmaps_grid(from_date="2026-01-01", to_date="2026-01-31", crop=json.dumps(crops))
+
+
+class TestRateBasis(_Rollback):
+	def test_save_and_load_rate_basis(self):
+		(a,) = _crops(1)
+		name = G.save_crop_group("_Test Dose", crops=json.dumps([a]), rate_basis="Water")["name"]
+		row = next(g for g in G.get_crop_groups(include_disabled=1)["groups"] if g["name"] == name)
+		self.assertEqual(row["rate_basis"], "Water")
+		# omitted leaves it alone (rename / reorder / copy callers)
+		G.save_crop_group("_Test Dose", crops=json.dumps([a]), name=name)
+		self.assertEqual(frappe.db.get_value(G.DOCTYPE, name, "rate_basis"), "Water")
+		# blank clears it
+		G.save_crop_group("_Test Dose", crops=json.dumps([a]), name=name, rate_basis="")
+		self.assertFalse(frappe.db.get_value(G.DOCTYPE, name, "rate_basis"))
+
+	def test_junk_rate_basis_is_refused(self):
+		(a,) = _crops(1)
+		with self.assertRaises(frappe.ValidationError):
+			G.save_crop_group("_Test Junk", crops=json.dumps([a]), rate_basis="junk")
+		self.assertFalse(frappe.db.exists(G.DOCTYPE, "_Test Junk"))

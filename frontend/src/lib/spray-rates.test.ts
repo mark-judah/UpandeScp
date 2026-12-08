@@ -4,7 +4,7 @@ const call = vi.fn();
 vi.mock("./frappe", () => ({ call: (...a: unknown[]) => call(...a) }));
 
 import {
-  basisLabel, dilutionLine, fetchSprayProductRates, perBaseOf, perLabel, pickRow, quantityFor,
+  availableBases, basisLabel, dilutionLine, fetchRateBasisDefault, fetchSprayProductRates, perBaseOf, perLabel, pickRow, quantityFor,
   rateFromQuantity, rateStatus, type RateRow,
 } from "./spray-rates";
 
@@ -113,5 +113,45 @@ describe("pickRow and dilution", () => {
   it("dilution line per litre of water", () => {
     expect(dilutionLine(5, 2000, "Litre")).toBe("With 2000 L of water: 0.0025 Litre per litre");
     expect(dilutionLine(5, 0, "Litre")).toBeNull();
+  });
+});
+
+describe("pickRow by basis", () => {
+  const w: RateRow = { basis: "Water", lower: 1, upper: 2, crop: null, source: "default" };
+  const a: RateRow = { basis: "Hectarage", lower: 1, upper: 2, crop: null, source: "crop" };
+  it("takes a basis string, and a boolean as before", () => {
+    expect(pickRow([w, a], "Water")).toBe(w);
+    expect(pickRow([w, a], "Hectarage")).toBe(a);
+    expect(pickRow([a], "Water")).toBe(a);
+    expect(pickRow([w, a], true)).toBe(a);
+    expect(pickRow([w, a], false)).toBe(w);
+  });
+});
+
+describe("availableBases", () => {
+  const w: RateRow = { basis: "Water", lower: 1, upper: 2, crop: null, source: "default" };
+  const a: RateRow = { basis: "Hectarage", lower: 1, upper: 2, crop: null, source: "crop" };
+  it("lists distinct bases in row order, ignoring limitless rows", () => {
+    expect(availableBases([w, a, { ...w, crop: "X" }])).toEqual(["Water", "Hectarage"]);
+    expect(availableBases([a, { ...w, lower: 0, upper: 0 }])).toEqual(["Hectarage"]);
+    expect(availableBases([])).toEqual([]);
+    expect(availableBases(undefined)).toEqual([]);
+  });
+});
+
+describe("fetchRateBasisDefault", () => {
+  it("asks the server for the crop and place", async () => {
+    call.mockResolvedValue({ basis: "Water", source: "crop_group", place_kind: "block" });
+    const out = await fetchRateBasisDefault("Rose", "B1 - MUT");
+    expect(call).toHaveBeenCalledWith("upande_scp.serverscripts.common.spray_rates.get_rate_basis_default", {
+      crop: "Rose",
+      place: "B1 - MUT",
+    });
+    expect(out.basis).toBe("Water");
+  });
+  it("sends a blank crop as an empty string", async () => {
+    call.mockResolvedValue({ basis: "Hectarage", source: "rule", place_kind: "block" });
+    await fetchRateBasisDefault(null, "B1");
+    expect(call.mock.calls[0][1]).toEqual({ crop: "", place: "B1" });
   });
 });

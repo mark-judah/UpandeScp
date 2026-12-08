@@ -7,7 +7,9 @@ from frappe.utils import add_days, flt, get_datetime, now_datetime
 from upande_scp.serverscripts.spray_plan_creator.quantities import absolute_to_rate
 from upande_scp.serverscripts.common import crop_catalog
 from upande_scp.serverscripts.common.spray_rates import (
+    line_basis,
     pick_row,
+    place_kind_of,
     rate_from_quantity,
     rates_for,
     rate_status as rate_status_for,
@@ -29,7 +31,7 @@ def get_approval_review(wo_name: str) -> dict:
     crop = crop_catalog.crop_for_greenhouse(wo.custom_greenhouse)
     area_m2 = flt(wo.custom_area) * 10000.0
     water_l = flt(wo.custom_water_volume)
-    prefer_area = frappe.db.get_value("Warehouse", wo.custom_greenhouse, "warehouse_type") == "Block"
+    place_kind = place_kind_of(wo.custom_greenhouse)
     products = C.load_products([r.item_code for r in wo.required_items or []])
     mix = _ingredients(wo)
     chemicals = []
@@ -45,13 +47,14 @@ def get_approval_review(wo_name: str) -> dict:
         # per an amount of water or area). required_qty is the absolute, so derive the rate
         # on the same row and conversion the planner used (spray_rates.pick_row: blocks prefer an
         # Area row, greenhouses a Water row).
-        row = pick_row(rates_for(r.item_code, crop), prefer_area) if item_exists else None
+        basis = line_basis(r.get("custom_rate_basis"), crop, place_kind)
+        row = pick_row(rates_for(r.item_code, crop), basis) if item_exists else None
         if row:
             rate = rate_from_quantity(r.required_qty, row, area_m2, water_l)
             lower, upper = row["lower"] or None, row["upper"] or None
         else:
             rate = absolute_to_rate(r.required_qty, wo.custom_water_volume)
-        rate_status = rate_status_for(r.item_code, crop, r.required_qty, area_m2, water_l, prefer_area) if row else "ok"
+        rate_status = rate_status_for(r.item_code, crop, r.required_qty, area_m2, water_l, basis=basis) if row else "ok"
         if rate is None:
             rate = flt(r.required_qty)
 

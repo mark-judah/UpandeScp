@@ -54,6 +54,7 @@ vi.mock("@/lib/schedule-api", async (orig) => ({
 vi.mock("@/lib/spray-rates", async (orig) => ({
   ...(await orig<typeof import("@/lib/spray-rates")>()),
   fetchSprayProductRates: vi.fn().mockResolvedValue({}),
+  fetchRateBasisDefault: vi.fn().mockResolvedValue({ basis: "Hectarage", source: "rule", place_kind: "block" }),
 }));
 vi.mock("@/lib/spray-compliance-api", async (orig) => ({
   ...(await orig<typeof import("@/lib/spray-compliance-api")>()),

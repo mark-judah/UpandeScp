@@ -9,6 +9,7 @@
   "group_name",
   "enabled",
   "sort_order",
+  "rate_basis",
   "column_break_1",
   "source",
   "source_name",
@@ -38,6 +39,13 @@
    "fieldtype": "Int",
    "in_list_view": 1,
    "label": "Sort Order"
+  },
+  {
+   "fieldname": "rate_basis",
+   "fieldtype": "Select",
+   "label": "Dose chemicals by",
+   "options": "\nHectarage\nWater",
+   "description": "Blank: blocks by area, greenhouses by water"
   },
   {
    "fieldname": "column_break_1",

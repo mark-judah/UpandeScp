@@ -131,7 +131,12 @@ interface Draft {
   group_name: string;
   crops: string[];
   enabled: boolean;
+  rate_basis: RateBasis;
 }
+
+type RateBasis = "" | "Hectarage" | "Water";
+
+const RATE_BASIS_FARM_RULE = "Farm rule (blocks by area, greenhouses by water)";
 
 function GroupRow({
   group,
@@ -156,13 +161,20 @@ function GroupRow({
     group_name: group.group_name,
     crops: group.crops,
     enabled: !!group.enabled,
+    rate_basis: group.rate_basis ?? "",
   });
   useEffect(() => {
-    setDraft({ group_name: group.group_name, crops: group.crops, enabled: !!group.enabled });
+    setDraft({
+      group_name: group.group_name,
+      crops: group.crops,
+      enabled: !!group.enabled,
+      rate_basis: group.rate_basis ?? "",
+    });
   }, [group]);
   const dirty =
     draft.group_name.trim() !== group.group_name ||
     draft.enabled !== !!group.enabled ||
+    draft.rate_basis !== (group.rate_basis ?? "") ||
     draft.crops.join("|") !== group.crops.join("|");
   const unit = crops.find((c) => draft.crops.includes(c.crop) && c.primary_unit)?.primary_unit;
 
@@ -195,6 +207,18 @@ function GroupRow({
         <div className="flex flex-wrap items-center gap-1.5">
           <SourceBadge group={group} />
           {unit ? <span className="text-[11px] text-muted-foreground">scouted by {unitWord(unit).slice(0, -1)}</span> : null}
+        </div>
+        <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+          Dose chemicals by
+          <FilterSelect
+            label="Dose chemicals by"
+            value={draft.rate_basis}
+            onChange={(v) => setDraft({ ...draft, rate_basis: v as RateBasis })}
+            options={["Hectarage", "Water"]}
+            allLabel={RATE_BASIS_FARM_RULE}
+            format={(o) => (o === "Hectarage" ? "Area" : o)}
+            className="w-full"
+          />
         </div>
       </div>
       <GroupCropPicker
@@ -370,7 +394,7 @@ export function CropGroupsTab() {
               onMove={(dir) => move(i, dir)}
               onSave={(d) =>
                 void run(`${d.group_name.trim()} saved`, () =>
-                  cropGroupsApi.save({ name: g.name, group_name: d.group_name.trim(), crops: d.crops, enabled: d.enabled }),
+                  cropGroupsApi.save({ name: g.name, group_name: d.group_name.trim(), crops: d.crops, enabled: d.enabled, rate_basis: d.rate_basis }),
                 )
               }
               onDelete={() => {
@@ -410,7 +434,7 @@ export function CropGroupsTab() {
             </div>
           ) : manage ? (
             <div>
-              <Button size="sm" variant="outline" onClick={() => setNewDraft({ group_name: "", crops: [], enabled: true })}>
+              <Button size="sm" variant="outline" onClick={() => setNewDraft({ group_name: "", crops: [], enabled: true, rate_basis: "" })}>
                 <Plus className="h-4 w-4" />
                 New group
               </Button>

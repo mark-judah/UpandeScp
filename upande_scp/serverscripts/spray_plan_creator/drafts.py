@@ -364,6 +364,9 @@ def _apply_payload(wo, payload: dict) -> None:
             "include_item_in_manufacturing": 1,
             # The batch the planner reserved (optional; see reservations.py).
             "custom_batch_no": c.get("batch_no") or None,
+            # Which determinant this line is dosed by ("Hectarage" | "Water");
+            # blank on old lines, which then follow the place's rule.
+            "custom_rate_basis": c.get("rate_basis") if c.get("rate_basis") in ("Hectarage", "Water") else None,
         })
         if c.get("_rate_differs_from_bom"):
             rate_overridden = True
@@ -426,19 +429,22 @@ def _compliance_payload(wo, payload: dict) -> dict:
 
 
 def _mix_needs_water(payload: dict, chems: list[dict]) -> bool:
-    """A water volume is required only when some product's dose is per an amount of water.
+    """A water volume is required only when some line is dosed per an amount of water.
 
-    A block (open field) plan whose products are all dosed per area carries no water
-    volume; greenhouse plans keep requiring it.
+    Each line's basis is its own ``rate_basis`` when valid, else the place's rule
+    (blocks by area, greenhouses by water) or the crop group's choice. A plan whose
+    lines all resolve to Area carries no water volume, in a block or a greenhouse.
     """
-    from ..common.spray_rates import needs_water
+    from ..common.spray_rates import line_basis, needs_water, place_kind_of
 
     gh = payload.get("custom_greenhouse")
-    is_block = bool(gh) and frappe.db.get_value("Warehouse", gh, "warehouse_type") == "Block"
-    if not is_block:
-        return True
-    codes = [c.get("item_code") for c in chems if c.get("item_code")]
-    return needs_water(codes, crop_catalog.crop_for_greenhouse(gh), prefer_area=True)
+    kind = place_kind_of(gh)
+    crop = crop_catalog.crop_for_greenhouse(gh) if gh else None
+    lines = [c for c in chems if c.get("item_code")]
+    if not lines:
+        return kind != "block"
+    bases = [line_basis(c.get("rate_basis"), crop, kind) for c in lines]
+    return needs_water([c["item_code"] for c in lines], crop, line_bases=bases)
 
 
 def _validate_payload(payload: dict, scope: dict) -> None:
@@ -850,6 +856,7 @@ def _expand_wo(wo) -> dict:
                 "stock_uom": r.stock_uom, "source_warehouse": r.source_warehouse,
                 "batch_no": r.get("custom_batch_no"),
                 "application_rate": r.required_qty,
+                "rate_basis": r.get("custom_rate_basis") or None,
             }
             for r in (wo.required_items or [])
         ],

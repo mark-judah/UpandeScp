@@ -27,6 +27,8 @@ export interface CropGroup {
   sort_order: number;
   source: "Manual" | "Production Section" | "Production Crop Group";
   source_name: string;
+  /** How spray chemicals are dosed; blank/absent = the farm rule (blocks by area, greenhouses by water) */
+  rate_basis?: "Hectarage" | "Water" | null;
   /** Crop Scouted names, only those this user may see */
   crops: string[];
   /** with_settings only: the unit the group's crops share ("" when none is known) */
@@ -283,13 +285,14 @@ const API = "upande_scp.serverscripts.common.crop_groups";
 export const cropGroupsApi = {
   load: () =>
     call<CropGroupSettings>(`${API}.get_crop_groups`, { include_disabled: 1, with_settings: 1 }),
-  save: (args: { name?: string | null; group_name: string; crops: string[]; enabled: boolean; sort_order?: number }) =>
+  save: (args: { name?: string | null; group_name: string; crops: string[]; enabled: boolean; sort_order?: number; rate_basis?: "" | "Hectarage" | "Water" }) =>
     call<{ name: string }>(`${API}.save_crop_group`, {
       name: args.name || undefined,
       group_name: args.group_name,
       crops: args.crops,
       enabled: args.enabled ? 1 : 0,
       sort_order: args.sort_order,
+      rate_basis: args.rate_basis,
     }),
   reorder: (names: string[]) => call(`${API}.reorder_crop_groups`, { names }),
   remove: (name: string) => call(`${API}.delete_crop_group`, { name }),

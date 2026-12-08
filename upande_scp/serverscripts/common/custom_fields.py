@@ -441,6 +441,14 @@ def _base_field_spec() -> dict:
 					"unbatched row reserves against the item total, not a specific batch."
 				),
 			},
+			{
+				"fieldname": "custom_rate_basis",
+				"label": "Rate basis",
+				"fieldtype": "Select",
+				"options": "\nHectarage\nWater",
+				"insert_after": "custom_batch_no",
+				"description": "Blank: the crop group's choice, else blocks by area and greenhouses by water.",
+			},
 		],
 		"BOM": [
 			{

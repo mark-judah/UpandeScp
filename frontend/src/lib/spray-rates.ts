@@ -100,13 +100,24 @@ export function rateStatus(
 }
 
 /**
- * The row a plan measures a product by: block plans take an Area row when there is one,
- * greenhouse plans a Water row; either falls back to the first. Mirrors spray_rates.pick_row.
+ * The row a plan measures a product by. A basis picks that basis's row, else the first;
+ * a boolean keeps the older meaning (true = prefer Area, false = prefer Water). Rows with
+ * neither limit are ignored. Mirrors spray_rates.pick_row.
  */
-export function pickRow(rows: RateRow[] | undefined, preferArea: boolean): RateRow | null {
+export function pickRow(rows: RateRow[] | undefined, basis: RateBasis | boolean): RateRow | null {
   const list = (rows || []).filter((r) => Number(r.lower) || Number(r.upper));
-  const want: RateBasis = preferArea ? "Hectarage" : "Water";
+  const want: RateBasis = typeof basis === "boolean" ? (basis ? "Hectarage" : "Water") : basis;
   return list.find((r) => r.basis === want) ?? list[0] ?? null;
+}
+
+/** The distinct bases a product has a usable rate row for, in row order. */
+export function availableBases(rows: RateRow[] | undefined): RateBasis[] {
+  const out: RateBasis[] = [];
+  for (const r of rows || []) {
+    if (!(Number(r.lower) || Number(r.upper))) continue;
+    if (!out.includes(r.basis)) out.push(r.basis);
+  }
+  return out;
 }
 
 /** True when any of the given determinants is Water (an all-Area mix needs no water volume). */
@@ -132,4 +143,21 @@ export async function fetchSprayProductRates(
     { item_codes: JSON.stringify(itemCodes), crop: crop || "" },
   );
   return out || {};
+}
+
+export interface RateBasisDefault {
+  basis: RateBasis;
+  source: "crop_group" | "rule";
+  place_kind: "block" | "greenhouse";
+}
+
+/** The basis a crop's chemicals start on at a place (crop group's choice, else the block/greenhouse rule). */
+export async function fetchRateBasisDefault(
+  crop: string | null | undefined,
+  place: string,
+): Promise<RateBasisDefault> {
+  return call<RateBasisDefault>("upande_scp.serverscripts.common.spray_rates.get_rate_basis_default", {
+    crop: crop || "",
+    place,
+  });
 }

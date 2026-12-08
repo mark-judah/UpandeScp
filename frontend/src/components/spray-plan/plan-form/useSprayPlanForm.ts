@@ -7,11 +7,17 @@
  * Moved out of `pages/ApplicationPlan.tsx` so the roses greenhouse plan and every
  * selected block of the field Application Floor Plan run the same code:
  *
- *  - placeKind "greenhouse": a chemical's rate is per 1000 L and its total is
- *    rate x water / 1000, kept on the row (`stock_qty`) exactly as roses did.
+ *  - placeKind "greenhouse": a Water chemical's rate is per 1000 L and its total is
+ *    rate x water / 1000, kept on the row (`stock_qty`) exactly as roses did; an Area
+ *    chemical's total is its rate x the greenhouse's area (lib/open-field `chemicalQty`),
+ *    kept on `stock_qty` the same way.
  *  - placeKind "block": a chemical's rate is per its own unit (lib/spray-rates) and the
  *    quantity is worked out from the block's area or the typed water (lib/open-field
  *    `chemicalQty`), never stored.
+ *
+ * Both start each chemical on the basis its crop group chooses (Area or Water, fetched once
+ * per place and crop) when the product has a rate row on it; a product with rows on both
+ * can be switched per line (`setBasis`).
  *
  * State is held here (roses) or by the caller through `value` / `onChange` (the field
  * planner keeps every block's plan so it can send them together).
@@ -33,13 +39,14 @@ import {
   emptyPlan,
   planFieldProblems,
   stockKey,
+  switchBasis,
   typedWater,
   withRateRows,
   type BlockChemical,
   type BlockPlan,
   type FieldProblem,
 } from "@/lib/open-field";
-import { fetchSprayProductRates, type RateRow } from "@/lib/spray-rates";
+import { fetchRateBasisDefault, fetchSprayProductRates, type RateBasis, type RateRow } from "@/lib/spray-rates";
 import { errorText } from "@/lib/errors";
 import { todayAt } from "@/lib/utils";
 import { clampNotPast } from "@/lib/schedule";
@@ -52,6 +59,32 @@ export const WATER_VOLUME_RATE = 1000;
 export type PlaceKind = "greenhouse" | "block";
 export type PlanChemical = BlockChemical;
 export type PlanValue = BlockPlan;
+
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+/** A greenhouse row's total (stock UOM): a Water row is its per-1000 L rate x water / 1000,
+ *  exactly as roses always worked it out; an Area row is its rate x the greenhouse's area.
+ *  0 while the measure it needs is missing. */
+export function greenhouseQty(c: PlanChemical, areaHa: number, waterL: number): number {
+  if (c.basis === "Hectarage") return round4(chemicalQty(c, areaHa, waterL));
+  const rate = Number(c.rate ?? 0);
+  return waterL > 0 ? round4(rate * (waterL / WATER_VOLUME_RATE)) : 0;
+}
+
+/** A greenhouse row on Water keeps the page's per-1000 L rate: no per-unit rescale, and its
+ *  range comes from the page's own rate limits, not a rate row. */
+function greenhouseWater(c: PlanChemical, rate: number): PlanChemical {
+  if (c.basis !== "Water") return c;
+  return { ...c, rate, per_qty: undefined, per_uom: undefined, per_base: undefined, lower: null, upper: null };
+}
+
+/** The basis a line starts on: the one it was saved with (a reopened draft line), when the
+ *  product has a row on it, else the crop group's default. */
+function startBasis(c: PlanChemical & { rate_basis?: RateBasis | null }, rows: RateRow[] | undefined, def: RateBasis): RateBasis {
+  const saved = c.rate_basis;
+  if (saved && (rows || []).some((r) => r.basis === saved && (Number(r.lower) || Number(r.upper)))) return saved;
+  return def;
+}
 
 export interface FarmStores {
   chemical_store?: string | null;
@@ -121,6 +154,8 @@ export interface PlanFormState {
   setBatch: (rowId: string, batch: string) => void;
   setSource: (rowId: string, source: string) => void;
   setUom: (rowId: string, uom: string) => void;
+  /** put a row on another basis its product has a rate row for (Area / Water) */
+  setBasis: (rowId: string, basis: RateBasis) => void;
   rowKey: (c: PlanChemical, i: number) => string;
 
   water: string;
@@ -248,6 +283,54 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
     [field, update],
   );
 
+  // ── Rate basis ────────────────────────────────────────────────────
+  // The basis a line starts on: the crop group's choice for this place, asked once per
+  // place + crop. Without an answer, the old rule (block Area, greenhouse Water).
+  const basisDefaults = useRef(new Map<string, Promise<RateBasis>>());
+  const defaultBasis = useCallback((): Promise<RateBasis> => {
+    const o = optsRef.current;
+    const key = `${o.place}::${o.crop || ""}`;
+    let p = basisDefaults.current.get(key);
+    if (!p) {
+      const rule: RateBasis = o.placeKind === "block" ? "Hectarage" : "Water";
+      p = fetchRateBasisDefault(o.crop, o.place)
+        .then((d) => (d?.basis === "Hectarage" || d?.basis === "Water" ? d.basis : rule))
+        .catch(() => {
+          // Not cached: a later load asks again.
+          basisDefaults.current.delete(key);
+          return rule;
+        });
+      basisDefaults.current.set(key, p);
+    }
+    return p;
+  }, []);
+
+  /** Rows put on their starting basis, given their products' rate rows. A greenhouse row
+   *  that ends on Water keeps the tank mix's per-1000 L rate exactly as before. */
+  const withRates = useCallback(
+    async (rows: PlanChemical[]): Promise<PlanChemical[]> => {
+      if (!rows.length) return rows;
+      const o = optsRef.current;
+      const [rates, def] = await Promise.all([
+        fetchSprayProductRates(
+          rows.map((c) => c.item_code),
+          o.crop || "",
+        ).catch((): Record<string, RateRow[]> => ({})),
+        defaultBasis(),
+      ]);
+      return rows.map((c) => {
+        const r = rates[c.item_code];
+        const next = withRateRows(c, r, startBasis(c, r, def));
+        if (o.placeKind === "block") return next;
+        const priced = greenhouseWater(next, c.rate);
+        // Area and water as they are now: either may have changed during the fetch.
+        const wl = parseFloat(ref.current.water) || 0;
+        return { ...priced, stock_qty: greenhouseQty(priced, optsRef.current.areaHa, wl) };
+      });
+    },
+    [defaultBasis],
+  );
+
   // ── Tank mix (BOM) ────────────────────────────────────────────────
   const [bomDetails, setBomDetails] = useState<BomDetails | null>(null);
   const [bomLoading, setBomLoading] = useState(false);
@@ -300,16 +383,11 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
               stock_qty: 0,
             };
           });
-          if (o.placeKind === "block") {
-            // The tank mix's own rate is per 1000 L of water. Where the product has an Area
-            // rate for this block's crop, the block's area decides the quantity instead.
-            const rates = await fetchSprayProductRates(
-              rows.map((c) => c.item_code),
-              o.crop || "",
-            ).catch((): Record<string, RateRow[]> => ({}));
-            if (seq !== loadSeq.current) return;
-            rows = rows.map((c) => withRateRows(c, rates[c.item_code]));
-          }
+          // The tank mix's own rate is per 1000 L of water. Each line starts on its crop
+          // group's basis when the product has a rate row on it: on Area, the place's area
+          // decides the quantity instead.
+          rows = await withRates(rows);
+          if (seq !== loadSeq.current) return;
           update((p) => ({
             ...p,
             bom,
@@ -332,7 +410,7 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
           if (seq === loadSeq.current) setBomLoading(false);
         });
     },
-    [update],
+    [update, withRates],
   );
 
   const setBom = useCallback(
@@ -393,25 +471,26 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
   // the water volume. The rate is the operator's source of truth; this keeps the
   // total in sync whenever the water volume changes — and when a tank mix's rows
   // arrive after the water was already set (they land with a 0 total).
+  // An Area row follows the greenhouse's area the same way.
   const unpricedRows = value.chemicals.filter((c) => Number(c.rate) && !c.stock_qty).length;
   useEffect(() => {
     if (block) return;
     const wv = parseFloat(water) || 0;
-    if (wv <= 0) return;
-    const ratio = wv / WATER_VOLUME_RATE; // 1 = BOM batch is "per 1000 L"
     update((p) => {
       let changed = false;
       const next = p.chemicals.map((c) => {
         const rate = Number(c.rate ?? 0);
         if (!rate) return c;
-        const q = Math.round(rate * ratio * 10000) / 10000;
+        // Water rows with no water yet keep their total, as before.
+        if (c.basis !== "Hectarage" && wv <= 0) return c;
+        const q = greenhouseQty(c, areaHa, wv);
         if (q === c.stock_qty) return c;
         changed = true;
         return { ...c, stock_qty: q };
       });
       return changed ? { ...p, chemicals: next } : p;
     });
-  }, [water, block, update, unpricedRows]);
+  }, [water, areaHa, block, update, unpricedRows]);
 
   const waterL = typedWater(value);
   const qtyOf = useCallback(
@@ -439,12 +518,26 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
         return;
       }
       const wv = parseFloat(ref.current.water) || 0;
-      const ratio = wv > 0 ? wv / WATER_VOLUME_RATE : 0;
       mapRow(rowId, (r) => ({
         ...r,
         rate,
-        stock_qty: ratio ? Math.round(rate * ratio * 10000) / 10000 : 0,
+        stock_qty: greenhouseQty({ ...r, rate }, optsRef.current.areaHa, wv),
       }));
+    },
+    [mapRow],
+  );
+
+  /** Operator-picked basis. The typed rate stays; the unit and range follow the basis.
+   *  A greenhouse row recomputes its total in the same update. */
+  const setBasis = useCallback(
+    (rowId: string, basis: RateBasis) => {
+      const o = optsRef.current;
+      mapRow(rowId, (r) => {
+        const next = switchBasis(r, basis);
+        if (next === r || o.placeKind === "block") return next;
+        const priced = greenhouseWater(next, next.rate);
+        return { ...priced, stock_qty: greenhouseQty(priced, o.areaHa, parseFloat(ref.current.water) || 0) };
+      });
     },
     [mapRow],
   );
@@ -511,16 +604,11 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
         rate: startRate,
         stock_qty: startQty,
       };
-      if (o.placeKind === "block") {
-        // Put it on the block's Area rate when the product has one.
-        const rates = await fetchSprayProductRates([item.item_code], o.crop || "").catch(
-          (): Record<string, RateRow[]> => ({}),
-        );
-        row = withRateRows(row, rates[item.item_code]);
-      }
+      // Put it on the crop group's basis when the product has a rate row on it.
+      [row] = await withRates([row]);
       return row;
     },
-    [],
+    [withRates],
   );
 
   const addChemical = useCallback(
@@ -860,6 +948,7 @@ export function useSprayPlanForm(opts: SprayPlanFormOptions): PlanFormState {
     setBatch,
     setSource,
     setUom,
+    setBasis,
     rowKey,
     water: value.water,
     setWater: setters.setWater,

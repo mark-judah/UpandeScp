@@ -215,11 +215,13 @@ def _products(wo, crop, area_ha, water_l, prefer_area):
 	from ..common import spray_rates
 
 	out = []
+	kind = "block" if prefer_area else "greenhouse"
 	for it in wo.get("required_items") or []:
 		code = it.item_code
+		basis = spray_rates.line_basis(it.get("custom_rate_basis"), crop, kind)
 		qty = flt(it.required_qty)
 		stock_uom = frappe.db.get_value("Item", code, "stock_uom") or ""
-		row = spray_rates.pick_row(spray_rates.rates_for(code, crop), prefer_area)
+		row = spray_rates.pick_row(spray_rates.rates_for(code, crop), basis)
 		rate, reason = None, None
 		if not row:
 			reason = f"No rate set for {code}"
@@ -244,7 +246,7 @@ def _products(wo, crop, area_ha, water_l, prefer_area):
 					conc = f" {ai.concentration:g} {ai.concentration_unit or ''}".rstrip() if ai.concentration else ""
 					ingredients.append(f"{name}{conc}")
 		out.append({
-			"item_code": code, "item_name": it.item_name or code, "qty": qty, "uom": stock_uom, "rate": rate, "reason": reason,
+			"item_code": code, "basis": basis, "item_name": it.item_name or code, "qty": qty, "uom": stock_uom, "rate": rate, "reason": reason,
 			"ingredients": ingredients,
 			"per_litre": f"{qty / water_l:.4g} {stock_uom} per litre" if water_l else None,
 		})
@@ -289,10 +291,16 @@ def gather(work_order: str) -> dict:
 		week = f"W{iso[1]:02d} {iso[0]}"
 
 	water_required = True
-	if is_block and not water_l:
+	if not water_l:
 		from ..common import spray_rates
 
-		water_required = spray_rates.needs_water([p["item_code"] for p in products], crop, prefer_area=True)
+		water_required = (
+			spray_rates.needs_water(
+				[p["item_code"] for p in products], crop, line_bases=[p["basis"] for p in products]
+			)
+			if products
+			else not is_block
+		)
 
 	reentry = flt(wo.get("custom_reentry_period_hrs"))
 	phi = flt(wo.get("custom_phi_days"))

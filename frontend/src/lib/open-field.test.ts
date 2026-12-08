@@ -9,6 +9,7 @@ import {
   METHODS,
   rateOutOfRange,
   withRateRows,
+  switchBasis,
   groupState,
   planProblems,
   reservedElsewhere,
@@ -284,5 +285,43 @@ describe("stock gate (roses rule) on blocks", () => {
   it("stock not known yet is not judged; a row with no source is short", () => {
     expect(shortStockRows({ ...plan(50), chemicals: [row(50, { stock_free: undefined })] }, 2)).toEqual([]);
     expect(shortStockRows({ ...plan(1), chemicals: [row(1, { source: "", balances: {} })] }, 2)).toHaveLength(1);
+  });
+});
+
+describe("rate basis per chemical", () => {
+  const water: RateRow = { basis: "Water", lower: 0.5, upper: 1, crop: null, source: "default", per_base: 1000 };
+  const ha: RateRow = { basis: "Hectarage", lower: 2, upper: 4, crop: "Potato", source: "crop", per_base: 10000 };
+  const chem = { item_code: "X", item_name: "X", stock_uom: "Litre", basis: "Water" as const, rate: 2 };
+  it("a rowless chemical stays on Water", () => {
+    expect(withRateRows(chem, undefined)).toMatchObject({ basis: "Water", rate: 2, bases: [] });
+    expect(withRateRows(chem, undefined, "Hectarage")).toMatchObject({ basis: "Water", rate: 2 });
+  });
+  it("withRateRows on Water picks the Water row of a both-basis product and records the options", () => {
+    const c = withRateRows(chem, [ha, water], "Water");
+    expect(c).toMatchObject({ basis: "Water", rate: 2, lower: 0.5, upper: 1, bases: ["Hectarage", "Water"] });
+    expect(c.rate_rows).toEqual([ha, water]);
+  });
+  it("switchBasis to an absent basis changes nothing", () => {
+    const c = withRateRows(chem, [water]);
+    expect(switchBasis(c, "Hectarage")).toEqual(c);
+    expect(switchBasis(chem, "Hectarage")).toEqual(chem);
+  });
+  it("switchBasis Area to Water keeps the rate and swaps range and unit", () => {
+    const w100: RateRow = { ...water, per_qty: 100, per_uom: "Litre", per_base: 100 };
+    const a = withRateRows(chem, [ha, w100]);
+    expect(a).toMatchObject({ basis: "Hectarage", rate: 3 });
+    const w = switchBasis(a, "Water");
+    expect(w).toMatchObject({ basis: "Water", rate: 3, lower: 0.5, upper: 1, per_base: 100, per_uom: "Litre" });
+    expect(switchBasis(w, "Hectarage")).toMatchObject({ basis: "Hectarage", rate: 3, lower: 2, upper: 4, per_base: 10000 });
+  });
+  it("the block payload carries each chemical's rate_basis", () => {
+    const p = toDraftPayload(blk("P1-B1 - MUT"), {
+      ...emptyPlan(), water: "1000", classification: "Curative", team: "T", bom: "B", targets: ["Thrips"],
+      chemicals: [
+        { item_code: "A", basis: "Hectarage", rate: 3 },
+        { item_code: "W", basis: "Water", rate: 2 },
+      ],
+    }, 1, "2026-10-30 06:00:00");
+    expect(p.chemicals.map((c) => c.rate_basis)).toEqual(["Hectarage", "Water"]);
   });
 });

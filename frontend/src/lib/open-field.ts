@@ -13,7 +13,7 @@
  * back to Water. The quantity sent is absolute: the server stores it verbatim.
  */
 import type { DraftPayload } from "@/lib/spray-plan-creator-api";
-import { needsWaterBasis, perBaseOf, pickRow, quantityFor, type RateBasis, type RateRow } from "@/lib/spray-rates";
+import { availableBases, needsWaterBasis, perBaseOf, pickRow, quantityFor, type RateBasis, type RateRow } from "@/lib/spray-rates";
 
 export interface OpenFieldBlock {
   name: string;
@@ -48,6 +48,10 @@ export interface BlockChemical {
   lower?: number | null;
   upper?: number | null;
   source?: string;
+  /** the bases this product has a rate row for (set by withRateRows); switching is limited to them */
+  bases?: RateBasis[];
+  /** the product's rate rows, kept so the basis can be switched without a fetch */
+  rate_rows?: RateRow[];
   /** stable row id (the shared plan form keys rows by it) */
   rowId?: string;
   /** batch reserved for this row (custom_batch_no on the Work Order Item) */
@@ -170,19 +174,38 @@ export function defaultRate(row: Pick<RateRow, "lower" | "upper">): number {
   return Math.round(v * 10000) / 10000;
 }
 
-/** The chemical as the panel starts it, given the product's rate rows. An Area row wins
- *  (opening at the middle of its range); otherwise the tank mix's own per-1000 L rate is kept,
- *  rescaled into the Water row's unit when the product has one. */
-export function withRateRows(c: BlockChemical, rows: RateRow[] | undefined): BlockChemical {
-  const row = pickRow(rows, true);
+/** The chemical as the panel starts it, given the product's rate rows and the basis wanted
+ *  (default Area). The basis's row wins (an Area row opens at the middle of its range);
+ *  without a row on it the first row is used, and without rows the tank mix's own per-1000 L
+ *  rate is kept on Water, rescaled into the Water row's unit when the product has one. */
+export function withRateRows(c: BlockChemical, rows: RateRow[] | undefined, basis: RateBasis = "Hectarage"): BlockChemical {
+  const row = pickRow(rows, basis);
+  const kept = { bases: availableBases(rows), rate_rows: rows };
   const unit = row ? { per_qty: row.per_qty, per_uom: row.per_uom, per_base: row.per_base } : {};
   if (row && row.basis === "Hectarage") {
-    return { ...c, ...unit, basis: "Hectarage", rate: defaultRate(row), lower: Number(row.lower) || null, upper: Number(row.upper) || null };
+    return { ...c, ...kept, ...unit, basis: "Hectarage", rate: defaultRate(row), lower: Number(row.lower) || null, upper: Number(row.upper) || null };
   }
   // The BOM's rate is per 1000 L; a Water row set per another amount scales it to that unit.
   const k = row?.per_base ? row.per_base / WATER_PER_UNIT_L : 1;
   const rate = Math.round(c.rate * k * 1e6) / 1e6;
-  return { ...c, ...unit, basis: "Water", rate, lower: row ? Number(row.lower) || null : null, upper: row ? Number(row.upper) || null : null };
+  return { ...c, ...kept, ...unit, basis: "Water", rate, lower: row ? Number(row.lower) || null : null, upper: row ? Number(row.upper) || null : null };
+}
+
+/** Put a chemical on another basis, when its product has a rate row for it (otherwise
+ *  unchanged). The typed rate stays; the unit and range follow the new basis's row. */
+export function switchBasis(c: BlockChemical, basis: RateBasis): BlockChemical {
+  if (!c.bases?.includes(basis)) return c;
+  const row = pickRow(c.rate_rows, basis);
+  if (!row || row.basis !== basis) return c;
+  return {
+    ...c,
+    basis,
+    per_qty: row.per_qty,
+    per_uom: row.per_uom,
+    per_base: row.per_base,
+    lower: Number(row.lower) || null,
+    upper: Number(row.upper) || null,
+  };
 }
 
 /** True when a chemical's rate sits outside its product's range on its basis. */
@@ -352,6 +375,7 @@ export function toDraftPayload(
         uom: c.stock_uom,
         source_warehouse: c.source || undefined,
         batch_no: c.batch_no || null,
+        rate_basis: c.basis,
         application_rate: chemicalQty(c, areaHa, typedWater(plan)),
       })),
   };

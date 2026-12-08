@@ -37,6 +37,11 @@ vi.mock("@/lib/spray-compliance-api", async (orig) => ({
   eligibleProducts: vi.fn().mockResolvedValue([]),
   suggestProducts: (...a: unknown[]) => suggest(...a),
 }));
+vi.mock("@/lib/spray-rates", async (orig) => ({
+  ...(await orig<typeof import("@/lib/spray-rates")>()),
+  fetchSprayProductRates: vi.fn().mockResolvedValue({}),
+  fetchRateBasisDefault: vi.fn().mockResolvedValue({ basis: "Water", source: "rule", place_kind: "greenhouse" }),
+}));
 vi.mock("@/components/BomPicker", () => ({
   BomPicker: (p: { value: string; onValueChange: (v: string) => void }) => (
     <button type="button" data-testid="bom" onClick={() => p.onValueChange("BOM-1")}>

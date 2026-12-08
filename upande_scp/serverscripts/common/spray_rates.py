@@ -141,26 +141,76 @@ def rates_for(item_code: str, crop: str | None) -> list[dict]:
 	return result
 
 
-def pick_row(rows: list[dict], prefer_area: bool = False) -> dict | None:
+def place_kind_of(warehouse: str | None) -> str:
+	"""'block' for a Block warehouse, else 'greenhouse' (also when there is no warehouse)."""
+	if warehouse and frappe.db.get_value("Warehouse", warehouse, "warehouse_type") == "Block":
+		return "block"
+	return "greenhouse"
+
+
+def default_basis(crop: str | None, place_kind: str) -> str:
+	"""The basis a chemical line starts on: the enabled crop group's ``rate_basis`` when
+	set, else the rule (blocks by area, greenhouses by water)."""
+	return _group_basis(crop) or (HECTARAGE if place_kind == "block" else WATER)
+
+
+def _group_basis(crop: str | None) -> str | None:
+	if not crop or not frappe.db.has_column("SCP Crop Group", "rate_basis"):
+		return None
+	rows = frappe.db.sql(
+		"""SELECT g.rate_basis FROM `tabSCP Crop Group` g
+		   JOIN `tabSCP Crop Group Crop` c ON c.parent = g.name AND c.parenttype = 'SCP Crop Group'
+		   WHERE c.crop = %s AND g.enabled = 1 AND IFNULL(g.rate_basis, '') != ''
+		   ORDER BY g.sort_order, g.name LIMIT 1""",
+		(crop,),
+	)
+	return rows[0][0] if rows and rows[0][0] in BASES else None
+
+
+def pick_row(rows: list[dict], basis: str | bool = False) -> dict | None:
 	"""The row a plan measures a product by.
 
-	Open-field block plans (``prefer_area``) take an Area row when the product has one;
-	greenhouse plans are planned through the water volume, so they take a Water row. Either
-	falls back to the first row. Rows arrive most specific first; the client applies the
-	same rule.
+	``basis`` is "Water" or "Hectarage": the first row of that basis, else the first
+	row. A bool keeps the old meaning (True prefers Area, False Water). Rows arrive most
+	specific first; the client applies the same rule.
 	"""
-	want = HECTARAGE if prefer_area else WATER
+	if isinstance(basis, str):
+		want = basis if basis in BASES else WATER
+	else:
+		want = HECTARAGE if basis else WATER
 	for r in rows:
 		if r["basis"] == want:
 			return r
 	return rows[0] if rows else None
 
 
-def needs_water(item_codes, crop: str | None, prefer_area: bool = False) -> bool:
+def available_bases(rows: list[dict]) -> list[str]:
+	"""Distinct bases in row order; rows with both limits 0 do not count."""
+	out = []
+	for r in rows:
+		if (flt(r.get("lower")) or flt(r.get("upper"))) and r["basis"] not in out:
+			out.append(r["basis"])
+	return out
+
+
+def line_basis(stored: str | None, crop: str | None, place_kind: str) -> str:
+	"""A line's basis: the stored choice when valid, else the place rule only (block by
+	area, greenhouse by water). A blank line predates the crop group default, so a group
+	setting never re-judges it; ``crop`` is kept for signature compatibility."""
+	if stored in BASES:
+		return stored
+	return HECTARAGE if place_kind == "block" else WATER
+
+
+def needs_water(
+	item_codes, crop: str | None, prefer_area: bool = False, line_bases: list[str] | None = None
+) -> bool:
 	"""True when any product in the mix is measured against water (or has no rate rows,
-	which read as a per-1000 L Water rate). An all-Area mix needs no water volume."""
-	for code in item_codes:
-		row = pick_row(rates_for(code, crop), prefer_area)
+	which read as a per-1000 L Water rate). An all-Area mix needs no water volume.
+	``line_bases`` (one per code) overrides ``prefer_area`` with each line's own basis."""
+	for i, code in enumerate(item_codes):
+		want = line_bases[i] if line_bases is not None and i < len(line_bases) else prefer_area
+		row = pick_row(rates_for(code, crop), want)
 		if row is None or row["basis"] == WATER:
 			return True
 	return False
@@ -211,13 +261,14 @@ def rate_from_quantity(
 def rate_status(
 	item_code: str, crop: str | None, qty: float,
 	area_m2: float | None = None, water_l: float | None = None, prefer_area: bool = False,
+	basis: str | None = None,
 ) -> str:
 	"""'ok' | 'below' | 'above' for a stored quantity against the product's range.
 
 	Uses the same row the plan picked (``pick_row``) and the same conversion as the
 	client, so a plan the panel shows in range is in range here.
 	"""
-	row = pick_row(rates_for(item_code, crop), prefer_area)
+	row = pick_row(rates_for(item_code, crop), basis or prefer_area)
 	if not row:
 		return "ok"
 	rate = rate_from_quantity(qty, row, area_m2, water_l)
@@ -269,3 +320,16 @@ def get_spray_product_rates(item_codes, crop=None) -> dict:
 	if not frappe.has_permission("Spray Product", "read"):
 		frappe.throw("Not permitted", frappe.PermissionError)
 	return {code: rates_for(code, crop or None) for code in (item_codes or []) if code}
+
+
+@frappe.whitelist()
+def get_rate_basis_default(crop=None, place=None) -> dict:
+	"""The basis a new chemical line starts on, and where that came from."""
+	kind = place_kind_of(place or None)
+	crop = crop or None
+	grouped = _group_basis(crop)
+	return {
+		"basis": default_basis(crop, kind),
+		"source": "crop_group" if grouped else "rule",
+		"place_kind": kind,
+	}

@@ -1042,11 +1042,14 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
       if (!c.stock_qty || c.stock_qty <= 0) {
         pushToast(
           "err",
-          `Water volume not set — ${c.item_name || c.item_code} has no total qty.`,
+          c.basis === "Hectarage"
+            ? `Area not set — ${c.item_name || c.item_code} is dosed by area and has no total qty.`
+            : `Water volume not set — ${c.item_name || c.item_code} has no total qty.`,
         );
         return;
       }
-      const limitErr = rateLimitError(c.item_code, c.rate, rateLimits);
+      // The per-1000 L limits apply to Water rows; an Area row's range is its rate row's.
+      const limitErr = c.basis === "Hectarage" ? null : rateLimitError(c.item_code, c.rate, rateLimits);
       if (limitErr) {
         pushToast("err", `${c.item_name || c.item_code}: ${limitErr}`);
         return;
@@ -1145,6 +1148,7 @@ export function ApplicationPlan({ initialCrop }: { initialCrop?: string } = {}) 
           uom: c.stock_uom,
           source_warehouse: c.source,
           batch_no: c.batch_no || null,
+          rate_basis: c.basis,
           application_rate: c.stock_qty,
         })),
         custom_scheduled_application_time: sprayDate || null,

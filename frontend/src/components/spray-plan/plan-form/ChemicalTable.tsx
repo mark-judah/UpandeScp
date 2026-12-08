@@ -27,7 +27,7 @@ import {
 import { fmtQty, fromStockQty } from "@/lib/uom";
 import { itemNeedsBatch } from "@/lib/stock-availability";
 import { chemicalQty, rateOutOfRange, typedWater } from "@/lib/open-field";
-import { BASIS_NAME, dilutionLine, perLabel } from "@/lib/spray-rates";
+import { BASIS_NAME, dilutionLine, perLabel, type RateBasis } from "@/lib/spray-rates";
 import { rateLimitError } from "./plan-form-utils";
 import type { PlanChemical, PlanFormState } from "./useSprayPlanForm";
 
@@ -54,13 +54,15 @@ export function ChemicalTable({
   const water = typedWater(state.value);
   const showBatch = rows.some((c) => state.needsBatch(c));
   const showUom = !block;
+  // A greenhouse rate is per 1000 L until some row is dosed by area.
+  const anyArea = rows.some((c) => c.basis === "Hectarage");
 
   return (
     <Table data-testid="chemical-table">
       <TableHeader>
         <TableRow>
           <TableHead>Chemical</TableHead>
-          <TableHead className="text-right">{block ? "Rate" : "Rate / 1000 L"}</TableHead>
+          <TableHead className="text-right">{block || anyArea ? "Rate" : "Rate / 1000 L"}</TableHead>
           {showUom && <TableHead>UoM</TableHead>}
           <TableHead className="text-right">Quantity</TableHead>
           <TableHead className="text-right">Available</TableHead>
@@ -72,11 +74,17 @@ export function ChemicalTable({
         {rows.map((c, i) => {
           const id = state.rowKey(c, i);
           const need = state.qtyOf(c);
-          const limitErr = block ? null : rateLimitError(c.item_code, c.rate, state.rateLimits);
+          // The greenhouse's per-1000 L limits apply to its Water rows only.
+          const perThousand = !block && c.basis !== "Hectarage";
+          const limitErr = perThousand ? rateLimitError(c.item_code, c.rate, state.rateLimits) : null;
           const lim = state.rateLimits[c.item_code || ""];
           const hintParts: string[] = [];
-          if (!block && lim?.lower != null) hintParts.push(`min ${lim.lower}`);
-          if (!block && lim?.upper != null) hintParts.push(`max ${lim.upper}`);
+          if (perThousand && lim?.lower != null) hintParts.push(`min ${lim.lower}`);
+          if (perThousand && lim?.upper != null) hintParts.push(`max ${lim.upper}`);
+          const bases = c.bases ?? [];
+          // A greenhouse row shows its basis once its product has rate rows (or it is on Area).
+          const showBasis = block || bases.length > 0 || c.basis === "Hectarage";
+          const unitText = `${c.stock_uom || "units"} ${perLabel(c.basis, c)}`;
           const hint = hintParts.length ? hintParts.join(" · ") : "";
           const rem = state.remainingFor(c);
           const name = c.item_name || c.item_code;
@@ -106,11 +114,28 @@ export function ChemicalTable({
                 <div className="text-[0.65rem] text-muted-foreground font-mono">{c.item_code}</div>
               </TableCell>
               <TableCell className="text-right">
-                {block && (
-                  <div className="mb-0.5 text-[0.65rem] text-muted-foreground" data-testid="rate-basis">
-                    {BASIS_NAME[c.basis]} · {c.stock_uom || "units"} {perLabel(c.basis, c)}
-                  </div>
-                )}
+                {showBasis &&
+                  (bases.length > 1 ? (
+                    <div className="mb-0.5 flex items-center justify-end gap-1 text-[0.65rem] text-muted-foreground" data-testid="rate-basis">
+                      <Select value={c.basis} onValueChange={(v) => state.setBasis(id, v as RateBasis)}>
+                        <SelectTrigger className="h-5 w-auto gap-1 px-1.5 text-[0.65rem]" aria-label={`Rate basis of ${name}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {bases.map((b) => (
+                            <SelectItem key={b} value={b} className="text-xs">
+                              {BASIS_NAME[b]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <span data-testid="rate-basis-unit">{unitText}</span>
+                    </div>
+                  ) : (
+                    <div className="mb-0.5 text-[0.65rem] text-muted-foreground" data-testid="rate-basis">
+                      {BASIS_NAME[c.basis]} · {unitText}
+                    </div>
+                  ))}
                 <Input
                   value={c.rate?.toString() || (block ? "0" : "")}
                   onChange={(e) => state.setRate(id, Number(e.target.value))}
@@ -176,7 +201,14 @@ export function ChemicalTable({
                   <>
                     {need.toFixed(2)}
                     <span className="ml-1 text-[0.65rem] text-muted-foreground">{c.stock_uom || ""}</span>
+                    {c.basis === "Hectarage" && rateOutOfRange(c) && (
+                      <div className="text-[0.65rem] text-amber-600">
+                        outside {c.lower ?? 0}-{c.upper ?? "open"}
+                      </div>
+                    )}
                   </>
+                ) : c.basis === "Hectarage" && c.rate > 0 && !(state.areaHa > 0) ? (
+                  <span className="text-muted-foreground">enter the area</span>
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}

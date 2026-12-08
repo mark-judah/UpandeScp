@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const call = vi.fn();
 vi.mock("@/lib/frappe", async (orig) => ({
@@ -32,7 +33,15 @@ const SETTINGS = (production: boolean): CropGroupSettings => ({
 });
 
 describe("Settings ▸ Crop groups", () => {
-  beforeEach(() => call.mockReset());
+  beforeEach(() => {
+    call.mockReset();
+    // jsdom lacks what Radix Select calls when it opens
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    proto.hasPointerCapture ??= () => false;
+    proto.setPointerCapture ??= () => {};
+    proto.releasePointerCapture ??= () => {};
+    proto.scrollIntoView ??= () => {};
+  });
 
   it("a crop on another unit is disabled with the reason; unknown units stay open", async () => {
     call.mockResolvedValue(SETTINGS(true));
@@ -56,6 +65,28 @@ describe("Settings ▸ Crop groups", () => {
     expect(cabbage.getAttribute("title")).toContain("already in Veg");
     expect(cabbage.textContent).toContain("in Veg");
     expect(screen.getByTestId("group-crop-onion").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("shows and saves the dose basis", async () => {
+    call.mockResolvedValue(SETTINGS(true));
+    render(<CropGroupsTab />);
+    await waitFor(() => screen.getByTestId("crop-group-row"));
+    const sel = screen.getByRole("combobox", { name: "Dose chemicals by" });
+    expect(sel.textContent).toContain("Farm rule (blocks by area, greenhouses by water)");
+    await userEvent.click(sel);
+    expect(
+      (await screen.findAllByRole("option")).map((o) => o.textContent),
+    ).toEqual(["Farm rule (blocks by area, greenhouses by water)", "Area", "Water"]);
+    await userEvent.click(screen.getByRole("option", { name: "Area" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Dose chemicals by" }).textContent).toBe("Area"));
+    call.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        expect.stringContaining("save_crop_group"),
+        expect.objectContaining({ name: "Pivots", rate_basis: "Hectarage" }),
+      ),
+    );
   });
 
   it("Copy from Production only shows where production is installed", async () => {

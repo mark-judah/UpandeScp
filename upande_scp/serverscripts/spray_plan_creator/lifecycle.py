@@ -225,12 +225,50 @@ def _biometric_issuer(se_name: str) -> str | None:
     return None
 
 
-def _issue_biometric_label(biometric_status: str | None) -> str:
-    """Human label for how a submitted transfer was authorised.
+def _issue_biometric_label(biometric_status: str | None, docstatus: int = 1) -> str:
+    """Human label for the chemical transfer's issue state.
 
-    Canonical rule: "Verified" ⇒ biometric; anything else ⇒ manual.
+    A draft transfer (docstatus 0) has issued nothing yet: "Pending" means it
+    is waiting on the store keeper's biometric; anything else is just a draft.
+    For a submitted transfer: "Verified" ⇒ biometric; anything else ⇒ manual.
     """
+    if docstatus == 0:
+        if biometric_status == "Pending":
+            return "Waiting on biometric"
+        return "Not issued yet (draft transfer)"
     return "Biometric ✓" if biometric_status == "Verified" else "No biometric"
+
+
+def _chemical_issued_step(
+    se: dict | None, issuer: str | None, issued_tx: dict | None
+) -> dict:
+    """Step 3 of the lifecycle (Chemical Issued), without its status.
+
+    While the transfer SE is still a draft nothing has been issued, so the
+    person named is who it waits on and there is no actor / timestamp —
+    unless a "Chemical Issued" workflow transition was recorded anyway.
+    """
+    detail = None
+    is_draft = bool(se) and se.get("docstatus") == 0
+    if se:
+        bits = [_issue_biometric_label(se.get("biometric_status"), se.get("docstatus"))]
+        if issuer:
+            bits.append(issuer)
+        bits.append(se["name"])
+        detail = " · ".join(bits)
+    if is_draft and not issued_tx:
+        actor = None
+        timestamp = None
+    else:
+        actor = issuer or (issued_tx or {}).get("actor_name")
+        timestamp = (issued_tx or {}).get("timestamp")
+    return {
+        "key": "chemical_issued",
+        "label": "Chemical Issued",
+        "actor": actor,
+        "timestamp": timestamp,
+        "detail": detail,
+    }
 
 
 def _scan_progress(wo) -> dict:
@@ -332,21 +370,10 @@ def get_lifecycle(work_order: str) -> dict:
     })
 
     # 3 — Chemical Issued (biometric or manual)
+    # A draft SE names who it waits on; it never marks this step done (done
+    # comes from the workflow state, which stays "Approved" until submit).
     issuer = _biometric_issuer(se["name"]) if se else None
-    issued_detail = None
-    if se:
-        bits = [_issue_biometric_label(se.get("biometric_status"))]
-        if issuer:
-            bits.append(issuer)
-        bits.append(se["name"])
-        issued_detail = " · ".join(bits)
-    steps.append({
-        "key": "chemical_issued",
-        "label": "Chemical Issued",
-        "actor": issuer or (issued_tx or {}).get("actor_name"),
-        "timestamp": (issued_tx or {}).get("timestamp"),
-        "detail": issued_detail,
-    })
+    steps.append(_chemical_issued_step(se, issuer, issued_tx))
 
     # 4 — Labels Printed
     steps.append({

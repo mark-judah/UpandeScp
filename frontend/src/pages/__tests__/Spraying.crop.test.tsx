@@ -14,6 +14,7 @@ vi.mock("@/lib/scouting-api", () => ({
 }));
 vi.mock("@/hooks/use-map-settings", () => ({
   flyToFarm: vi.fn(),
+  useFrameOnce: () => vi.fn(),
   useMapSettings: () => ({ settings: null }),
 }));
 vi.mock("@/components/MapBase", () => ({ MapBase: () => null }));

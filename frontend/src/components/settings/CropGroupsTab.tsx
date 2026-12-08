@@ -47,6 +47,7 @@ import {
   type CropGroupSettings,
   type SettingsCrop,
 } from "@/lib/crop-groups";
+import { useConfirm } from "@/components/Confirm";
 
 const SOURCES: CopySource[] = ["Production Section", "Production Crop Group"];
 
@@ -305,6 +306,7 @@ export function CopyPreview({ plan, labelOf }: { plan: CopyPlan; labelOf: (crop:
 }
 
 export function CropGroupsTab() {
+  const confirm = useConfirm();
   const toast = useToast();
   const [data, setData] = useState<CropGroupSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -397,8 +399,13 @@ export function CropGroupsTab() {
                   cropGroupsApi.save({ name: g.name, group_name: d.group_name.trim(), crops: d.crops, enabled: d.enabled, rate_basis: d.rate_basis }),
                 )
               }
-              onDelete={() => {
-                if (!window.confirm(`Delete the crop group ${g.group_name}? Its crops keep their own sections.`)) return;
+              onDelete={async () => {
+                const ok = await confirm({
+                  title: `Delete the crop group ${g.group_name}?`,
+                  body: "Its crops keep their own sections.",
+                  action: "Delete group",
+                });
+                if (!ok) return;
                 void run(`${g.group_name} deleted`, () => cropGroupsApi.remove(g.name));
               }}
             />

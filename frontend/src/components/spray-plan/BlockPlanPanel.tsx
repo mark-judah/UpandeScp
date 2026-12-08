@@ -27,6 +27,7 @@ import {
   type BlockPlan, type OpenFieldBlock,
 } from "@/lib/open-field";
 import { cn } from "@/lib/utils";
+import { useConfirm } from "@/components/Confirm";
 
 interface PanelProps {
   blocks: OpenFieldBlock[];
@@ -53,6 +54,7 @@ interface PanelProps {
 export function BlockPlanPanel({
   blocks, plans, onPlanChange, boot, bootByCrop, findings, when, onTankMixCreated, onJump, onRemove, showErrors,
 }: PanelProps) {
+  const confirm = useConfirm();
   // The block just jumped to wears a ring for a moment so the eye finds it.
   const [flash, setFlash] = useState<string>("");
   useEffect(() => {
@@ -159,11 +161,19 @@ export function BlockPlanPanel({
                   aria-label={`Remove ${b.label} from the plan`}
                   title="Remove this block from the plan"
                   className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={(e) => {
+                  onClick={async (e) => {
                     e.stopPropagation();
                     // Only a block with chemicals entered has work to lose.
                     const hasWork = (plan?.chemicals || []).some((c) => c.item_code);
-                    if (hasWork && !window.confirm(`Remove ${b.label}? Its chemicals will be dropped from this plan.`)) return;
+                    if (
+                      hasWork &&
+                      !(await confirm({
+                        title: `Remove ${b.label}?`,
+                        body: "Its chemicals will be dropped from this plan.",
+                        action: "Remove block",
+                      }))
+                    )
+                      return;
                     onRemove(b.name);
                   }}
                 >

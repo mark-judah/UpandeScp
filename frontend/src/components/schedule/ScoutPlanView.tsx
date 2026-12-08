@@ -40,6 +40,7 @@ import {
   unplannedActuals,
   weeklyCheck,
 } from "./scout-plan-utils";
+import { useConfirm } from "@/components/Confirm";
 
 export type ScoutRowsBy = "greenhouse" | "scout";
 
@@ -68,6 +69,7 @@ function ScoutPlanFarm({
   onFarms?: (farms: string[], farm: string) => void;
 }) {
   const setWeek = onWeek;
+  const confirm = useConfirm();
   const [data, setData] = useState<ScoutPlan | null>(null);
   const [rows, setRows] = useState<PlanRow[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -194,8 +196,12 @@ function ScoutPlanFarm({
       .finally(() => setSaving(false));
   };
 
-  const step = (dir: 1 | -1) => {
-    if (dirty && !window.confirm("Discard unsaved changes to this week?")) return;
+  const step = async (dir: 1 | -1) => {
+    if (
+      dirty &&
+      !(await confirm({ title: "Discard unsaved changes to this week?", action: "Discard changes" }))
+    )
+      return;
     setWeek((w) => ymd(addWeeks(day(w), dir)));
   };
 

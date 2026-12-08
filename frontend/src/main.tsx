@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toast";
+import { ConfirmProvider } from "./components/Confirm";
 import { markPainted } from "./lib/splash";
 import { initTheme } from "./lib/theme";
 
@@ -15,7 +16,9 @@ if (el) {
   createRoot(el).render(
     <StrictMode>
       <ToastProvider>
-        <App />
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
       </ToastProvider>
     </StrictMode>,
   );

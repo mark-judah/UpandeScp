@@ -41,7 +41,10 @@ class TestPestsPrevalence(unittest.TestCase):
     def test_the_trend_is_a_weekly_series(self):
         PF.seed_even_week(self.gh, PF.WEEK_10[0], crop="Rose")
         out = self._pests(observation="Thrips")
-        self.assertEqual(out["dailyPercent"], [
+        # each week also carries its station count, which weights shared farms in a crop group
+        weeks = [{k: v for k, v in w.items() if k != "stations"} for w in out["dailyPercent"]]
+        self.assertTrue(all(int(w.get("stations") or 0) > 0 for w in out["dailyPercent"]))
+        self.assertEqual(weeks, [
             {"date": "2031-03-03", "week": "2031-W10", "value": 33.3, "margin": 18.0, "reliability": "Fair"},  # Agresti–Coull floor: p̃ = 11/31 (or 20/31) → 1.96·sqrt(0.22893/27) = 18.0 (was 17.8)
         ])
 

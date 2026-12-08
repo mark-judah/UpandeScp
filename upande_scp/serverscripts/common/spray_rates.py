@@ -48,7 +48,9 @@ def uom_to_base(uom: str, basis: str) -> float:
 	if uom == base:
 		return 1.0
 	category = frappe.db.get_value("UOM", uom, "category")
-	if category != UOM_CATEGORY[basis]:
+	# A UOM with no category (ERPNext leaves it blank on older sites, e.g. kaitet's Hectare)
+	# is judged by its conversion to the base below; only a category set to another kind refuses.
+	if category and category != UOM_CATEGORY[basis]:
 		frappe.throw(
 			f"{uom} is not a {UOM_CATEGORY[basis]} unit, so it cannot be used for a "
 			f"{'Water' if basis == WATER else 'Area'} rate.",
@@ -241,9 +243,14 @@ def rate_uoms() -> dict:
 			(base, base),
 		):
 			names.update((a, b))
-		ok = frappe.get_all(
-			"UOM", filters={"name": ("in", list(names)), "enabled": 1, "category": UOM_CATEGORY[basis]}, pluck="name"
-		)
+		# blank category counts (see uom_to_base): every name here already converts to the base
+		ok = [
+			r.name
+			for r in frappe.get_all(
+				"UOM", filters={"name": ("in", list(names)), "enabled": 1}, fields=["name", "category"]
+			)
+			if not r.category or r.category == UOM_CATEGORY[basis]
+		]
 		out[basis] = sorted(ok, key=lambda n: (n != base, n.lower()))
 	return out
 

@@ -142,6 +142,17 @@ class TestSprayRateUnits(TestSprayRates):
 		with self.assertRaises(frappe.ValidationError):
 			self._product([{"basis": "Water", "lower_rate_limit": 1, "per_qty": 1, "per_uom": "Zz Test Pail"}])
 
+	def test_uom_with_blank_category_judged_by_its_conversion(self):
+		"""kaitet's Hectare/Acre/Litre carry no UOM category: a conversion to the base is enough."""
+		frappe.get_doc({"doctype": "UOM", "uom_name": "Zz Test Plot", "category": None}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "UOM Conversion Factor", "category": "Area", "from_uom": "Square Meter",
+						"to_uom": "Zz Test Plot", "value": 0.01}).insert(ignore_permissions=True)
+		self.assertAlmostEqual(sr.uom_to_base("Zz Test Plot", "Hectarage"), 100.0)
+		self.assertIn("Zz Test Plot", sr.rate_uoms()["Hectarage"])
+		frappe.get_doc({"doctype": "UOM", "uom_name": "Zz Test Lump", "category": None}).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			sr.uom_to_base("Zz Test Lump", "Hectarage")  # no category and no conversion
+
 	def test_rate_status_cases(self):
 		"""Same cases as spray-rates.test.ts 'rate range, as the server reads it'."""
 		cases = [

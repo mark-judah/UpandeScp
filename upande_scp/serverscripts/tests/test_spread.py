@@ -1,6 +1,7 @@
 """Spread (piece 3c): station ranks, a house's patches week to week, and the
 digest's patch note. DB test — direct runner; rolled back in tearDown."""
 
+import re
 import unittest
 from datetime import date
 
@@ -64,7 +65,7 @@ class TestStationRanks(SpreadCase):
         ranks = R._load_ranks([block])[block]
         self.assertEqual(len(ranks), frappe.db.count("Orchard Tree", {"block": block}))
         first_row = sorted((c, st) for st, (r, c) in ranks.items() if r == 0)
-        numbers = [int(st.rsplit("T", 1)[1]) for _c, st in first_row]
+        numbers = [int(re.search(r"(\d+)\s*$", st).group(1)) for _c, st in first_row]  # "… - Tree 31" or "…T31"
         self.assertEqual(numbers, sorted(set(numbers)))
 
     def test_ranks_are_cached_and_a_zone_save_drops_them(self):
@@ -146,7 +147,7 @@ class TestHouseClusters(SpreadCase):
             S.get_house_clusters("Rose", self.gh, "Thrips", "pest", week="2031-W31", force=1)
 
     def test_the_dashboard_cache_schema_moves_to_stg1(self):
-        self.assertEqual(_common.K_DASH_AGG_SCHEMA, "pha1")
+        self.assertEqual(_common.K_DASH_AGG_SCHEMA, "grp3")
 
 
 class TestDigestNote(SpreadCase):

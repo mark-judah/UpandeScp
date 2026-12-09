@@ -156,6 +156,9 @@ class TestGreenhouseLayoutWrite(unittest.TestCase):
 			("Section 2", 1, "A", 4),
 		)
 		self.assertAlmostEqual(seventh["bed_length"], 18, delta=0.01)
+		from upande_scp.serverscripts.mobile.greenhouse_beds import fetchGreenhouseBeds
+		one = next(b for b in fetchGreenhouseBeds(self.gh) if b["bed"] == 7)
+		self.assertEqual((one["partition"], one["side"], one["zone_count"]), ("Section 2", "A", 4))
 
 	def test_large_layouts_go_to_the_background(self):
 		self._layout(beds=(30,), zones_per_side=30)

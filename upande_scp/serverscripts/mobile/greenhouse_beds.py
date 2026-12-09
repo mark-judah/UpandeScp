@@ -41,10 +41,17 @@ def fetchGreenhouseBeds(greenhouse_name=None):
 		)
 		return []
 
+	from upande_scp.serverscripts.mobile.get_farm_data_bundle import (
+		_PARTITION_FIELDS,
+		_partition_of,
+		_zones_per_side,
+	)
+
+	part_fields = [f for f in _PARTITION_FIELDS if frappe.db.has_column("Bed", f)]
 	beds = frappe.get_all(
 		"Bed",
 		filters={"greenhouse": greenhouse_name},
-		fields=list(_FIELDS),
+		fields=list(_FIELDS) + ["bed_length"] + part_fields,
 		order_by="bed asc",
 		limit_page_length=0,
 	)
@@ -52,8 +59,14 @@ def fetchGreenhouseBeds(greenhouse_name=None):
 		# A Hexa/Triad block: nothing to pick (the Triad comes from GPS on save), and
 		# an old phone that gets no units hides the bed/row picker.
 		beds = []
-	for bed in beds:
-		bed["unit_type"] = bed.get("unit_type") or "Bed"
+	zones = _zones_per_side([greenhouse_name]).get(greenhouse_name)
+	for i, bed in enumerate(beds):
+		# Same keys as the farm bundle: section, side, length, zone count only for a
+		# partitioned bed, so every other station's payload is what it was.
+		extra = _partition_of(bed, zones)
+		beds[i] = frappe._dict(
+			{"name": bed.name, "bed": bed.bed, "unit_type": bed.get("unit_type") or "Bed", **extra}
+		)
 
 	# `frappe.response.data`, matching the contract the app reads.
 	frappe.response["data"] = beds

@@ -1,0 +1,50 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 08:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-09 08:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "name": "SCP Bed Partition",
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": [],
+ "fields": [
+  {
+   "fieldname": "partition_name",
+   "fieldtype": "Data",
+   "label": "Partition",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "What people call it, e.g. Section 1. Partitions follow each other from the entrance."
+  },
+  {
+   "fieldname": "beds",
+   "fieldtype": "Int",
+   "label": "Beds",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Beds in this partition, numbered from 1; each has an A and a B side when there is a centre path."
+  },
+  {
+   "fieldname": "variety",
+   "fieldtype": "Link",
+   "options": "Item",
+   "label": "Variety",
+   "in_list_view": 1,
+   "description": "Optional: the variety grown here, set on every bed of the partition."
+  }
+ ],
+ "field_order": [
+  "partition_name",
+  "beds",
+  "variety"
+ ]
+}

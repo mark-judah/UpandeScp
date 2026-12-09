@@ -1,0 +1,167 @@
+[
+ {
+  "greenhouse": "GH-1 - KFL",
+  "entrance": "NE",
+  "a_side": "Left",
+  "path_along": "Long side",
+  "bed_width": 0.8,
+  "bed_gap": 0.57,
+  "centre_path_width": 3.0,
+  "side_margin": 0.6,
+  "bed_length": 0,
+  "entrance_space": 1.2,
+  "end_space": 0,
+  "zones_per_side": 9,
+  "use_partitions": 1,
+  "partitions": [
+   {
+    "partition_name": "Section 1",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 2",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 3",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 4",
+    "beds": 38
+   }
+  ]
+ },
+ {
+  "greenhouse": "GH-2 - KFL",
+  "entrance": "NE",
+  "a_side": "Left",
+  "path_along": "Long side",
+  "bed_width": 0.8,
+  "bed_gap": 0.57,
+  "centre_path_width": 3.0,
+  "side_margin": 0.6,
+  "bed_length": 0,
+  "entrance_space": 1.2,
+  "end_space": 0,
+  "zones_per_side": 9,
+  "use_partitions": 1,
+  "partitions": [
+   {
+    "partition_name": "Section 1",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 2",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 3",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 4",
+    "beds": 38
+   }
+  ]
+ },
+ {
+  "greenhouse": "GH-3 - KFL",
+  "entrance": "NE",
+  "a_side": "Left",
+  "path_along": "Long side",
+  "bed_width": 0.8,
+  "bed_gap": 0.57,
+  "centre_path_width": 3.0,
+  "side_margin": 0.6,
+  "bed_length": 0,
+  "entrance_space": 1.2,
+  "end_space": 0,
+  "zones_per_side": 9,
+  "use_partitions": 1,
+  "partitions": [
+   {
+    "partition_name": "Section 1",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 2",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 3",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 4",
+    "beds": 38
+   }
+  ]
+ },
+ {
+  "greenhouse": "GH-4 - KFL",
+  "entrance": "NE",
+  "a_side": "Left",
+  "path_along": "Long side",
+  "bed_width": 0.8,
+  "bed_gap": 0.57,
+  "centre_path_width": 3.0,
+  "side_margin": 0.6,
+  "bed_length": 0,
+  "entrance_space": 1.2,
+  "end_space": 0,
+  "zones_per_side": 9,
+  "use_partitions": 1,
+  "partitions": [
+   {
+    "partition_name": "Section 1",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 2",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 3",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 4",
+    "beds": 38
+   }
+  ]
+ },
+ {
+  "greenhouse": "GH-5 - KFL",
+  "entrance": "NE",
+  "a_side": "Left",
+  "path_along": "Long side",
+  "bed_width": 0.8,
+  "bed_gap": 0.57,
+  "centre_path_width": 3.0,
+  "side_margin": 0.6,
+  "bed_length": 0,
+  "entrance_space": 1.2,
+  "end_space": 0,
+  "zones_per_side": 9,
+  "use_partitions": 1,
+  "partitions": [
+   {
+    "partition_name": "Section 1",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 2",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 3",
+    "beds": 37
+   },
+   {
+    "partition_name": "Section 4",
+    "beds": 38
+   }
+  ]
+ }
+]

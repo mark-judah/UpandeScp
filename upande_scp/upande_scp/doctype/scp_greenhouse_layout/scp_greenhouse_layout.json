@@ -1,0 +1,287 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 08:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-09 08:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "name": "SCP Greenhouse Layout",
+ "autoname": "field:greenhouse",
+ "naming_rule": "By fieldname",
+ "track_changes": 1,
+ "title_field": "greenhouse",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "SCP General Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "SCP Spray Plan Creator",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "greenhouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "label": "Greenhouse",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Its outline (the warehouse's Location) is what the beds are laid out in."
+  },
+  {
+   "fieldname": "farm",
+   "fieldtype": "Link",
+   "options": "Farm",
+   "label": "Farm",
+   "fetch_from": "greenhouse.custom_farm",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "options": "Draft\nGenerating\nGenerated\nFailed",
+   "default": "Draft",
+   "label": "Status",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_result",
+   "fieldtype": "Small Text",
+   "label": "Last result",
+   "read_only": 1
+  },
+  {
+   "fieldname": "orientation_section",
+   "fieldtype": "Section Break",
+   "label": "Orientation"
+  },
+  {
+   "fieldname": "entrance",
+   "fieldtype": "Select",
+   "options": "\nN\nNE\nE\nSE\nS\nSW\nW\nNW",
+   "label": "Entrance side",
+   "reqd": 1,
+   "description": "The side of the greenhouse the entrance is on. Beds and partitions are counted in from here."
+  },
+  {
+   "fieldname": "a_side",
+   "fieldtype": "Select",
+   "options": "Left\nRight",
+   "default": "Left",
+   "label": "A side",
+   "description": "Walking in from the entrance, the A side of each bed is on this hand."
+  },
+  {
+   "fieldname": "column_break_orient",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "path_along",
+   "fieldtype": "Select",
+   "options": "Long side\nShort side",
+   "default": "Long side",
+   "label": "Centre path runs along the",
+   "description": "The path from the entrance to the far wall; beds run across it."
+  },
+  {
+   "fieldname": "dimensions_section",
+   "fieldtype": "Section Break",
+   "label": "Measurements (metres)"
+  },
+  {
+   "fieldname": "bed_width",
+   "fieldtype": "Float",
+   "label": "Bed width",
+   "reqd": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "bed_length",
+   "fieldtype": "Float",
+   "label": "Bed length (each side)",
+   "non_negative": 1,
+   "description": "From the centre path to the end of the bed. 0 = up to the side margin."
+  },
+  {
+   "fieldname": "bed_gap",
+   "fieldtype": "Float",
+   "label": "Path between beds",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_dims",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "centre_path_width",
+   "fieldtype": "Float",
+   "label": "Centre path width",
+   "non_negative": 1,
+   "description": "0 = no centre path: beds are one piece, with no A and B side."
+  },
+  {
+   "fieldname": "side_margin",
+   "fieldtype": "Float",
+   "label": "Side margin",
+   "non_negative": 1,
+   "description": "From the side wall to the end of the beds."
+  },
+  {
+   "fieldname": "column_break_ends",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "entrance_space",
+   "fieldtype": "Float",
+   "label": "Space at the entrance",
+   "non_negative": 1,
+   "description": "From the entrance wall to the first bed."
+  },
+  {
+   "fieldname": "end_space",
+   "fieldtype": "Float",
+   "label": "Space at the far end",
+   "non_negative": 1,
+   "description": "From the last bed to the far wall (the end path)."
+  },
+  {
+   "fieldname": "partition_gap",
+   "fieldtype": "Float",
+   "label": "Path between partitions",
+   "non_negative": 1,
+   "description": "Blank = the same as the path between beds."
+  },
+  {
+   "fieldname": "partitions_section",
+   "fieldtype": "Section Break",
+   "label": "Beds"
+  },
+  {
+   "fieldname": "use_partitions",
+   "fieldtype": "Check",
+   "label": "Beds are grouped into partitions",
+   "default": "1",
+   "description": "On: each partition (e.g. Section 1) numbers its beds from 1. Off: the beds are numbered through the greenhouse."
+  },
+  {
+   "fieldname": "zones_per_side",
+   "fieldtype": "Int",
+   "label": "Zones per bed side",
+   "default": "10",
+   "reqd": 1
+  },
+  {
+   "fieldname": "partitions",
+   "fieldtype": "Table",
+   "options": "SCP Bed Partition",
+   "label": "Partitions",
+   "description": "In order from the entrance. With partitions off, one row with the total bed count."
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Generated",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "beds_generated",
+   "fieldtype": "Int",
+   "label": "Bed sides",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zones_generated",
+   "fieldtype": "Int",
+   "label": "Zones",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_res",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "generated_on",
+   "fieldtype": "Datetime",
+   "label": "Generated on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "spare_length",
+   "fieldtype": "Float",
+   "label": "Spare at the far end (m)",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "greenhouse",
+  "farm",
+  "column_break_status",
+  "status",
+  "last_result",
+  "orientation_section",
+  "entrance",
+  "a_side",
+  "column_break_orient",
+  "path_along",
+  "dimensions_section",
+  "bed_width",
+  "bed_length",
+  "bed_gap",
+  "column_break_dims",
+  "centre_path_width",
+  "side_margin",
+  "column_break_ends",
+  "entrance_space",
+  "end_space",
+  "partition_gap",
+  "partitions_section",
+  "use_partitions",
+  "zones_per_side",
+  "partitions",
+  "result_section",
+  "beds_generated",
+  "zones_generated",
+  "column_break_res",
+  "generated_on",
+  "spare_length"
+ ]
+}

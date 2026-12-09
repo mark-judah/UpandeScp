@@ -650,6 +650,44 @@ def _base_field_spec() -> dict:
 				),
 			},
 		],
+		# Greenhouse partitions (SCP Greenhouse Layout): what people call a bed side.
+		# The core Bed is named by a whole number through the greenhouse; these say
+		# which partition it is in, its number there (from 1 in each partition) and
+		# its side of the centre path. Written by geo.greenhouse_layout_api.
+		"Bed": [
+			{
+				"fieldname": "custom_partition",
+				"label": "Partition",
+				"fieldtype": "Data",
+				"insert_after": "bed_area",
+				"read_only": 1,
+				"in_standard_filter": 1,
+			},
+			{
+				"fieldname": "custom_partition_bed",
+				"label": "Bed in Partition",
+				"fieldtype": "Int",
+				"insert_after": "custom_partition",
+				"read_only": 1,
+			},
+			{
+				"fieldname": "custom_bed_side",
+				"label": "Side",
+				"fieldtype": "Select",
+				"options": "\nA\nB",
+				"insert_after": "custom_partition_bed",
+				"read_only": 1,
+			},
+			{
+				"fieldname": "custom_bed_label",
+				"label": "Bed Label",
+				"fieldtype": "Data",
+				"insert_after": "custom_bed_side",
+				"read_only": 1,
+				"in_list_view": 1,
+				"description": "What people call this bed side, e.g. Section 2 · 1A.",
+			},
+		],
 		"Warehouse": [
 			{
 				"fieldname": "custom_location",
@@ -859,6 +897,14 @@ def _repair_invalid_list_view_flags(doctype: str) -> int:
 	return len(rows)
 
 
+#: Shared doctypes where another app's leftover field can make every save of the
+#: doctype fail Frappe's whole-doctype check (mutara's Bed carries Crop
+#: Production's `custom_block`, a Link to a `Block` doctype that site does not
+#: have). Our own fields there are plain, so the check is skipped for them rather
+#: than leaving the partition fields uncreated.
+_TOLERANT_DOCTYPES = {"Bed"}
+
+
 def ensure_scp_custom_fields():
 	"""after_migrate: create/update every field above, then prune stale ones.
 
@@ -883,7 +929,9 @@ def ensure_scp_custom_fields():
 	for doctype, rows in spec.items():
 		try:
 			_repair_invalid_list_view_flags(doctype)
-			create_custom_fields({doctype: rows}, update=True)
+			create_custom_fields(
+				{doctype: rows}, update=True, ignore_validate=doctype in _TOLERANT_DOCTYPES
+			)
 			created[doctype] = rows
 		except Exception:
 			frappe.log_error(

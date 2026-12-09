@@ -30,7 +30,12 @@ from upande_scp.serverscripts.common.cache_utils import (
 # `unit_type` distinguishes a rose bed from an avocado row from a coffee band.
 # They all live in `tabBed`, so without it the phone cannot label a unit or tell
 # which scouting screen applies. See `field_unit_automation.py`.
-_BED_FIELDS = ["name", "bed", "greenhouse", "unit_type"]
+_BED_FIELDS = ["name", "bed", "greenhouse", "unit_type", "bed_length"]
+
+# Greenhouse partitions (SCP Greenhouse Layout): a bed side's section, its number
+# there and its side, so the phone can pick "Section 2 · 12A" and walk zones. The
+# columns exist only where upande_scp's custom fields were made; asked for only then.
+_PARTITION_FIELDS = ["custom_partition", "custom_partition_bed", "custom_bed_side"]
 
 # A block laid out in Hexas/Triads has nothing for the scout to pick: the entry is tied
 # to the nearest Triad from GPS on the server (create_scouting_entry). Its Hexas are
@@ -41,7 +46,7 @@ HEXA_UNIT = "Hexa"
 # Bumped whenever the payload's *shape* changes. The version digest is otherwise
 # derived purely from `modified` timestamps, so a phone holding a bundle from
 # before a new field existed would never learn it was missing one.
-_BUNDLE_SCHEMA = "v5-hexa-layout"
+_BUNDLE_SCHEMA = "v6-bed-partitions"
 # unit_type + unit: what the trap hangs on (a Triad, an Orchard Tree or a Bed).
 _TRAP_FIELDS = ["name", "farm", "greenhouse", "trap_number", "location", "type", "unit_type", "unit"]
 _WAREHOUSE_FIELDS = [
@@ -198,10 +203,12 @@ def _build_farm_bundle(farm: str) -> dict:
     hexa_blocks: set[str] = set()
 
     if station_names:
+        part_fields = [f for f in _PARTITION_FIELDS if frappe.db.has_column("Bed", f)]
+        zones_by_gh = _zones_per_side(station_names)
         beds = frappe.get_all(
             "Bed",
             filters={"greenhouse": ["in", station_names]},
-            fields=_BED_FIELDS,
+            fields=_BED_FIELDS + part_fields,
             limit_page_length=0,
             order_by="bed asc",
         )
@@ -215,6 +222,7 @@ def _build_farm_bundle(farm: str) -> dict:
                     "bed": b.bed,
                     # Defaults to Bed for the rose records that predate the field.
                     "unit_type": b.unit_type or "Bed",
+                    **_partition_of(b, zones_by_gh.get(b.greenhouse)),
                 }
             )
 
@@ -322,3 +330,32 @@ def _digest_part(rows) -> str:
     if not rows or not rows[0] or rows[0][0] is None:
         return "0"
     return str(rows[0][0])
+
+
+def _zones_per_side(station_names) -> dict:
+    """Zones per bed side from each greenhouse's SCP Greenhouse Layout, if any."""
+    if not station_names or not frappe.db.table_exists("SCP Greenhouse Layout"):
+        return {}
+    return {
+        r.greenhouse: int(r.zones_per_side or 0)
+        for r in frappe.get_all(
+            "SCP Greenhouse Layout",
+            filters={"greenhouse": ["in", station_names]},
+            fields=["greenhouse", "zones_per_side"],
+        )
+    }
+
+
+def _partition_of(b, zones_per_side) -> dict:
+    """The walk the phone needs for a partitioned bed side; nothing for others, so
+    the payload for every other farm is exactly what it was."""
+    out = {}
+    if b.get("bed_length"):
+        out["bed_length"] = float(b.bed_length)
+    if b.get("custom_partition") and b.get("custom_bed_side"):
+        out["partition"] = b.custom_partition
+        out["partition_bed"] = b.get("custom_partition_bed")
+        out["side"] = b.custom_bed_side
+        if zones_per_side:
+            out["zone_count"] = zones_per_side
+    return out

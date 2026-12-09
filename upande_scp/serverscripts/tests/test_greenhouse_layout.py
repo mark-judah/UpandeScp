@@ -145,6 +145,18 @@ class TestGreenhouseLayoutWrite(unittest.TestCase):
 		self.assertEqual(len(p["geojson"]["features"]), 10)
 		self.assertEqual(self._beds(), [])
 
+	def test_the_phone_bundle_carries_section_side_length_and_zone_count(self):
+		from upande_scp.serverscripts.mobile.get_farm_data_bundle import _build_farm_bundle
+		self._layout()
+		API.generate_layout(self.gh, now=1)
+		beds = _build_farm_bundle(FARM)["beds_by_warehouse"][self.gh]
+		seventh = next(b for b in beds if b["bed"] == 7)
+		self.assertEqual(
+			(seventh["partition"], seventh["partition_bed"], seventh["side"], seventh["zone_count"]),
+			("Section 2", 1, "A", 4),
+		)
+		self.assertAlmostEqual(seventh["bed_length"], 18, delta=0.01)
+
 	def test_large_layouts_go_to_the_background(self):
 		self._layout(beds=(30,), zones_per_side=30)
 		with mock.patch.object(API.frappe, "enqueue") as enq:

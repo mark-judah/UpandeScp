@@ -5,7 +5,7 @@
  * threshold gets a red pill. Shown in the block card on the
  * Application Floor Plan map and at the top of each planned block in the plan column.
  */
-import { formatPerHa, perHaLabel, type PerHaObservation } from "@/lib/cumulative-api";
+import { formatPerHa, type PerHaObservation } from "@/lib/cumulative-api";
 import { cn } from "@/lib/utils";
 
 /** Highest per hectare first; a block with no area (no per-ha figure) falls back to the count. */
@@ -29,6 +29,13 @@ export function PerHaRanking({
   if (!ranked.length) return <div className="text-muted-foreground">{empty}</div>;
   return (
     <ol className="flex flex-col gap-0.5" data-testid="per-ha-ranking">
+      <li className="flex items-center gap-2 px-1.5 text-[0.6rem] uppercase tracking-wide text-muted-foreground" aria-hidden>
+        {colorOf && <span className="w-2.5 shrink-0" />}
+        <span className="flex-1">That week</span>
+        <span>Seen</span>
+        <span className="w-14 text-right">Per ha</span>
+        <span className="w-16 text-right">Threshold</span>
+      </li>
       {ranked.map((f, i) => {
         const top = i === 0 && (f.per_ha ?? f.cumulative) > 0;
         const over = f.threshold_per_ha > 0 && f.per_ha != null && f.per_ha >= f.threshold_per_ha;
@@ -58,7 +65,7 @@ export function PerHaRanking({
             </span>
             <span
               className={cn(
-                "rounded-full px-1.5 py-0.5 text-[0.7rem] font-medium tabular-nums",
+                "w-14 rounded-full px-1.5 py-0.5 text-center text-[0.7rem] font-medium tabular-nums",
                 tone === "red" || tone === "over"
                   ? "bg-red-600 text-white"
                   : tone === "amber"
@@ -67,7 +74,16 @@ export function PerHaRanking({
               )}
               title={f.threshold_per_ha > 0 ? `Threshold ${formatPerHa(f.threshold_per_ha)} / ha${over ? ": at or over it" : ""}` : "No per-ha threshold set"}
             >
-              {perHaLabel(f.per_ha)}
+              {f.per_ha == null ? "—" : formatPerHa(f.per_ha)}
+            </span>
+            <span
+              className={cn(
+                "w-16 text-right tabular-nums text-[0.7rem]",
+                over ? "font-semibold text-red-700 dark:text-red-400" : "text-muted-foreground",
+              )}
+              data-testid="per-ha-threshold"
+            >
+              {f.threshold_per_ha > 0 ? `${over ? "over " : ""}${formatPerHa(f.threshold_per_ha)}` : "none set"}
             </span>
           </li>
         );

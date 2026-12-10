@@ -43,6 +43,15 @@ describe("PerHaRanking", () => {
     expect(rows[1]).toHaveAttribute("data-tone", "over");
   });
 
+  it("shows each row's threshold for the week beside its figure, and says when one is over", () => {
+    const none = { ...fig("Scale", 1, 2), threshold_per_ha: 0 };
+    render(<PerHaRanking figures={[fig("Thrips", 12.4, 24.8), fig("Mites", 2, 4), none]} />);
+    const cells = screen.getAllByTestId("per-ha-threshold").map((c) => c.textContent);
+    expect(cells[0]).toMatch(/^over 10/);
+    expect(cells[1]).toMatch(/^10/);
+    expect(cells[2]).toBe("none set");
+  });
+
   it("says so when nothing was scouted", () => {
     render(<PerHaRanking figures={[]} />);
     expect(screen.getByText("Nothing scouted on this block that week.")).toBeInTheDocument();

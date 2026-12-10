@@ -181,6 +181,23 @@ class TestBlockCrops(unittest.TestCase):
 		self.assertEqual(OF.get_block_crops([]), {})
 
 
+class TestUnplantedBlocks(unittest.TestCase):
+	def test_a_block_with_nothing_planted_grows_its_farms_crop(self):
+		blocks = [{"name": "WESA BLK 2 - KL", "custom_farm": "Lokitela"}, {"name": "P1-B1 - MUT", "custom_farm": "Mutara"}]
+		with mock.patch.object(OF, "_require_creator", return_value="u@x"), \
+		     mock.patch.object(OF, "_scope_blocks", return_value=blocks), \
+		     mock.patch.object(OF.planting, "crops_for_stations", return_value={"WESA BLK 2 - KL": None, "P1-B1 - MUT": "Potato"}), \
+		     mock.patch.object(OF.crop_catalog, "crop_for_farm", side_effect=lambda f: {"Lokitela": "Avocado", "Mutara": "Avocado"}.get(f)), \
+		     mock.patch.object(OF.frappe, "get_all", return_value=[]), \
+		     mock.patch.object(OF, "match_cost_center", return_value=None), \
+		     mock.patch.object(OF, "_ancestors", return_value={}), \
+		     mock.patch.object(OF, "build_groups", side_effect=lambda rows, wh: [{"blocks": rows}]):
+			out = OF.get_open_field_blocks("Avocado")
+		# the unplanted Lokitela block joins as Avocado; the pivot growing potatoes does not
+		self.assertEqual([b["name"] for g in out["groups"] for b in g["blocks"]], ["WESA BLK 2 - KL"])
+		self.assertEqual(out["groups"][0]["blocks"][0]["crop"], "Avocado")
+
+
 class TestDirectory(unittest.TestCase):
 	def setUp(self):
 		if not frappe.db.exists("Warehouse", "P1-B1 - MUT"):

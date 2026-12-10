@@ -75,9 +75,16 @@ vi.mock("maplibre-gl", () => {
   return { default: { Marker, MercatorCoordinate: { fromLngLat: () => ({ x: 0, y: 0, z: 0, meterInMercatorCoordinateUnits: () => 1 }) } } };
 });
 vi.mock("@/components/Map3D", () => ({
-  Map3D: ({ onReady }: { onReady: (m: any) => void }) => {
+  Map3D: ({ onReady, view3d, onView3dChange }: { onReady: (m: any) => void; view3d?: boolean; onView3dChange?: (v: boolean) => void }) => {
     useEffect(() => onReady(MAP), [onReady]);
-    return <div data-testid="map3d" />;
+    // The map's own round 2D / 3D button: driven by the page only when it passes onView3dChange.
+    return (
+      <div data-testid="map3d">
+        {onView3dChange && (
+          <button type="button" aria-label="Map 3D view" aria-pressed={!!view3d} onClick={() => onView3dChange(!view3d)} />
+        )}
+      </div>
+    );
   },
 }));
 vi.mock("../../maps/MapHeader", async (orig) => ({
@@ -372,7 +379,8 @@ describe("open-field Application Plan", () => {
     expect(within(card).getByTestId("week-window")).toHaveTextContent("Wk 43");
     const rows = within(card).getAllByTestId("per-ha-row");
     expect(rows[0]).toHaveTextContent("Thrips");
-    expect(rows[0]).toHaveTextContent("12.4 / ha");
+    expect(rows[0]).toHaveTextContent("12.4");
+    expect(within(rows[0]).getByTestId("per-ha-threshold")).toHaveTextContent(/over/);
     expect(rows[0]).toHaveAttribute("data-top", "1");
     expect(rows[1]).toHaveTextContent("Mites");
     expect(rows[1]).not.toHaveAttribute("data-top");
@@ -399,20 +407,23 @@ describe("open-field Application Plan", () => {
     expect(byBlock["P1-B2 - MUT"]).not.toMatch(/^rgba\(192,48,40/); // under: not red
   });
 
-  it("shows no 2D/3D switch while no trees are mapped", async () => {
+  it("has no 2D/3D buttons in the header, and leaves the map's own button to the map while no trees are mapped", async () => {
     await renderPage();
-    expect(screen.queryByRole("button", { name: "3D" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "2D" })).toBeNull();
+    const header = screen.getByTestId("page-header");
+    expect(within(header).queryByRole("button", { name: "3D" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "2D" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Map 3D view" })).toBeNull();
   });
 
-  it("with trees mapped, switches to 3D and back", async () => {
+  it("with trees mapped, the map's own 3D button raises the spheres and takes them away", async () => {
     vi.mocked(fetchOrchardTreeRows).mockResolvedValue({ names: ["T1"], coords: [36.0005, 0.0005] });
     await renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "3D" }));
-    expect(screen.getByRole("button", { name: "3D" })).toHaveAttribute("aria-pressed", "true");
+    const btn = await screen.findByRole("button", { name: "Map 3D view" });
+    await userEvent.click(btn);
+    expect(screen.getByRole("button", { name: "Map 3D view" })).toHaveAttribute("aria-pressed", "true");
     expect(MAP.easeTo).toHaveBeenCalledWith(expect.objectContaining({ pitch: 55 }));
     expect(MAP.layers.has("scouting-spheres")).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "2D" }));
+    await userEvent.click(screen.getByRole("button", { name: "Map 3D view" }));
     expect(MAP.layers.has("scouting-spheres")).toBe(false);
   });
 });

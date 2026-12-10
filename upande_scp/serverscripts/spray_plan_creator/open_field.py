@@ -26,7 +26,7 @@ import re
 import frappe
 from frappe.utils import add_days, flt, nowdate
 
-from ..common import planting
+from ..common import crop_catalog, planting
 from .drafts import _require_creator, create_draft_spray_plan
 from .scope import _resolve_user_scope
 from .validation import match_cost_center
@@ -185,7 +185,9 @@ def _scope_blocks(user: str) -> list:
 def get_open_field_blocks(crop: str | None = None) -> dict:
 	"""``{groups: [{kind, name, label, blocks: [{name, label, farm, crop, crop_label, area_ha,
 	cost_center}]}]}`` for the blocks the user may plan on. ``crop`` keeps only the blocks
-	currently growing it."""
+	currently growing it. A block with nothing planted on record grows its farm's crop, the
+	rule ``crop_catalog.crop_for_greenhouse`` and the maps already follow, so a farm that has
+	no crop cycles (Lokitela) still lists its blocks."""
 	user = _require_creator()
 	blocks = _scope_blocks(user)
 	names = [b["name"] for b in blocks]
@@ -205,7 +207,7 @@ def get_open_field_blocks(crop: str | None = None) -> dict:
 	}
 	rows = []
 	for b in blocks:
-		c = crops.get(b["name"])
+		c = crops.get(b["name"]) or crop_catalog.crop_for_farm(b.get("custom_farm"))
 		if crop and c != crop:
 			continue
 		rows.append({

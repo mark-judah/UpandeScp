@@ -39,7 +39,6 @@ import { LoadProgress, TextSkeleton, firstLoad } from "@/components/Loading";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { HEADER_PILL } from "@/components/header-controls";
 import { OpenFieldPlanner } from "@/components/spray-plan/OpenFieldPlanner";
 import { MAP_COLUMN_CLASS, PLAN_COLUMN_CLASS } from "@/lib/plan-layout";
 import { BlockFilterPill } from "@/components/spray-plan/BlockFilterPill";
@@ -272,7 +271,8 @@ export function ApplicationFloorPlan({ initialCrop }: { initialCrop: string }) {
     () => Object.fromEntries((round?.blocks ?? []).map((b) => [b.block, b.observations])),
     [round],
   );
-  // The 2D/3D switch means trees: it shows only when the farm has tree-level elements mapped.
+  // The map's own 3D button means trees: with tree-level elements mapped it raises the scouting
+  // spheres; without them it only tilts the map.
   const hasTrees = (treePoints?.names.length ?? 0) > 0;
   // Hexas and triangles: an index first (per block, how many), then the whole farm's lattice in
   // the background (useFieldLattice below), drawn instanced once zoomed in.
@@ -789,23 +789,6 @@ export function ApplicationFloorPlan({ initialCrop }: { initialCrop: string }) {
             <ObservationMultiPicker options={obsOptions} value={selectedKeys} onChange={onPick} />
           </>
         }
-        rightSlot={
-          hasTrees ? (
-            <div className={`${HEADER_PILL} gap-0 overflow-hidden !p-0`} role="group" aria-label="Map view">
-              {(["2D", "3D"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={(v === "3D") === view3d}
-                  onClick={() => setView3d(v === "3D")}
-                  className={`px-3 py-1 text-xs ${(v === "3D") === view3d ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          ) : null
-        }
       />
       <LoadProgress active={loading || loadingGeo} progress={loading ? progress : 100} />
       {error && !data && !loading && (
@@ -817,7 +800,11 @@ export function ApplicationFloorPlan({ initialCrop }: { initialCrop: string }) {
           className={MAP_COLUMN_CLASS}
           data-testid="plan-map"
         >
-          <Map3D onReady={onMapReady} initialPitch={0} />
+          <Map3D
+            onReady={onMapReady}
+            initialPitch={0}
+            {...(hasTrees ? { view3d, onView3dChange: setView3d } : {})}
+          />
 
           {emptyMsg && (
             <div role="status" className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-card px-4 py-2 text-xs font-medium text-muted-foreground shadow-[var(--sd-shadow-2)]">

@@ -249,14 +249,20 @@ def attach_scouting_photo():
                 f"<li><b>Greenhouse:</b> {esc(gh) or '—'}</li>"
                 f"<li><b>Scouting Entry:</b> {entry}</li>"
                 + (f"<li><b>Caption:</b> {esc(caption)}</li>" if caption else "")
-                + "</ul><p>Photo attached.</p>"
+                + "</ul>"
+                + (f"<img embed='{esc(file_url)}' alt='Photo' width='480' style='display:block;width:100%;"
+                   "max-width:480px;height:auto;border-radius:8px;border:1px solid #e6e1d6'>"
+                   if file_url else "<p>Photo attached.</p>")
             )
             company = company_of_warehouse(gh or block)
+
+            from upande_scp.serverscripts.notify.photos import inline_images_for
 
             def _send_now():
                 frappe.sendmail(
                     recipients=recipients, subject=subject, message=message,
-                    attachments=[{"fname": fname, "fcontent": content}],
+                    attachments=None if file_url else [{"fname": fname, "fcontent": content}],
+                    inline_images=inline_images_for(message) or None,
                     sender=report_sender(company),
                 )
 

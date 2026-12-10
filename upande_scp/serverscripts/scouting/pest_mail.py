@@ -60,25 +60,40 @@ def recipients_for(warehouse) -> list:
     return cumulative_per_ha.recipients_for_block(warehouse)
 
 
-def file_attachments(entry, urls) -> list:
-    """The stored pictures behind ``urls`` as sendmail attachments, newest last."""
+def embeddable_urls(entry, urls) -> list:
+    """The stored pictures behind ``urls`` that can sit inside an email body, newest last: a
+    File on this site under /files or /private/files (Frappe swaps ``<img embed=...>`` for
+    an inline image when the mail is built, so the photo shows in the message, not as an
+    attachment)."""
     out = []
-    for url in urls[:MAX_ATTACHMENTS]:
+    for url in urls or []:
+        if len(out) >= MAX_ATTACHMENTS:
+            break
+        if not url or not (url.startswith("/files/") or url.startswith("/private/files/")):
+            continue
         try:
-            name = frappe.db.get_value(
-                "File", {"file_url": url, "attached_to_doctype": "Scouting Entry", "attached_to_name": entry}
-            ) or frappe.db.get_value("File", {"file_url": url})
-            if not name:
-                continue
-            f = frappe.get_doc("File", name)
-            out.append({"fname": f.file_name or url.rsplit("/", 1)[-1], "fcontent": f.get_content()})
+            if frappe.db.exists("File", {"file_url": url}):
+                out.append(url)
         except Exception:
-            # An unreadable picture must not stop the email: the rest still go.
             continue
     return out
 
 
-def _card(title, rows, foot=None) -> str:
+def photo_strip(urls) -> str:
+    """The photos inline, two to a row, each one a link-free embedded image."""
+    if not urls:
+        return ""
+    cells = [
+        f"<td style='padding:4px;width:50%' valign='top'><img embed='{escape_html(u)}' alt='Scouting photo' "
+        f"width='250' style='display:block;width:100%;max-width:250px;height:auto;border-radius:8px;"
+        f"border:1px solid #e6e1d6'></td>"
+        for u in urls
+    ]
+    rows = "".join("<tr>" + "".join(cells[i:i + 2]) + "</tr>" for i in range(0, len(cells), 2))
+    return f"<table cellpadding='0' cellspacing='0' border='0' width='100%' style='margin-top:12px'>{rows}</table>"
+
+
+def _card(title, rows, foot=None, photos="") -> str:
     body = "".join(
         f"<tr><td style='padding:4px 14px 4px 0;color:#6b6b6b'>{escape_html(k)}</td>"
         f"<td style='padding:4px 0;color:#14110f'>{v}</td></tr>"
@@ -89,7 +104,7 @@ def _card(title, rows, foot=None) -> str:
         f"<div style='{FONT};max-width:560px;margin:0 auto;padding:20px;background:#faf8f3'>"
         f"<div style='background:#fff;border:1px solid #e6e1d6;border-radius:10px;padding:20px'>"
         f"<h2 style='margin:0 0 12px;font-size:17px;color:#14110f'>{escape_html(title)}</h2>"
-        f"<table style='border-collapse:collapse;font-size:14px'>{body}</table>{foot_html}"
+        f"<table style='border-collapse:collapse;font-size:14px'>{body}</table>{photos}{foot_html}"
         f"</div></div>"
     )
 
@@ -100,11 +115,14 @@ def _where(place) -> str:
 
 
 def _send(recipients, subject, message, attachments, place, reference=None):
+    from upande_scp.serverscripts.notify.photos import inline_images_for
+
     frappe.sendmail(
         recipients=recipients,
         subject=subject,
         message=message,
         attachments=attachments or None,
+        inline_images=inline_images_for(message) or None,
         reference_doctype=reference[0] if reference else None,
         reference_name=reference[1] if reference else None,
         sender=report_sender(company_of_warehouse(place.get("warehouse"))),
@@ -126,7 +144,7 @@ def _record(ntype, place, entry, title, ref, recipients, payload, send_instant) 
 # -- general observation photo -------------------------------------------------
 
 
-def observation_message(entry, place, subject, stage, count, caption, n_photos) -> str:
+def observation_message(entry, place, subject, stage, count, caption, n_photos, urls=None) -> str:
     rows = [
         ("Observation", escape_html(subject) + (f" ({escape_html(stage)})" if stage else "")),
         ("Count", escape_html(str(int(count) if float(count).is_integer() else count)) if count is not None else ""),
@@ -137,8 +155,8 @@ def observation_message(entry, place, subject, stage, count, caption, n_photos) 
         ("Note", escape_html(caption or "")),
     ]
     link = app_link(place.get("crop_scouted"), "gallery")
-    foot = f"{n_photos} photo{'s' if n_photos != 1 else ''} attached. <a href='{link}'>Open the gallery</a>"
-    return _card(f"{subject} photographed in {_where(place) or 'the field'}", rows, foot)
+    foot = f"<a href='{link}'>Open the gallery</a>"
+    return _card(f"{subject} photographed in {_where(place) or 'the field'}", rows, foot, photo_strip(urls or []))
 
 
 def _count_of(entry, subject, stage):
@@ -183,20 +201,20 @@ def notify_observation_photos(now=None) -> dict:
             # Photos that arrived after this group was read ride along too.
             urls = [p.image for p in photos]
             caption = next((p.caption for p in photos if p.caption), "")
-            attachments = file_attachments(entry, urls)
-            if not attachments:
+            images = embeddable_urls(entry, urls)
+            if not images:
                 _mark(names, "Skipped")
                 skipped += 1
                 continue
             count = _count_of(entry, subject, stage)
             label = subject + (f" ({stage})" if stage else "")
             title = f"{label} photographed: {place.get('warehouse') or entry}"
-            message = observation_message(entry, place, subject, stage, count, caption, len(attachments))
+            message = observation_message(entry, place, subject, stage, count, caption, len(images), images)
             result = _record(
                 "pest_photo", place, entry, title, ("Scouting Entry", entry), recipients,
                 {"subject": subject, "stage": stage, "count": count, "caption": caption,
-                 "photos": len(attachments), "scout": place.get("scouts_name") or ""},
-                lambda: _send(recipients, title, message, attachments, place, ("Scouting Entry", entry)),
+                 "photos": len(images), "images": images, "scout": place.get("scouts_name") or ""},
+                lambda: _send(recipients, title, message, None, place, ("Scouting Entry", entry)),
             )
             # "Sent" is the once-only flag: the notice is logged (and mailed now when Instant is on).
             _mark(names, "Sent")
@@ -236,14 +254,14 @@ def send_verification_request(doc, photo_urls) -> bool:
     ]
     link = app_link(place.get("crop_scouted"), "confirmations")
     foot = f"Is this in fact {escape_html(doc.pest)}? <a href='{link}'>Verify or reject</a>"
-    attachments = file_attachments(doc.scouting_entry, photo_urls)
+    images = embeddable_urls(doc.scouting_entry, photo_urls)
     title = f"Verify {label}: {place.get('warehouse') or doc.scouting_entry}"
-    card = _card(f"Please verify {label}", rows, foot)
+    card = _card(f"Please verify {label}", rows, foot, photo_strip(images))
     _record(
         "lab_confirmation", place, doc.scouting_entry, title, ("Pest Confirmation", doc.name), recipients,
         {"pest": doc.pest, "stage": doc.get("stage") or "", "scout": doc.get("scout_name") or "",
          "features_present": ticked, "lab_notes": doc.get("lab_notes") or "",
-         "scouting_entry": doc.scouting_entry},
-        lambda: _send(recipients, title, card, attachments, place, ("Pest Confirmation", doc.name)),
+         "scouting_entry": doc.scouting_entry, "images": images},
+        lambda: _send(recipients, title, card, None, place, ("Pest Confirmation", doc.name)),
     )
     return True

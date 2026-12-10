@@ -95,7 +95,7 @@ class TestPestMail(SenderCase):
         place = {"warehouse": "GH 1 - KR", "farm": "Farm A", "crop_scouted": "Rose"}
         with mock.patch.object(P, "place_of", return_value=place), \
              mock.patch.object(P, "recipients_for", return_value=["u@x.io"]), \
-             mock.patch.object(P, "file_attachments", return_value=[]), \
+             mock.patch.object(P, "embeddable_urls", return_value=[]), \
              mock.patch.object(P, "_send") as send, \
              mock.patch("upande_scp.serverscripts.notify.events.crop_of_entry", return_value="Rose"):
             self.assertTrue(P.send_verification_request(doc, []))

@@ -39,8 +39,8 @@ class PestConfirmationCase(unittest.TestCase):
         self._save = patch("frappe.utils.file_manager.save_file", side_effect=self._fake_save)
         self._save.start()
         self._mail_files = patch(
-            "upande_scp.serverscripts.scouting.pest_mail.file_attachments",
-            side_effect=lambda entry, urls: [{"fname": u.rsplit("/", 1)[-1], "fcontent": b"x"} for u in urls])
+            "upande_scp.serverscripts.scouting.pest_mail.embeddable_urls",
+            side_effect=lambda entry, urls: list(urls))
         self._mail_files.start()
         self._rcpt = patch(
             "upande_scp.serverscripts.scouting.pest_mail.recipients_for", return_value=["mgr@example.com"])
@@ -247,7 +247,9 @@ class TestConfirmationFlow(PestConfirmationCase):
         self.sendmail.assert_called_once()
         kw = self.sendmail.call_args.kwargs
         self.assertEqual(kw["recipients"], ["mgr@example.com"])
-        self.assertEqual(len(kw["attachments"]), 1)
+        # the photo sits in the message body, not as an attachment
+        self.assertIsNone(kw["attachments"])
+        self.assertEqual(kw["message"].count("<img embed="), 1)
         self.assertIn("Verify", kw["subject"])
         self.assertEqual(self.docstatus(self.res["name"]), 0)
 
@@ -336,7 +338,8 @@ class TestObservationPhotoEmail(PestConfirmationCase):
                          {(self.other, "Egg", "Pest", "Pending")})
         self.assertEqual(self.run_mail(), {"sent": 1, "skipped": 0})
         kw = self.sendmail.call_args.kwargs
-        self.assertEqual(len(kw["attachments"]), 2)
+        self.assertIsNone(kw["attachments"])
+        self.assertEqual(kw["message"].count("<img embed="), 2)
         self.assertEqual(kw["recipients"], ["mgr@example.com"])
         self.assertIn(self.other, kw["subject"])
         self.assertIn("eggs on the underside", kw["message"])

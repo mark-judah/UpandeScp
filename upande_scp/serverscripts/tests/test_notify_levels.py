@@ -275,7 +275,8 @@ class TestSummaries(SiteCase):
         figs = [{"block": "B1", "farm": "F", "observation": "Mites", "per_ha": 9, "threshold_per_ha": 10, "status": "near"}]
         self.ev("per_ha_alert", at(2026, 12, 9, 12, 0))
         self.ev("threshold_alert", at(2026, 12, 9, 13, 0))
-        with mock.patch.object(digest, "week_figures", return_value=figs):
+        with mock.patch.object(digest, "week_figures", return_value=figs), \
+                mock.patch.object(digest, "week_report", return_value=None):
             digest.send_level("weekly", at(2026, 12, 14, 7, 5), crops=[CROP])
         secs = self.renders[0]["sections"]
         self.assertEqual([(s["type"], bool(s["figures"])) for s in secs], [("per_ha_alert", True), ("threshold_alert", False)])

@@ -23,11 +23,13 @@ import frappe
 from upande_scp.serverscripts.notify import events, levels
 
 #: A figure at or above this share of its threshold (but under it) is "near".
-NEAR_FRACTION = 0.75
+from upande_scp.serverscripts.notify.email import NEAR_FRACTION  # one "near" cut-off for every summary
 FIGURE_TYPES = ("per_ha_alert", "threshold_alert")
 FIGURE_LEVELS = ("weekly", "monthly")
 #: Crops that logged an event inside this window are walked for defaults-only crops.
 CROP_LOOKBACK_DAYS = 62
+#: Rounds (ISO weeks) shown in the weekly trend, this one included.
+TREND_WEEKS = 6
 
 
 # ── pure ────────────────────────────────────────────────────────────────────
@@ -111,6 +113,65 @@ def week_figures(crop: str, week_day) -> list[dict]:
         return []
 
 
+def week_report(crop: str, week_day, farms=None, weeks: int = TREND_WEEKS) -> dict | None:
+    """The weekly scouting model ``notify.email`` draws: the crop's blocks grouped by
+    their parent warehouse (areas from Warehouse.custom_area_ha), and the last ``weeks``
+    rounds of per-ha figures, oldest first. ``farms`` limits it to those farms' blocks.
+    None for a crop that is not block-grown, or on any failure."""
+    try:
+        from upande_scp.serverscripts.common import crop_catalog, cumulative_rules as R
+        from upande_scp.serverscripts.notify import email as render_email
+        from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+        if not C.is_block_crop(crop):
+            return None
+        days = C.round_days(crop)
+        info = C.block_info(crop_catalog.greenhouses_for_crop(crop))
+        farms = set(farms or [])
+        blocks = sorted(b for b, v in info.items() if not farms or v["farm"] in farms)
+        if not blocks:
+            return None
+        parents = dict(frappe.get_all("Warehouse", filters={"name": ["in", blocks]},
+                                      fields=["name", "parent_warehouse"], as_list=True, limit_page_length=0))
+        grouped: dict = defaultdict(list)
+        for b in blocks:
+            grouped[parents.get(b) or ""].append({"name": b, "area_ha": info[b]["area_ha"]})
+        groups = [{"label": render_email.readable_label(p) or "Blocks", "blocks": bl}
+                  for p, bl in sorted(grouped.items(), key=lambda kv: kv[0].lower())]
+
+        history = []
+        for i in range(weeks - 1, -1, -1):
+            start, end = R.round_bounds(R.as_date(week_day) - timedelta(days=days * i), days)
+            figs = C.round_figures(crop, blocks, start, end)
+            history.append({
+                "label": f"Wk {start.isocalendar()[1]}" if days == 7 else f"{start:%-d %b}",
+                "start": start, "end": end,
+                "figures": [{"block": b, "observation": f["observation"], "per_ha": f["per_ha"],
+                             "threshold_per_ha": f["threshold_per_ha"]} for b, fl in figs.items() for f in fl],
+                "scouted": sorted(C._scouted_blocks(blocks, start, end)),
+            })
+        # A warehouse with no area that was never scouted in these weeks is not a block
+        # (a store, a cold room, a section header): leave it out of every table and count.
+        seen = {b for h in history for b in h["scouted"]}
+        for g in groups:
+            g["blocks"] = [b for b in g["blocks"] if b["area_ha"] or b["name"] in seen]
+        groups = [g for g in groups if g["blocks"]]
+        farm_names = sorted({info[b]["farm"] for b in blocks if info[b]["farm"]})
+        company = frappe.db.get_value("Farm", farm_names[0], "company") if farm_names else None
+        logo = frappe.db.get_value("Company", company, "company_logo") if company else None
+        cur = history[-1]
+        return {
+            "week": cur["start"].isocalendar()[1], "year": cur["start"].isocalendar()[0],
+            "start": cur["start"], "end": cur["end"],
+            "farm": farm_names[0] if len(farm_names) == 1 else "",
+            "logo": frappe.utils.get_url(logo) if logo else "",
+            "groups": groups, "weeks": history,
+        }
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), f"notification summary report: {crop}")
+        return None
+
+
 def _render(**kw):
     from upande_scp.serverscripts.notify import email as render_email
 
@@ -122,8 +183,11 @@ def _send(addr, crop, level, start, end, sections, farms, company_of_events) -> 
 
     subject, html = _render(crop=crop, level=level, window_start=start, window_end=end,
                             sections=sections, recipient=addr)
+    from upande_scp.serverscripts.notify.photos import inline_images_for
+
     frappe.sendmail(
         recipients=[addr], subject=subject, message=html,
+        inline_images=inline_images_for(html, width=360) or None,
         sender=sender_for_farms(farms) if farms else report_sender(company_of_events),
     )
     return True
@@ -192,24 +256,32 @@ def _send_crop(crop, level, claimed: dict, now) -> int:
     people = partition_by_recipient(by_type)
     ok = enabled_emails(people)
     figures = {}
+    week_day = (end - timedelta(days=1)).date()
     if level in FIGURE_LEVELS and any(t in by_type for t in FIGURE_TYPES):
-        figures = week_figures(crop, (end - timedelta(days=1)).date())
+        figures = week_figures(crop, week_day)
+    reports: dict = {}
     sent = 0
     for addr in sorted(people):
         if addr not in ok:
             continue
         sections, farms, company = [], set(), None
         used_figures = False
+        mine = {e["farm"] for evs in people[addr].values() for e in evs if e.get("farm")}
         for ntype in levels.TYPES:
             evs = people[addr].get(ntype)
             if not evs:
                 continue
             sec = {"type": ntype, "label": levels.TYPES[ntype], "events": [event_item(e) for e in evs], "figures": []}
-            if ntype in FIGURE_TYPES and figures and not used_figures:
-                sec["figures"], used_figures = figures, True
-            sections.append(sec)
             farms |= {e["farm"] for e in evs if e.get("farm")}
             company = company or next((e["company"] for e in evs if e.get("company")), None)
+            if ntype in FIGURE_TYPES and figures and not used_figures:
+                sec["figures"], used_figures = figures, True
+                key = frozenset(mine)
+                if key not in reports:
+                    reports[key] = week_report(crop, week_day, mine)
+                if reports[key]:
+                    sec["report"] = reports[key]
+            sections.append(sec)
         if not sections:
             continue
         try:

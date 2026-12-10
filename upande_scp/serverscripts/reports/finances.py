@@ -58,7 +58,9 @@ _SQL = """
 	       sed.stock_uom, sed.amount AS line_amount, sle.val AS ledger_value,
 	       sed.cost_center, i.item_group, i.item_name,
 	       wo.custom_greenhouse AS greenhouse,
-	       gh.custom_farm AS gh_farm, sw.custom_farm AS src_farm
+	       gh.custom_farm AS gh_farm, sw.custom_farm AS src_farm,
+	       se.owner AS issued_by, iu.full_name AS issued_by_name,
+	       sed.material_request, {requested_by} AS requested_by
 	FROM `tabStock Entry` se
 	JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
 	JOIN `tabItem` i ON i.name = sed.item_code
@@ -72,12 +74,26 @@ _SQL = """
 	LEFT JOIN `tabWork Order` wo ON wo.name = se.work_order
 	LEFT JOIN `tabWarehouse` gh ON gh.name = wo.custom_greenhouse
 	LEFT JOIN `tabWarehouse` sw ON sw.name = sed.s_warehouse
+	LEFT JOIN `tabUser` iu ON iu.name = se.owner
+	LEFT JOIN `tabMaterial Request` mr ON mr.name = sed.material_request
 	WHERE se.docstatus = 1
 	  AND se.purpose IN %(purposes)s
 	  AND se.posting_date BETWEEN %(f)s AND %(t)s
 	  AND i.item_group IN %(groups)s
 	ORDER BY se.posting_date, se.name, sed.idx
 """
+
+
+def _requested_by_sql() -> str:
+	"""Who raised the Material Request, where the site records it (a custom field); else NULL.
+	Not every site has the field, and naming a missing column fails the whole report."""
+	try:
+		for field in ("custom_employee_name", "custom_requested_by"):
+			if frappe.db.has_column("Material Request", field):
+				return f"mr.{field}"
+	except Exception:
+		pass
+	return "NULL"
 
 
 def _ensure_finance_role() -> None:
@@ -128,8 +144,14 @@ def _granularity(from_date, to_date) -> str:
 	return "week" if span <= 62 else "month"
 
 
-def _build(lines, *, classify, is_wip, facts, kinds, farm_scope=None, farm=None, granularity="month") -> dict:
+def _build(
+	lines, *, classify, is_wip, facts, kinds, farm_scope=None, farm=None, granularity="month", collect=None
+) -> dict:
 	"""Fold stock lines into the report. Pure apart from the injected lookups.
+
+	collect: when a dict, receives ``lines`` (every counted, valued line with its resolved
+	farm, greenhouse and whether it could be tied to a plan target: ``unaccounted``) and
+	``farms`` (every farm seen), for the chemicals matrix and the unaccounted transfers.
 
 	facts: {item_code: product dict for allocate_product_cost}; kinds: {target: pest|disease}."""
 	names: dict = {}
@@ -197,6 +219,17 @@ def _build(lines, *, classify, is_wip, facts, kinds, farm_scope=None, farm=None,
 		covered = alloc["shares"]
 		basis = alloc["basis"]
 		reason = REASON_NO_PLAN
+
+		if collect is not None:
+			collect.setdefault("farms", set()).add(f)
+			collect.setdefault("lines", []).append({
+				"stock_entry": r.get("stock_entry"), "posting_date": str(r.get("posting_date") or ""),
+				"s_warehouse": r.get("s_warehouse"), "item_code": code, "item_name": names[code],
+				"kind": kind, "uom": r.get("stock_uom"), "qty": flt(r.get("qty")), "amount": amount,
+				"greenhouse": greenhouse, "farm": f, "unaccounted": not covered,
+				"material_request": r.get("material_request"), "requested_by": r.get("requested_by"),
+				"issued_by": r.get("issued_by"), "issued_by_name": r.get("issued_by_name"),
+			})
 
 		place = per_place.setdefault((f, greenhouse or NO_PLAN), {"value": 0.0, "attributed": 0.0, "unattributed": 0.0})
 		period = per_period.setdefault(
@@ -363,15 +396,8 @@ def _build(lines, *, classify, is_wip, facts, kinds, farm_scope=None, farm=None,
 	}
 
 
-@frappe.whitelist()
-def chemical_cost_by_target(
-	from_date: str, to_date: str, farm: str | None = None, crop: str | None = None
-) -> dict:
-	"""Crop-protection spend for the period, allocated to pests and diseases.
-
-	``crop`` (the route crop) limits the farms to that crop's, intersected with
-	the farms the user may see."""
-	_ensure_finance_role()
+def _run(from_date, to_date, farm, crop, collect=None) -> dict:
+	"""Load the lines and fold them: the one path every finance view goes through."""
 	farm_scope = None
 	if crop:
 		canon = crop_catalog.resolve_crop(crop)
@@ -383,7 +409,7 @@ def chemical_cost_by_target(
 		# No configured groups: `IN ()` is a syntax error, and an unconfigured
 		# site genuinely has nothing to report.
 		lines = frappe.db.sql(
-			_SQL,
+			_SQL.format(requested_by=_requested_by_sql()),
 			{"f": from_date, "t": to_date, "groups": groups, "purposes": CONSUMPTION_PURPOSES},
 			as_dict=True,
 		)
@@ -399,4 +425,235 @@ def chemical_cost_by_target(
 		farm_scope=farm_scope,
 		farm=farm or None,
 		granularity=_granularity(from_date, to_date),
+		collect=collect,
 	)
+
+
+@frappe.whitelist()
+def chemical_cost_by_target(
+	from_date: str, to_date: str, farm: str | None = None, crop: str | None = None
+) -> dict:
+	"""Crop-protection spend for the period, allocated to pests and diseases.
+
+	``crop`` (the route crop) limits the farms to that crop's, intersected with
+	the farms the user may see."""
+	_ensure_finance_role()
+	return _run(from_date, to_date, farm, crop)
+
+
+# ---------------------------------------------------------------------------
+# Chemicals matrix: item x greenhouse
+# ---------------------------------------------------------------------------
+UNACCOUNTED_KEY = "__unaccounted__"
+#: Sentinel for "stock entries with no material request / no issuer" in the transfer list filters.
+NONE_KEY = "__none__"
+MAX_PAGE_SIZE = 200
+
+
+def _page_args(page, page_size, default_size=25) -> tuple:
+	page = max(1, int(page or 1))
+	size = int(page_size or default_size)
+	return page, max(1, min(size, MAX_PAGE_SIZE))
+
+
+def _matrix(lines, *, page=1, page_size=25, query=None) -> dict:
+	"""Item x greenhouse matrix over the counted lines of ``_build``.
+
+	Cost is each line's ledger value (the figure every Finance view uses), so the grand
+	total is the report's grand total. A line that cannot be pinned to a greenhouse (no
+	work order, or a plan with no pest/disease) lands in the Unaccounted column. Rows are
+	paged; column and grand totals cover every row, not just the page."""
+	page, size = _page_args(page, page_size)
+	cols: dict = {}
+	items: dict = {}
+	for ln in lines:
+		key = UNACCOUNTED_KEY if ln["unaccounted"] or not ln["greenhouse"] else ln["greenhouse"]
+		col = cols.setdefault(key, {
+			"key": key, "label": "Unaccounted" if key == UNACCOUNTED_KEY else key,
+			"farm": None if key == UNACCOUNTED_KEY else ln["farm"], "value": 0.0, "qty": 0.0,
+		})
+		it = items.setdefault(ln["item_code"], {
+			"item_code": ln["item_code"], "item_name": ln["item_name"], "kind": ln["kind"],
+			"uom": ln["uom"], "value": 0.0, "qty": 0.0, "cells": {},
+		})
+		cell = it["cells"].setdefault(key, {"value": 0.0, "qty": 0.0})
+		for target in (cell, it, col):
+			target["value"] += ln["amount"]
+			target["qty"] += ln["qty"]
+
+	ordered = sorted(
+		(c for k, c in cols.items() if k != UNACCOUNTED_KEY), key=lambda c: (c["farm"] or "", c["label"])
+	)
+	if UNACCOUNTED_KEY in cols:
+		ordered.append(cols[UNACCOUNTED_KEY])
+
+	rows = sorted(items.values(), key=lambda i: (-i["value"], i["item_name"]))
+	q = (query or "").strip().lower()
+	if q:
+		rows = [i for i in rows if q in i["item_name"].lower() or q in i["item_code"].lower()]
+	total_rows = len(rows)
+	# Totals cover the search too, so the footer always adds up what is listed.
+	grand = sum(i["value"] for i in rows)
+	col_totals = {c["key"]: 0.0 for c in ordered}
+	col_qty = {c["key"]: 0.0 for c in ordered}
+	for i in rows:
+		for k, c in i["cells"].items():
+			col_totals[k] += c["value"]
+			col_qty[k] += c["qty"]
+
+	def _r(c):
+		return {"value": round(c["value"], 2), "qty": round(c["qty"], 3)}
+
+	page_rows = rows[(page - 1) * size : page * size]
+	return {
+		"columns": [
+			{**{k: c[k] for k in ("key", "label", "farm")},
+			 "value": round(col_totals[c["key"]], 2), "qty": round(col_qty[c["key"]], 3)}
+			for c in ordered
+		],
+		"rows": [
+			{"item_code": i["item_code"], "item_name": i["item_name"], "kind": i["kind"], "uom": i["uom"],
+			 **_r(i), "cells": {k: _r(c) for k, c in i["cells"].items()}}
+			for i in page_rows
+		],
+		"grand_total": round(grand, 2),
+		"unaccounted_total": round(col_totals.get(UNACCOUNTED_KEY, 0.0), 2),
+		"total_rows": total_rows,
+		"page": page,
+		"page_size": size,
+	}
+
+
+@frappe.whitelist()
+def chemical_matrix(
+	from_date: str,
+	to_date: str,
+	farm: str | None = None,
+	crop: str | None = None,
+	page: int = 1,
+	page_size: int = 25,
+	query: str | None = None,
+) -> dict:
+	"""Chemicals and foliars by greenhouse: how much was spent, where, and what is unaccounted."""
+	_ensure_finance_role()
+	collect: dict = {}
+	report = _run(from_date, to_date, farm, crop, collect)
+	# The farm picker keeps every farm even while one is chosen.
+	if farm:
+		everything: dict = {}
+		_run(from_date, to_date, None, crop, everything)
+		farms = everything.get("farms", set())
+	else:
+		farms = collect.get("farms", set())
+	out = _matrix(collect.get("lines", []), page=page, page_size=page_size, query=query)
+	out.update({
+		"currency": report["currency"],
+		"farm_options": sorted(farms),
+		"report_grand_total": report["grand_total"],
+	})
+	return out
+
+
+# ---------------------------------------------------------------------------
+# Unaccounted transfers (stock-entry level) and the stock entry modal
+# ---------------------------------------------------------------------------
+def _transfer_rows(lines, *, material_request=None, issued_by=None) -> list:
+	"""The unaccounted lines folded to one row per stock entry, newest first."""
+	acc: dict = {}
+	for ln in lines:
+		if not (ln["unaccounted"] or not ln["greenhouse"]):
+			continue
+		mr, who = ln["material_request"], ln["issued_by"]
+		if material_request is not None and (mr or NONE_KEY) != material_request:
+			continue
+		if issued_by is not None and (who or NONE_KEY) != issued_by:
+			continue
+		a = acc.setdefault(ln["stock_entry"], {
+			"stock_entry": ln["stock_entry"], "posting_date": ln["posting_date"],
+			"from_warehouse": ln["s_warehouse"], "farm": ln["farm"],
+			"material_request": mr, "issued_by": who, "issued_by_name": ln["issued_by_name"],
+			"value": 0.0, "items": 0,
+		})
+		a["value"] += ln["amount"]
+		a["items"] += 1
+	return sorted(
+		({**a, "value": round(a["value"], 2)} for a in acc.values()),
+		key=lambda a: (a["posting_date"], a["stock_entry"]),
+		reverse=True,
+	)
+
+
+@frappe.whitelist()
+def unattributed_transfers(
+	from_date: str,
+	to_date: str,
+	farm: str | None = None,
+	crop: str | None = None,
+	material_request: str | None = None,
+	issued_by: str | None = None,
+	page: int = 1,
+	page_size: int = 25,
+) -> dict:
+	"""The unaccounted stock entries, one row each, paged on the server.
+
+	``material_request`` / ``issued_by`` narrow the list; ``"__none__"`` means "none recorded"."""
+	_ensure_finance_role()
+	page, size = _page_args(page, page_size)
+	collect: dict = {}
+	_run(from_date, to_date, farm, crop, collect)
+	rows = _transfer_rows(
+		collect.get("lines", []), material_request=material_request or None, issued_by=issued_by or None
+	)
+	return {
+		"rows": rows[(page - 1) * size : page * size],
+		"total": len(rows),
+		"total_value": round(sum(r["value"] for r in rows), 2),
+		"page": page,
+		"page_size": size,
+	}
+
+
+@frappe.whitelist()
+def stock_entry_detail(name: str) -> dict:
+	"""What a stock entry moved out, and when: for the unaccounted view's modal."""
+	_ensure_finance_role()
+	if not name or not frappe.db.exists("Stock Entry", {"name": name, "docstatus": 1}):
+		frappe.throw("Stock Entry not found.", frappe.DoesNotExistError)
+	se = frappe.db.get_value(
+		"Stock Entry",
+		name,
+		["name", "posting_date", "posting_time", "creation", "owner", "stock_entry_type", "purpose",
+		 "from_warehouse", "to_warehouse", "work_order", "remarks", "total_amount"],
+		as_dict=True,
+	)
+	items = frappe.get_all(
+		"Stock Entry Detail",
+		filters={"parent": name, "parenttype": "Stock Entry"},
+		fields=["item_code", "item_name", "qty", "uom", "transfer_qty", "stock_uom", "basic_rate",
+			"valuation_rate", "amount", "s_warehouse", "t_warehouse", "material_request"],
+		order_by="idx",
+	)
+	mrs = sorted({i["material_request"] for i in items if i.get("material_request")})
+	owner_name = frappe.db.get_value("User", se.owner, "full_name") or se.owner
+	return {
+		"name": se.name,
+		"posting_date": str(se.posting_date or ""),
+		"posting_time": str(se.posting_time or ""),
+		"created": str(se.creation or ""),
+		"stock_entry_type": se.stock_entry_type,
+		"purpose": se.purpose,
+		"from_warehouse": se.from_warehouse,
+		"to_warehouse": se.to_warehouse,
+		"work_order": se.work_order,
+		"remarks": se.remarks,
+		"made_by": se.owner,
+		"made_by_name": owner_name,
+		"material_requests": mrs,
+		"currency": frappe.db.get_default("currency") or "KES",
+		"total": round(sum(flt(i["amount"]) for i in items), 2),
+		"items": [{
+			"item_code": i["item_code"], "item_name": i["item_name"], "qty": flt(i["qty"]), "uom": i["uom"],
+			"rate": flt(i["valuation_rate"] or i["basic_rate"]), "amount": flt(i["amount"]),
+			"from_warehouse": i["s_warehouse"], "to_warehouse": i["t_warehouse"],
+		} for i in items],
+	}

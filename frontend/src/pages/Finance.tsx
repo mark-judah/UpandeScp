@@ -47,6 +47,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChemicalsMatrix } from "@/components/finance/ChemicalsMatrix";
 import { bootstrap } from "@/lib/frappe";
 import { ymd } from "@/lib/utils";
 import { formatAmount } from "@/lib/number-format";
@@ -554,7 +556,12 @@ function PathSection({
   );
 }
 
-export function Finance({ initialCrop: _initialCrop }: { initialCrop?: string } = {}) {
+/** "target": spend by pest and disease through the two paths. "chemicals": product x
+ *  greenhouse matrix with an Unaccounted column and the transfers behind it. */
+type FinanceView = "target" | "chemicals";
+
+export function Finance({ initialCrop }: { initialCrop?: string } = {}) {
+  const [view, setView] = useState<FinanceView>("target");
   const [from, setFrom] = useState<string>(monthStart);
   const [to, setTo] = useState<string>(() => ymd(new Date()));
   const [pathLabel, setPathLabel] = useState("Both");
@@ -640,13 +647,29 @@ export function Finance({ initialCrop: _initialCrop }: { initialCrop?: string } 
     <TooltipProvider delayDuration={150}>
       <div className="flex min-h-svh w-full min-w-0 flex-col">
         <PageHeader
-          eyebrow={<>Crop-protection spend, stock-ledger actuals, by pest and disease</>}
+          eyebrow={
+            view === "chemicals" ? (
+              <>Chemical and foliar spend by product and greenhouse, and what is unaccounted</>
+            ) : (
+              <>Crop-protection spend, stock-ledger actuals, by pest and disease</>
+            )
+          }
           title={<>Finances</>}
+          switcher={
+            <Tabs value={view} onValueChange={(v) => setView(v as FinanceView)}>
+              <TabsList>
+                <TabsTrigger value="target">By pest</TabsTrigger>
+                <TabsTrigger value="chemicals">Chemicals</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          }
         />
         {/* Filters stay pinned while the report scrolls beneath. */}
         <div className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b bg-background/95 px-4 py-2 backdrop-blur md:px-6">
           <DatePicker value={from} onChange={setFrom} />
           <DatePicker value={to} onChange={setTo} />
+          {view === "target" && (
+            <>
           <FilterSelect label="Path" value={pathLabel} onChange={(v) => setPathLabel(v || "Both")} options={Object.keys(PATH_OPTIONS)} />
           <MultiFilterSelect label="Pests" values={pests} onChange={setPests} options={pestOptions} allLabel="All pests" />
           <FilterSelect
@@ -666,8 +689,15 @@ export function Finance({ initialCrop: _initialCrop }: { initialCrop?: string } 
               Export Excel
             </a>
           </Button>
+            </>
+          )}
         </div>
 
+        {view === "chemicals" ? (
+          <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:px-6 md:py-6">
+            <ChemicalsMatrix from={from} to={to} crop={initialCrop} />
+          </div>
+        ) : (
         <div className="flex min-w-0 flex-1 flex-col gap-8 px-4 py-4 md:px-6 md:py-6">
           <LoadProgress active={loading} label="Reading the stock ledger" />
 
@@ -831,6 +861,7 @@ export function Finance({ initialCrop: _initialCrop }: { initialCrop?: string } 
         </Dialog>
 
         </div>
+        )}
       </div>
     </TooltipProvider>
   );

@@ -99,6 +99,55 @@ class TestAllocation(unittest.TestCase):
         self.assertEqual([p["period"] for p in r["by_period"]], ["2026-08-31", "2026-09-07"])
 
 
+class TestMatrix(unittest.TestCase):
+    """The chemicals matrix and unaccounted transfers fold the lines `_build` collects."""
+
+    def collected(self, lines, facts=None):
+        out: dict = {}
+        r = build(lines, facts, collect=out)
+        return r, out["lines"]
+
+    def lines(self):
+        a = line("a", 100, gh="GH1", targets="Mites")
+        b = line("b", 40, gh="GH2", targets="Mites")
+        c = line("a", 70, wo=None, gh=None, purpose="Material Issue", targets=None)
+        c["stock_entry"], c["material_request"], c["issued_by"] = "STE-9", "MR-1", "k@x"
+        return [a, b, c]
+
+    def test_columns_per_greenhouse_and_unaccounted_last(self):
+        r, ls = self.collected(self.lines())
+        m = finances._matrix(ls)
+        self.assertEqual([c["key"] for c in m["columns"]], ["GH1", "GH2", finances.UNACCOUNTED_KEY])
+        self.assertEqual(m["unaccounted_total"], 70.0)
+
+    def test_grand_total_is_the_report_total(self):
+        r, ls = self.collected(self.lines())
+        m = finances._matrix(ls)
+        self.assertAlmostEqual(m["grand_total"], r["grand_total"], places=2)
+        self.assertAlmostEqual(sum(c["value"] for c in m["columns"]), m["grand_total"], places=2)
+
+    def test_paging_keeps_totals_over_every_row(self):
+        r, ls = self.collected(self.lines())
+        m = finances._matrix(ls, page=1, page_size=1)
+        self.assertEqual(len(m["rows"]), 1)
+        self.assertEqual(m["total_rows"], 2)
+        self.assertAlmostEqual(m["grand_total"], 210.0, places=2)
+
+    def test_search_narrows_rows_and_totals(self):
+        r, ls = self.collected(self.lines())
+        m = finances._matrix(ls, query="b")
+        self.assertEqual([x["item_code"] for x in m["rows"]], ["b"])
+        self.assertAlmostEqual(m["grand_total"], 40.0, places=2)
+
+    def test_transfers_are_the_unaccounted_entries_only(self):
+        r, ls = self.collected(self.lines())
+        rows = finances._transfer_rows(ls)
+        self.assertEqual([x["stock_entry"] for x in rows], ["STE-9"])
+        self.assertEqual(rows[0]["value"], 70.0)
+        self.assertEqual(finances._transfer_rows(ls, material_request="MR-2"), [])
+        self.assertEqual(len(finances._transfer_rows(ls, issued_by="k@x")), 1)
+
+
 class TestLive(unittest.TestCase):
     def test_site_totals_reconcile(self):
         frappe.set_user("Administrator")

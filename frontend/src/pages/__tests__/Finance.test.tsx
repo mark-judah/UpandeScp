@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { PathBlock, PestAttributionReport } from "@/lib/finance-api";
 
@@ -87,6 +87,11 @@ vi.mock("@/lib/finance-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/finance-api")>()),
   fetchPestAttribution: vi.fn(async () => REPORT),
   fetchSuggestedRegistrations: vi.fn(async () => []),
+  fetchChemicalMatrix: vi.fn(async () => ({
+    currency: "KES", grand_total: 0, report_grand_total: 0, unaccounted_total: 0, total_rows: 0,
+    page: 1, page_size: 25, farm_options: [], columns: [], rows: [],
+  })),
+  fetchUnaccountedTransfers: vi.fn(async () => ({ rows: [], total: 0, total_value: 0, page: 1, page_size: 20 })),
 }));
 
 vi.mock("@/components/ui/sidebar", () => ({
@@ -171,6 +176,19 @@ describe("Finance page", () => {
     expect(link.href).toContain("export_pest_attribution");
     expect(link.href).toContain("path=both");
     expect(api.fetchPestAttribution).toHaveBeenCalled();
+  });
+});
+
+describe("Finance chemicals tab", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("switches to the product x greenhouse matrix and hides the pest filters", async () => {
+    render(<Finance initialCrop="Rose" />);
+    await waitFor(() => expect(screen.getAllByText("Spidermites").length).toBeGreaterThan(0));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Chemicals" }), { button: 0 });
+    await screen.findByRole("table", { name: "Chemicals matrix" });
+    expect(screen.queryByLabelText("Pests")).toBeNull();
+    expect((api.fetchChemicalMatrix as ReturnType<typeof vi.fn>).mock.calls[0][2]).toMatchObject({ crop: "Rose" });
   });
 });
 

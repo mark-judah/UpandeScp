@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { expandSummary, summaryData, type UnitSummary } from "@/lib/scouting-summary";
-import { deriveScoutColors, deriveScoutRoster } from "@/pages/avocado/derive-scouts";
+import { deriveScoutColors, deriveScoutRoster } from "@/pages/open-field/derive-scouts";
 
 const summary: UnitSummary = {
   aggregated: true,

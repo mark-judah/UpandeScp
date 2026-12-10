@@ -102,7 +102,7 @@ describe("field layers", () => {
 });
 
 import { FADE_DZ, HEXA_LINE_OPACITY, UNSCOUTED_TRI, setFieldTriZoom, visitedUnits } from "../field-layers";
-import { UNSCOUTED_TONE } from "../../avocado/pest-colour";
+import { UNSCOUTED_TONE } from "../../open-field/pest-colour";
 
 describe("visitedUnits", () => {
   const e = (o: Partial<ScoutingEntry>) => ({ name: "x", block: "B1", ...o }) as ScoutingEntry;

@@ -30,3 +30,23 @@ describe("blockWeekly", () => {
     expect(blockWeekly(round, [{ kind: "disease", name: "Rust" }]).size).toBe(0);
   });
 });
+
+describe("blockWeekly: a block scouted clean of a pest that has a line", () => {
+  const round = {
+    blocks: [
+      { block: "B1", farm: "F", area_ha: 2, scouted: true, observations: [obs("Thrips", 12, 10)] },
+      { block: "B2", farm: "F", area_ha: 2, scouted: true, observations: [] },
+      { block: "B3", farm: "F", area_ha: 2, scouted: false, observations: [] },
+    ],
+    thresholds: [{ kind: "pest" as const, observation: "Thrips", threshold_per_ha: 10 }],
+  };
+  it("is judged below the line, not left unjudged; an unscouted block stays out", () => {
+    const m = blockWeekly(round, [{ kind: "pest", name: "Thrips" }]);
+    expect(m.get("B1")?.cls).toBe(2);
+    expect(m.get("B2")).toMatchObject({ cls: 0, perHa: 0, threshold: 10 });
+    expect(m.has("B3")).toBe(false);
+  });
+  it("ignores lines of observations that are not selected", () => {
+    expect(blockWeekly(round, [{ kind: "pest", name: "Mites" }]).has("B2")).toBe(false);
+  });
+});

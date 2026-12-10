@@ -274,7 +274,7 @@ const DEM = { z: 15, x0: 0, y0: 0, w: 1, h: 1, data: new Float32Array([1900]) };
 const loadFarmDem = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/farm-dem", async (orig) => ({ ...(await orig<any>()), loadFarmDem, sampleDem: () => 1900 }));
 
-import { AvocadoTreeMap } from "../AvocadoTreeMap";
+import { OpenFieldTreeMap } from "../OpenFieldTreeMap";
 
 const VIEW = {
   title: "Scouting Map",
@@ -291,7 +291,7 @@ const VIEW = {
 };
 
 async function renderMap() {
-  render(<AvocadoTreeMap view={VIEW as never} crop="Coffee" />);
+  render(<OpenFieldTreeMap view={VIEW as never} crop="Coffee" />);
   await waitFor(() => expect(pins.data.length).toBeGreaterThan(0));
 }
 
@@ -361,7 +361,7 @@ describe("hexa 3D on the block scouting map", () => {
         spreadM: 5,
       },
     };
-    render(<AvocadoTreeMap view={view as never} crop="Coffee" />);
+    render(<OpenFieldTreeMap view={view as never} crop="Coffee" />);
     await waitFor(() => expect(tri3.data.length).toBeGreaterThan(0));
     expect(tri3.exact.at(-1)).toBe(true);
     const area = tri3.data.at(-1)!;

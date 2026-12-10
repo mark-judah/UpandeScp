@@ -1,8 +1,8 @@
 /**
  * The right-hand planning panel of the open-field spray plan: one section per
  * selected block, each planned separately — Preventive or Curative, then the team,
- * then the tank mix (BOM) — with the block's own scouted findings and suggested
- * chemicals. A jump dropdown lists every selected block. When more than
+ * then the tank mix (BOM) — with the block's own scouted findings (given a week: its
+ * pests per hectare that week, ranked, the highest in red) and suggested chemicals. A jump dropdown lists every selected block. When more than
  * COLLAPSE_ABOVE blocks are selected the sections collapse to a header (a dropdown
  * per block) and one is open at a time, so the planner works down the list.
  *
@@ -22,12 +22,20 @@ import { SprayPlanForm } from "@/components/spray-plan/plan-form/SprayPlanForm";
 import { useSprayPlanForm } from "@/components/spray-plan/plan-form/useSprayPlanForm";
 import type { CreatorBootstrap } from "@/lib/spray-plan-creator-api";
 import type { BlockFindings } from "@/lib/open-field-api";
+import type { PerHaObservation } from "@/lib/cumulative-api";
+import { PerHaRanking } from "@/components/spray-plan/PerHaRanking";
 import {
   effectiveArea, planProblems, reservedElsewhere, shouldCollapse,
   type BlockPlan, type OpenFieldBlock,
 } from "@/lib/open-field";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/Confirm";
+
+/** The week a page shows, with each block's cumulative figures per hectare for it. */
+export interface PlanWeek {
+  label: string;
+  figures: Record<string, PerHaObservation[]>;
+}
 
 interface PanelProps {
   blocks: OpenFieldBlock[];
@@ -39,6 +47,8 @@ interface PanelProps {
    *  crop uses its own crop's entry, null while that is loading, never the route crop's */
   bootByCrop?: Record<string, CreatorBootstrap | null>;
   findings: Record<string, BlockFindings>;
+  /** the week on the page's map: each block opens on its pests per hectare that week */
+  week?: PlanWeek;
   /** the default Scheduled Application of a block's plan (each block may change its own) */
   when: string;
   /** a tank mix was made from a block's form: refresh the planning data */
@@ -52,7 +62,7 @@ interface PanelProps {
 }
 
 export function BlockPlanPanel({
-  blocks, plans, onPlanChange, boot, bootByCrop, findings, when, onTankMixCreated, onJump, onRemove, showErrors,
+  blocks, plans, onPlanChange, boot, bootByCrop, findings, week, when, onTankMixCreated, onJump, onRemove, showErrors,
 }: PanelProps) {
   const confirm = useConfirm();
   // The block just jumped to wears a ring for a moment so the eye finds it.
@@ -188,6 +198,7 @@ export function BlockPlanPanel({
                 onChange={(p) => onPlanChange(b.name, p)}
                 boot={bootByCrop && b.crop ? bootByCrop[b.crop] ?? null : boot}
                 findings={findings[b.name]}
+                week={week && { label: week.label, figures: week.figures[b.name] ?? [] }}
                 when={when}
                 reserved={elsewhere[b.name]}
                 onTankMixCreated={onTankMixCreated}
@@ -242,13 +253,14 @@ function JumpDropdown({
 }
 
 function BlockSection({
-  block, plan, onChange, boot, findings, when, reserved, onTankMixCreated, onNext, showErrors,
+  block, plan, onChange, boot, findings, week, when, reserved, onTankMixCreated, onNext, showErrors,
 }: {
   block: OpenFieldBlock;
   plan: BlockPlan;
   onChange: (p: BlockPlan) => void;
   boot: CreatorBootstrap | null;
   findings?: BlockFindings;
+  week?: { label: string; figures: PerHaObservation[] };
   when: string;
   reserved?: Record<string, number>;
   onTankMixCreated?: (bom: string) => Promise<void> | void;
@@ -322,20 +334,27 @@ function BlockSection({
         showErrors={showErrors}
         placeNote={block.cost_center ? `cost centre ${block.cost_center}` : "cost centre derived on save"}
         topSlot={
-          <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs">
-            <div className="mb-1 text-[0.65rem] uppercase tracking-wide text-muted-foreground">Scouted here, last 30 days</div>
-            {findings && (findings.pests.length || findings.diseases.length) ? (
-              <div className="flex flex-wrap gap-1.5">
-                {[...findings.pests, ...findings.diseases].map((f) => (
-                  <span key={f.name} className="rounded-full bg-background px-2 py-0.5">
-                    {f.name} <span className="tabular-nums text-muted-foreground">{f.count}</span>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span className="text-muted-foreground">Nothing scouted on this block lately.</span>
-            )}
-          </div>
+          week ? (
+            <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs" data-testid="plan-week-ranking">
+              <div className="mb-1 text-[0.65rem] uppercase tracking-wide text-muted-foreground">{week.label}: count per hectare</div>
+              <PerHaRanking figures={week.figures} />
+            </div>
+          ) : (
+            <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs">
+              <div className="mb-1 text-[0.65rem] uppercase tracking-wide text-muted-foreground">Scouted here, last 30 days</div>
+              {findings && (findings.pests.length || findings.diseases.length) ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {[...findings.pests, ...findings.diseases].map((f) => (
+                    <span key={f.name} className="rounded-full bg-background px-2 py-0.5">
+                      {f.name} <span className="tabular-nums text-muted-foreground">{f.count}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-muted-foreground">Nothing scouted on this block lately.</span>
+              )}
+            </div>
+          )
         }
         targetsSlot={
           plan.classification ? (

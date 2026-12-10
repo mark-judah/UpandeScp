@@ -4,6 +4,7 @@ import {
   bucketByWeek,
   entriesAt,
   isoWeekMonday,
+  lastFinishedWeek,
   nearestEnabled,
   nextEnabled,
   place,
@@ -84,5 +85,26 @@ describe("stepping", () => {
   it("counts the selectable weeks and the place among them", () => {
     expect(place(s("oxoo"), 2)).toEqual({ n: 3, at: 2 });
     expect(place(s("oxoo"), null)).toEqual({ n: 3, at: 0 });
+  });
+});
+
+describe("the week a timeline opens on", () => {
+  const weeks = ["2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07"];
+  const steps = (off: string[] = []) => weeks.map((w) => ({ key: w, label: w, disabled: off.includes(w) }));
+
+  it("is last week, not the week still running", () => {
+    expect(lastFinishedWeek(steps(), weeks, "2026-12-10")).toBe(2);
+  });
+
+  it("falls back to the latest scouted week before it", () => {
+    expect(lastFinishedWeek(steps(["2026-11-30"]), weeks, "2026-12-10")).toBe(1);
+  });
+
+  it("is the range's last scouted week when the range ended earlier", () => {
+    expect(lastFinishedWeek(steps(["2026-12-07"]), weeks, "2027-03-01")).toBe(2);
+  });
+
+  it("is null when nothing was scouted", () => {
+    expect(lastFinishedWeek(steps(weeks), weeks, "2026-12-10")).toBeNull();
   });
 });

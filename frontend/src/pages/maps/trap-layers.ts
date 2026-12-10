@@ -7,7 +7,7 @@
 import maplibregl from "maplibre-gl";
 import { prefersReducedMotion, trapMarkerColors, trapMarkerHtml, trapPulse } from "@/lib/trap-pulse";
 import type { TrapUnitLayers } from "@/lib/trap-units";
-import type { MarkerPoint } from "../avocado/tree-map-types";
+import type { MarkerPoint } from "../open-field/tree-map-types";
 
 export const TRAP_UNIT_LAYERS = ["trap-unit-line", "trap-unit-ring", "trap-unit-label"] as const;
 

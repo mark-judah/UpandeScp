@@ -125,12 +125,12 @@ function SpotPulse({
   );
 }
 
-const avocadoCrop = (crop?: string) => isBlockGrown(cropSlug(crop || ""));
+const blockGrownCrop = (crop?: string) => isBlockGrown(cropSlug(crop || ""));
 
 /** Block-grown findings (avocado, pivot vegetables) are placed by block + tree; roses by greenhouse + bed. */
 export function FindingLocationMap(props: { photo: FeedPhoto; crop?: string; size?: "mini" | "large" }) {
   const p = props.photo;
-  return avocadoCrop(props.crop) || (!(p.greenhouse || p.house) && p.block) ? (
+  return blockGrownCrop(props.crop) || (!(p.greenhouse || p.house) && p.block) ? (
     <BlockLocationMap {...props} />
   ) : (
     <HouseLocationMap {...props} />

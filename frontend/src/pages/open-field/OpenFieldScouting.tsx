@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { AvocadoTreeMap } from "./AvocadoTreeMap";
-import type { AvocadoView } from "./tree-map-types";
+import { OpenFieldTreeMap } from "./OpenFieldTreeMap";
+import type { TreeMapView } from "./tree-map-types";
 import { deriveScoutColors, deriveScoutRoster } from "./derive-scouts";
 import { fetchScoutLookup } from "@/lib/scouting-api";
 import { RowsSkeleton } from "@/components/Loading";
 
-export function AvocadoScouting({ crop }: { crop?: string } = {}) {
+export function OpenFieldScouting({ crop }: { crop: string }) {
   const [scoutNames, setScoutNames] = useState<Record<string, string>>({});
   useEffect(() => {
     fetchScoutLookup().then(setScoutNames);
   }, []);
   const nameOf = (k: string) => scoutNames[k] || k;
 
-  const view = useMemo<AvocadoView>(
+  const view = useMemo<TreeMapView>(
     () => ({
       title: "Scouting Map",
       // no eyebrow line: the map, the scouts list and the date filter say it all
@@ -53,5 +53,5 @@ export function AvocadoScouting({ crop }: { crop?: string } = {}) {
     [scoutNames],
   );
 
-  return <AvocadoTreeMap view={view} crop={crop} />;
+  return <OpenFieldTreeMap view={view} crop={crop} />;
 }

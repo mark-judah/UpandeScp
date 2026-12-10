@@ -173,6 +173,7 @@ vi.mock("@/components/spray-plan/PlansInProgress", () => ({ PlansInProgress: () 
 vi.mock("@/components/spray-plan/BlockPlanPanel", () => ({
   BlockPlanPanel: (p: any) => (
     <div data-testid="plan-panel">
+      {p.week && <span data-testid="plan-week">{p.week.label}</span>}
       {p.blocks.map((b: any) => (
         <button
           key={b.name}
@@ -193,16 +194,20 @@ vi.mock("@/components/spray-plan/BlockPlanPanel", () => ({
 import { ToastProvider } from "@/components/Toast";
 import { fetchOrchardTreeRows } from "@/lib/scouting-api";
 import { fetchRoundPerHa } from "@/lib/cumulative-api";
-import { AvocadoHeatMap } from "@/pages/avocado/AvocadoHeatMap";
+import { ApplicationFloorPlan } from "@/pages/open-field/ApplicationFloorPlan";
 
-vi.mock("@/lib/cumulative-api", () => ({ fetchRoundPerHa: vi.fn() }));
+vi.mock("@/lib/cumulative-api", () => ({
+  fetchRoundPerHa: vi.fn(),
+  perHaLabel: (v: number | null) => (v == null ? "—" : `${v} / ha`),
+  formatPerHa: (v: number) => String(v),
+}));
 
 const blk = (n: string) => ({ name: `${n} - MUT`, label: n, farm: "Mutara", crop: "Potato", crop_label: "Potato", area_ha: 2, cost_center: `${n} - MUT` });
 
 async function renderPage() {
   render(
     <ToastProvider>
-      <AvocadoHeatMap initialCrop="Potato" />
+      <ApplicationFloorPlan initialCrop="Potato" />
     </ToastProvider>,
   );
   await act(async () => {
@@ -271,7 +276,8 @@ describe("open-field Application Plan", () => {
     expect(screen.getByText("complete P1-B1")).toBeInTheDocument();
     expect(selData()).toEqual(["P1-B1 - MUT"]);
     const card = screen.getByRole("dialog", { name: "P1-B1 - MUT" });
-    expect(within(card).getByText("Thrips")).toBeInTheDocument();
+    // no per-ha figures for the week: the card says so rather than showing the range's raw counts
+    expect(within(card).getByText("Nothing scouted on this block that week.")).toBeInTheDocument();
     // the card can take it back out of the plan
     await userEvent.click(within(card).getByRole("button", { name: "Remove from the plan" }));
     expect(pill()).toHaveTextContent("Select blocks");
@@ -345,7 +351,36 @@ describe("open-field Application Plan", () => {
     expect(MAP.sources.has("heat-unscouted")).toBe(true);
   });
 
-  it("keeps the pest's own colour when the weekly threshold sets the level (only intensity varies)", async () => {
+  it("opens on the last scouted week: asks for that week's per-ha figures, ranks the block's pests by count per ha with the highest in red", async () => {
+    vi.mocked(fetchRoundPerHa).mockResolvedValue({
+      crop: "Potato", round: { start: "", end: "", days: 7, label: "" }, summary: [], no_area: [],
+      blocks: [
+        { block: "P1-B1 - MUT", farm: "Mutara", area_ha: 2, scouted: true, observations: [
+          { block: "P1-B1 - MUT", farm: "Mutara", kind: "pest", observation: "Mites", cumulative: 4, area_ha: 2, per_ha: 2, threshold_per_ha: 10, crossed_on: null, daily: [], scouts: [] },
+          { block: "P1-B1 - MUT", farm: "Mutara", kind: "pest", observation: "Thrips", cumulative: 24.8, area_ha: 2, per_ha: 12.4, threshold_per_ha: 10, crossed_on: null, daily: [], scouts: [] },
+        ] },
+      ],
+    } as any);
+    await renderPage();
+    // the only scouting is on Tue 20 Oct 2026: its week (Mon 19 Oct) is the one shown
+    expect(vi.mocked(fetchRoundPerHa).mock.calls[0][1]).toMatchObject({ day: "2026-10-19" });
+    expect(screen.getByTestId("map-kpi-pill")).toHaveTextContent("Wk 43");
+    MAP.hits = [{ layer: { id: "blocks-fill" }, properties: { block: "P1-B1 - MUT" } }];
+    MAP.layers.add("blocks-fill");
+    await act(async () => MAP.handlers.click[0]({ point: { x: 1, y: 1 }, lngLat: { lng: 36, lat: 0 } }));
+    const card = screen.getByRole("dialog", { name: "P1-B1 - MUT" });
+    expect(within(card).getByTestId("week-window")).toHaveTextContent("Wk 43");
+    const rows = within(card).getAllByTestId("per-ha-row");
+    expect(rows[0]).toHaveTextContent("Thrips");
+    expect(rows[0]).toHaveTextContent("12.4 / ha");
+    expect(rows[0]).toHaveAttribute("data-top", "1");
+    expect(rows[1]).toHaveTextContent("Mites");
+    expect(rows[1]).not.toHaveAttribute("data-top");
+    // the plan column gets the same week
+    expect(screen.getByTestId("plan-week")).toHaveTextContent("Wk 43");
+  });
+
+  it("paints a block red when the week's per-ha count is over the threshold and calm when under it", async () => {
     vi.mocked(fetchRoundPerHa).mockResolvedValue({
       crop: "Potato", round: { start: "", end: "", days: 7, label: "" }, summary: [], no_area: [],
       blocks: [
@@ -359,10 +394,9 @@ describe("open-field Application Plan", () => {
       expect(painted.length).toBeGreaterThanOrEqual(2);
     });
     const painted = (MAP.states as any[]).filter(([t, st]) => t.source === "blocks" && st.w);
-    for (const [, st] of painted) expect(st.w.replace(/\s/g, "")).toMatch(/^rgba?\(51,102,204/);
-    const byBlock = Object.fromEntries(painted.map(([t, st]) => [t.id, st.w]));
-    // over the threshold (high) and half-way (medium) differ in intensity, not hue
-    expect(byBlock["P1-B1 - MUT"]).not.toEqual(byBlock["P1-B2 - MUT"]);
+    const byBlock = Object.fromEntries(painted.map(([t, st]) => [t.id, st.w.replace(/\s/g, "")]));
+    expect(byBlock["P1-B1 - MUT"]).toMatch(/^rgba\(192,48,40/); // over: red
+    expect(byBlock["P1-B2 - MUT"]).not.toMatch(/^rgba\(192,48,40/); // under: not red
   });
 
   it("shows no 2D/3D switch while no trees are mapped", async () => {

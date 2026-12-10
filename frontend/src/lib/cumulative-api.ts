@@ -58,6 +58,8 @@ export interface RoundPerHa {
   summary: PerHaSummary[];
   /** Blocks with no area set: no per-ha figure can be shown for them. */
   no_area: string[];
+  /** Per-ha line of every observation that has one (so a clean block can be judged below it). */
+  thresholds?: Array<{ kind: "pest" | "disease"; observation: string; threshold_per_ha: number }>;
 }
 
 /** 12.4 from 10 up, 0.46 below: a block of several hectares with a handful of

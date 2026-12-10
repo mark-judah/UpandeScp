@@ -26,7 +26,7 @@ describe("ScoutRouteCard greenhouses covered", () => {
   });
 });
 
-import { padTime } from "@/pages/RoseScouting";
+import { padTime } from "@/pages/GreenhouseScouting";
 describe("padTime", () => {
   it("zero-pads single-digit hours so times sort as text", () => {
     expect(padTime("9:59:00")).toBe("09:59:00");

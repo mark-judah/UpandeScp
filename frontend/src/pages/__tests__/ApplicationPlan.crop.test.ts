@@ -19,7 +19,7 @@ describe("ApplicationPlan crop wiring", () => {
 
   it("receives the route crop from the router", () => {
     expect(app).toContain("<ApplicationPlan initialCrop={cropName} />");
-    expect(app).toContain("<AvocadoHeatMap initialCrop={cropName} />");
+    expect(app).toContain("<ApplicationFloorPlan initialCrop={cropName} />");
     expect(app).toContain("<Spraying initialCrop={cropName} />");
   });
 });

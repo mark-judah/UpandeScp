@@ -113,7 +113,7 @@ import {
 } from "@/lib/scouting-api";
 import { BLOCK_MAP_MONTHS, lastMonthsRange } from "@/lib/utils";
 import { bufferBounds, limitToFarm } from "@/lib/map-bounds";
-import type { AvocadoView, MapUnitKind, MarkerPoint } from "./tree-map-types";
+import type { TreeMapView, MapUnitKind, MarkerPoint } from "./tree-map-types";
 import { deriveScoutColorMap } from "./derive-scouts";
 import { MapFloatingCard } from "@/components/maps/MapFloatingCard";
 import { StationCardBody } from "@/components/scouting/StationCard";
@@ -217,13 +217,13 @@ export function openingBounds(selFarms: readonly string[], cropFarms: readonly s
 
 /** `crops`: a crop group's selection — the scouting rows of all of them (the
  *  Traps view); `crop` stays the group's lead crop for everything else. */
-export function AvocadoTreeMap({
+export function OpenFieldTreeMap({
   view,
-  crop = "Avocado",
+  crop,
   crops,
 }: {
-  view: AvocadoView;
-  crop?: string;
+  view: TreeMapView;
+  crop: string;
   crops?: string[];
 }) {
   const dark = useMapDark();

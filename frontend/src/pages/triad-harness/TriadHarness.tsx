@@ -26,7 +26,7 @@ import { ENDEBESS_AOI, aoiBounds } from "./endebess-aoi";
 // One flat colour for every unit — no palette.
 const UNIT_COLOR = "#5BB45D";
 
-export function CoffeeTriadMap() {
+export function TriadHarness() {
   const [side, setSide] = useState(10);
   const [rotation, setRotation] = useState(0);
   const [blockFactor, setBlockFactor] = useState(2); // 1 = off

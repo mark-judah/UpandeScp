@@ -36,7 +36,7 @@ export const HEXA_LINE_OPACITY = 0.22;
 /** Over satellite imagery every outline is white, and stronger, so it reads against the photo. */
 export const OUTLINE_ON_IMAGERY = "#ffffff";
 const IMAGERY_BOOST = 3.2;
-/** Block boundary (AvocadoTreeMap's "blocks-line"): ink on the map, white on imagery. */
+/** Block boundary (OpenFieldTreeMap's "blocks-line"): ink on the map, white on imagery. */
 export const BLOCK_LINE = { color: "#2a2a26", opacity: 0.4, imageryOpacity: 0.9 } as const;
 
 /** The unscouted triangle ground for the current theme. */

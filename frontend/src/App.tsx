@@ -14,7 +14,7 @@ import { PerfClock } from "@/components/PerfClock";
 import {
   primeBedsAndZones,
   primeMapSettings,
-  primeAvocadoGeo,
+  primeBlockGeo,
 } from "@/lib/scouting-api";
 import { loadObservationColors } from "@/lib/observation-colors";
 import { bootstrap, usesBedLayout } from "@/lib/frappe";
@@ -57,30 +57,30 @@ const Gallery = lazy(() =>
 const Heatmaps = lazy(() =>
   import("@/pages/Heatmaps").then((m) => ({ default: m.Heatmaps })),
 );
-const RoseScouting = lazy(() =>
-  import("@/pages/RoseScouting").then((m) => ({ default: m.RoseScouting })),
+const GreenhouseScouting = lazy(() =>
+  import("@/pages/GreenhouseScouting").then((m) => ({ default: m.GreenhouseScouting })),
 );
 const Spraying = lazy(() =>
   import("@/pages/Spraying").then((m) => ({ default: m.Spraying })),
 );
-const AvocadoScouting = lazy(() =>
-  import("@/pages/avocado/AvocadoScouting").then((m) => ({
-    default: m.AvocadoScouting,
+const OpenFieldScouting = lazy(() =>
+  import("@/pages/open-field/OpenFieldScouting").then((m) => ({
+    default: m.OpenFieldScouting,
   })),
 );
-const AvocadoObservations = lazy(() =>
-  import("@/pages/avocado/AvocadoObservations").then((m) => ({
-    default: m.AvocadoObservations,
+const OpenFieldObservations = lazy(() =>
+  import("@/pages/open-field/OpenFieldObservations").then((m) => ({
+    default: m.OpenFieldObservations,
   })),
 );
-const AvocadoTraps = lazy(() =>
-  import("@/pages/avocado/AvocadoTraps").then((m) => ({
-    default: m.AvocadoTraps,
+const OpenFieldTraps = lazy(() =>
+  import("@/pages/open-field/OpenFieldTraps").then((m) => ({
+    default: m.OpenFieldTraps,
   })),
 );
-const AvocadoHeatMap = lazy(() =>
-  import("@/pages/avocado/AvocadoHeatMap").then((m) => ({
-    default: m.AvocadoHeatMap,
+const ApplicationFloorPlan = lazy(() =>
+  import("@/pages/open-field/ApplicationFloorPlan").then((m) => ({
+    default: m.ApplicationFloorPlan,
   })),
 );
 const BlockHeatMap = lazy(() =>
@@ -203,11 +203,11 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/TrapsMap"),
   () => import("@/pages/Heatmaps"),
   () => import("@/pages/Gallery"),
-  () => import("@/pages/RoseScouting"),
-  () => import("@/pages/avocado/AvocadoScouting"),
-  () => import("@/pages/avocado/AvocadoObservations"),
-  () => import("@/pages/avocado/AvocadoTraps"),
-  () => import("@/pages/avocado/AvocadoHeatMap"),
+  () => import("@/pages/GreenhouseScouting"),
+  () => import("@/pages/open-field/OpenFieldScouting"),
+  () => import("@/pages/open-field/OpenFieldObservations"),
+  () => import("@/pages/open-field/OpenFieldTraps"),
+  () => import("@/pages/open-field/ApplicationFloorPlan"),
   () => import("@/pages/heat/BlockHeatMap"),
   () => import("@/pages/Spraying"),
   () => import("@/pages/Varieties"),
@@ -299,13 +299,13 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return !blockGrown ? (
         <Observations initialCrop={cropName} />
       ) : (
-        <AvocadoObservations key={cropName} crop={cropName} />
+        <OpenFieldObservations key={cropName} crop={cropName} />
       );
     case "traps":
       return !blockGrown ? (
         <TrapsMap initialCrop={cropName} crops={groupCrops} />
       ) : (
-        <AvocadoTraps key={groupCrops?.join(",") ?? cropName} crop={cropName} crops={groupCrops} />
+        <OpenFieldTraps key={groupCrops?.join(",") ?? cropName} crop={cropName} crops={groupCrops} />
       );
     case "heatmaps":
       // Block-grown crops: the farm's blocks by pressure, then one block as a terrain.
@@ -321,14 +321,14 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
     case "scouting-map":
       // The coffee triad map is a bespoke tessellation, not a station kind.
       return !blockGrown ? (
-        <RoseScouting />
+        <GreenhouseScouting />
       ) : crop === "coffee" ? (
         // Endebess blocks are surveyed into Hexa -> Triad (5 m): the block-grown
         // scouting map draws them from field_geo. The AOI tessellation harness
-        // (CoffeeTriadMap) stays in the tree, unrouted.
-        <AvocadoScouting crop="Coffee" />
+        // (TriadHarness) stays in the tree, unrouted.
+        <OpenFieldScouting crop="Coffee" />
       ) : (
-        <AvocadoScouting crop={cropName} />
+        <OpenFieldScouting crop={cropName} />
       );
     case "spraying":
       return <Spraying initialCrop={cropName} />;
@@ -360,7 +360,7 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return usesBedLayout(crop) ? (
         <ApplicationPlan initialCrop={cropName} />
       ) : (
-        <AvocadoHeatMap initialCrop={cropName} />
+        <ApplicationFloorPlan initialCrop={cropName} />
       );
     case "chemical-dashboard":
       return <ChemicalDashboard key={cropName} initialCrop={cropName} />;
@@ -654,7 +654,7 @@ export function App() {
   // section, so the map's own fetch finds it cached (or shares the in-flight
   // request) instead of a cold round-trip on open.
   useEffect(() => {
-    if (isBlockGrown(crop)) primeAvocadoGeo();
+    if (isBlockGrown(crop)) primeBlockGeo();
   }, [crop, profilesReady]);
 
   // Store Keepers land on Spray Plan Transfers (not the scouting

@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BlockMultiPicker } from "@/components/spray-plan/BlockMultiPicker";
-import { BlockPlanPanel } from "@/components/spray-plan/BlockPlanPanel";
+import { BlockPlanPanel, type PlanWeek } from "@/components/spray-plan/BlockPlanPanel";
 import { CollapseSidebarHint } from "@/components/spray-plan/CollapseSidebarHint";
 import { DraftBatchPanel } from "@/components/spray-plan/DraftBatchPanel";
 import { PlansInProgress } from "@/components/spray-plan/PlansInProgress";
@@ -37,6 +37,8 @@ export interface OpenFieldPlannerProps {
   onSelect: (next: string[]) => void;
   /** A block to bring into view in the list (picked on the map). */
   focus?: string | null;
+  /** the week the page shows: each planned block then opens on its pests per hectare that week */
+  week?: PlanWeek;
   rowExtra?: (block: OpenFieldBlock) => ReactNode;
   /** The plannable blocks, once loaded (the map only picks these). */
   onBlocks?: (groups: OpenFieldGroup[]) => void;
@@ -46,7 +48,7 @@ export interface OpenFieldPlannerProps {
   onFocusBlock?: (block: string) => void;
 }
 
-export function OpenFieldPlanner({ crop, selected, onSelect, focus, rowExtra, onBlocks, hideBlockPicker, onFocusBlock }: OpenFieldPlannerProps) {
+export function OpenFieldPlanner({ crop, selected, onSelect, focus, week, rowExtra, onBlocks, hideBlockPicker, onFocusBlock }: OpenFieldPlannerProps) {
   const toast = useToast();
   const [groups, setGroups] = useState<OpenFieldGroup[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(true);
@@ -200,6 +202,7 @@ export function OpenFieldPlanner({ crop, selected, onSelect, focus, rowExtra, on
         boot={boot}
         bootByCrop={bootByCrop}
         findings={findings}
+        week={week}
         when={sprayDate}
         onTankMixCreated={refreshBoot}
         onJump={onFocusBlock}

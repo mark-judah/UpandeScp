@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { RowsSkeleton } from "@/components/Loading";
 import { fetchTrapLocations, type TrapLocations } from "@/lib/scouting-api";
-import { AvocadoTreeMap } from "./AvocadoTreeMap";
-import type { AvocadoView, MapUnitKind } from "./tree-map-types";
+import { OpenFieldTreeMap } from "./OpenFieldTreeMap";
+import type { TreeMapView, MapUnitKind } from "./tree-map-types";
 import { deriveTrapMarkers, pestTotals } from "./derive-traps";
 import { MapControlPanel } from "@/components/maps/MapControlPanel";
 import { useObservationColors } from "@/lib/observation-colors";
@@ -17,7 +17,7 @@ import { farmOf, shortHouse } from "@/lib/places";
 /** Traps on a block-grown crop's farms (avocado, coffee). `crop` is the route's: the map, the farm
  *  picker and the traps all belong to that crop, never another's. `crops`: a crop group's
  *  selection (several crops): their traps on one map. */
-export function AvocadoTraps({ crop, crops }: { crop?: string; crops?: string[] } = {}) {
+export function OpenFieldTraps({ crop, crops }: { crop: string; crops?: string[] }) {
   // Fixed trap locations (Trap.geojson); traps without one fall back to the
   // average of their entries' coordinates.
   const [fixed, setFixed] = useState<TrapLocations>({});
@@ -36,7 +36,7 @@ export function AvocadoTraps({ crop, crops }: { crop?: string; crops?: string[] 
   // The Traps picker's choice: null = every trap.
   const [pick, setPick] = useState<TrapPick>(null);
 
-  const view = useMemo<AvocadoView>(() => {
+  const view = useMemo<TreeMapView>(() => {
     const all = (data: Parameters<typeof deriveTrapMarkers>[0]) => deriveTrapMarkers(data, fixed, pestColor);
     const shown = (data: Parameters<typeof deriveTrapMarkers>[0]) => all(data).filter((m) => trapShown(pick, m.label ?? ""));
     return {
@@ -134,5 +134,5 @@ export function AvocadoTraps({ crop, crops }: { crop?: string; crops?: string[] 
     };
   }, [fixed, pestColor, pick, cropFarms.farms, farmNames]);
 
-  return <AvocadoTreeMap key={crops?.join(",") ?? crop} view={view} crop={crop} crops={crops} />;
+  return <OpenFieldTreeMap key={crops?.join(",") ?? crop} view={view} crop={crop} crops={crops} />;
 }

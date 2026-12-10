@@ -1,5 +1,5 @@
 /**
- * Rose Scouting map — port of upande_scp/www/rose_scouting/index.html.
+ * Greenhouse scouting map (roses) — port of the legacy www/rose_scouting page.
  *
  * Single-day movement view for one crop/farm/greenhouse: each scouted
  * zone is outlined in the colour of the scout who covered it, and the
@@ -91,7 +91,7 @@ const SCOUT_PALETTE = [
 
 /** "9:05:00" → "09:05:00". Times arrive unpadded, and "9:59" sorts after
  *  "10:00" as text, which put route steps (and first/last times) out of order. */
-// Shared with the avocado and trap maps; re-exported for existing imports.
+// Shared with the open-field and trap maps; re-exported for existing imports.
 export { padTime } from "@/lib/capture-time";
 
 const ghOf = houseOf;
@@ -145,7 +145,7 @@ interface ZoneRoll {
   lastTs: string;
 }
 
-export function RoseScouting() {
+export function GreenhouseScouting() {
   const [filters, setFilters] = useState<RangeFilterValue>(() => ({
     crop: "Rose",
     farm: ALL,

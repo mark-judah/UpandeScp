@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 // A block picked on the map is checked in the (clipped) list; the list must
 // scroll that row into view or the pick looks like it did nothing.
 describe("Application Floor Plan: a map pick is visible", () => {
-  const src = readFileSync("src/pages/avocado/AvocadoHeatMap.tsx", "utf8");
+  const src = readFileSync("src/pages/open-field/ApplicationFloorPlan.tsx", "utf8");
   it("hands the pick to the planner list, which scrolls its row into view", () => {
     expect(src).toContain("focus={focus}");
     const picker = readFileSync("src/components/spray-plan/BlockMultiPicker.tsx", "utf8");

@@ -18,8 +18,8 @@ const DATA = {
 
 // The shared map is replaced by a probe that renders the view's header controls, panel and legend.
 let lastView: any = null;
-vi.mock("../AvocadoTreeMap", () => ({
-  AvocadoTreeMap: ({ view }: { view: any }) => {
+vi.mock("../OpenFieldTreeMap", () => ({
+  OpenFieldTreeMap: ({ view }: { view: any }) => {
     lastView = view;
     return (
       <div>
@@ -31,11 +31,11 @@ vi.mock("../AvocadoTreeMap", () => ({
   },
 }));
 
-import { AvocadoObservations } from "../AvocadoObservations";
+import { OpenFieldObservations } from "../OpenFieldObservations";
 
 describe("Observations filter", () => {
   it("has no All / Pests / Diseases pill; the picker sits in the header with no Clear while on all", () => {
-    render(<AvocadoObservations crop="Coffee" />);
+    render(<OpenFieldObservations crop="Coffee" />);
     expect(screen.queryByRole("button", { name: "Pests" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Diseases" })).toBeNull();
     expect(screen.getByTestId("header").querySelector('[aria-label="Pests and diseases"]')).not.toBeNull();
@@ -45,7 +45,7 @@ describe("Observations filter", () => {
   });
 
   it("clicking a panel row selects only that one (single mode); again goes back to all", async () => {
-    render(<AvocadoObservations crop="Coffee" />);
+    render(<OpenFieldObservations crop="Coffee" />);
     const panel = () => screen.getByTestId("panel");
     await userEvent.click(panel().querySelector('button[title^="Show only Thrips"]')!);
     expect(lastView.patchObservation).toEqual({ kind: "pest", name: "Thrips" });
@@ -58,7 +58,7 @@ describe("Observations filter", () => {
   });
 
   it("several selected: dominant among them, no single-pest scale; Clear filters resets", async () => {
-    render(<AvocadoObservations crop="Coffee" />);
+    render(<OpenFieldObservations crop="Coffee" />);
     await userEvent.click(screen.getByRole("button", { name: "Pests and diseases" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Thrips" }));
     expect(lastView.patchObservation).toBeNull(); // Mites + Rust left

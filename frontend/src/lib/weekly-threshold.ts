@@ -2,7 +2,8 @@
  * Heatmap colours from the same figure the cumulative alerts use.
  *
  * The server's `cumulative_per_ha.get_round_per_ha` gives, per block and observation, the
- * cumulative count over the current ISO week per hectare and the threshold (per ha) that
+ * cumulative count over a round (the Application Floor Plan asks for the week on its timeline)
+ * per hectare and the threshold (per ha) that
  * raises the alert. This file only classifies that figure for the map; it computes no second
  * formula. A block reads:
  *
@@ -38,7 +39,7 @@ export interface BlockWeekly {
 
 /** Each block's class for the selected observations (null `selected` = every observation). */
 export function blockWeekly(
-  round: Pick<RoundPerHa, "blocks"> | null | undefined,
+  round: Pick<RoundPerHa, "blocks"> & Partial<Pick<RoundPerHa, "thresholds">> | null | undefined,
   selected: Array<{ kind: string; name: string }> | null,
 ): Map<string, BlockWeekly> {
   const out = new Map<string, BlockWeekly>();
@@ -54,5 +55,14 @@ export function blockWeekly(
         out.set(b.block, { cls, perHa: f.per_ha ?? 0, threshold: f.threshold_per_ha, kind: f.kind, observation: f.observation });
     }
   }
+  // A block scouted in the window with no figure for a selected observation that has a line was
+  // clean of it: judged below the threshold, not left unjudged.
+  const lines = (round?.thresholds ?? []).filter((t) => t.threshold_per_ha > 0 && (!want || want.has(`${t.kind}|${t.observation}`)));
+  if (lines.length)
+    for (const b of round?.blocks ?? []) {
+      if (out.has(b.block) || !b.scouted) continue;
+      const t = lines[0];
+      out.set(b.block, { cls: 0, perHa: 0, threshold: t.threshold_per_ha, kind: t.kind, observation: t.observation });
+    }
   return out;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { AvocadoTreeMap } from "./AvocadoTreeMap";
-import type { AvocadoView } from "./tree-map-types";
+import { OpenFieldTreeMap } from "./OpenFieldTreeMap";
+import type { TreeMapView } from "./tree-map-types";
 import { deriveObservationRoster } from "./derive-observations";
 import {
   SCALE_COLORS, SCALE_LABELS, UNSCOUTED_TONE, deriveMultiColors, deriveMultiPaint, deriveSingleColors, deriveSinglePaint, obsId, peakOf, scaleCuts, type Obs,
@@ -24,7 +24,7 @@ const parseKey = (key: string): Obs => {
 
 /** Block-grown crops' observations map (avocado orchards, coffee's Hexa -> Triad blocks, pivot
  *  hexagons and visit points): the Scouting map's layout and controls, coloured by what was found. */
-export function AvocadoObservations({ crop = "Avocado" }: { crop?: string } = {}) {
+export function OpenFieldObservations({ crop }: { crop: string }) {
   // Arriving from a hot spot's "Show on map": its observation is picked and its block focused.
   const [focus] = useState(() => takeHotSpotFocus());
   /** The pests / diseases shown (`kind|name`); null = all of them. Exactly one = that observation
@@ -65,7 +65,7 @@ export function AvocadoObservations({ crop = "Avocado" }: { crop?: string } = {}
     };
   }, [crop]);
 
-  const view = useMemo<AvocadoView>(() => {
+  const view = useMemo<TreeMapView>(() => {
     const colorOf = (o: Obs) => (o.kind === "disease" ? diseaseColor(o.name) : pestColor(o.name));
     const bandOf = (o: Obs) => bands.get(`${o.kind}::${o.name}::`) ?? null;
     const include = selected ? (id: string) => selected.has(id) : undefined;
@@ -198,5 +198,5 @@ export function AvocadoObservations({ crop = "Avocado" }: { crop?: string } = {}
     };
   }, [selected, picked, bands, perHa, round, pestColor, diseaseColor, focus]);
 
-  return <AvocadoTreeMap key={crop} view={view} crop={crop} />;
+  return <OpenFieldTreeMap key={crop} view={view} crop={crop} />;
 }

@@ -192,8 +192,8 @@ export function normalizeScoutingEntries(raw: RawEntry[]): ScoutingEntry[] {
  *
  * Used to also build six aggregate structures here (pests/diseases/traps/
  * greenhouses/scouts/daily) on every call, but none of the five scouting
- * dashboard pages (RoseScouting, Observations, TrapsMap, AvocadoHeatMap,
- * AvocadoTreeMap) ever read them — each derives its own view straight from
+ * dashboard pages (GreenhouseScouting, Observations, TrapsMap, ApplicationFloorPlan,
+ * OpenFieldTreeMap) ever read them — each derives its own view straight from
  * ``data.entries``. Re-verified against the whole frontend/src tree before
  * deleting: no consumer reaches ``.pests``/``.diseases``/``.traps``/
  * ``.greenhouses``/``.scouts``/``.daily`` off a ``useScouting`` payload.
@@ -539,7 +539,7 @@ export function primeBedsAndZones(): void {
  * the payloads already cached (or shares the in-flight request) instead of
  * paying a cold round-trip — the orchard-tree layer especially can be large.
  */
-export function primeAvocadoGeo(): void {
+export function primeBlockGeo(): void {
   // Blocks + tanks only. Orchard trees are per-farm (the unfiltered call
   // returns nothing), so they're loaded lazily once a farm is picked.
   void fetchBlocksGeojson().catch(() => {});

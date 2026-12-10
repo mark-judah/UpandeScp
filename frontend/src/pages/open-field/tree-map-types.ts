@@ -23,7 +23,7 @@ export interface MarkerPoint {
 export type MapUnitKind = "trees" | "triads" | "blocks";
 
 /** What a view (Scouting / Observations / Traps / …) supplies to the shell. */
-export interface AvocadoView {
+export interface TreeMapView {
   title: string;
   subtitle: string;
   /** The subtitle worded for what the farm is mapped in (null while that is not known yet);

@@ -159,13 +159,13 @@ export function Reports({ initialCrop }: { initialCrop?: string } = {}) {
   }
   return (
     <>
-      <RoseReports />
+      <GreenhouseReports />
       <WeeklyEmailCards show={["spray_records"]} />
     </>
   );
 }
 
-function RoseReports() {
+function GreenhouseReports() {
   const [farms, setFarms] = useState<FarmOption[]>([]);
   // The pickers stand from the first paint, disabled, with a placeholder bar
   // while their options load — never "No weeks with data" before we know.

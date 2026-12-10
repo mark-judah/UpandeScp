@@ -1,16 +1,5 @@
-/** Week-by-week playback of the Application Floor Plan heat field.
- *
- *  The window's scouting is cut into ISO weeks (Monday start, by date of capture).
- *  Each week gets its own field, all laid on ONE grid (the whole window's), so a
- *  frame can be blended into the next cell by cell and the patches appear to move. */
-import type { ScoutingEntry } from "./scouting-types";
-
-export interface WeekSlice {
-  /** Monday, yyyy-mm-dd */
-  start: string;
-  entries: ScoutingEntry[];
-}
-
+/** ISO weeks (Monday start) for the heat maps' week-by-week timelines: a date's week,
+ *  its number and its label. */
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 
@@ -30,20 +19,6 @@ export function isoWeekNo(monday: string): number {
   const d = new Date(Date.UTC(y, mo - 1, da + 3)); // that week's Thursday
   const jan1 = Date.UTC(d.getUTCFullYear(), 0, 1);
   return Math.ceil(((d.getTime() - jan1) / 86_400_000 + 1) / 7);
-}
-
-/** The weeks that have scouting, oldest first. Weeks with none are left out
- *  (the label's dates show the gap) rather than flashing an all-unscouted frame. */
-export function sliceByWeek(entries: ScoutingEntry[]): WeekSlice[] {
-  const m = new Map<string, ScoutingEntry[]>();
-  for (const e of entries) {
-    const w = weekStartOf(e.date_of_capture);
-    if (!w) continue;
-    const a = m.get(w);
-    if (a) a.push(e);
-    else m.set(w, [e]);
-  }
-  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([start, entries]) => ({ start, entries }));
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

@@ -99,6 +99,15 @@ export const lastEnabled = (steps: TimelineStep[]): number | null => {
   return null;
 };
 
+/** The last finished week a timeline opens on: the week before `today`'s, or (scouted later than
+ *  the range ends, or not scouted that week) the latest scouted week at or before it. */
+export function lastFinishedWeek(steps: TimelineStep[], weeks: string[], today: string): number | null {
+  const thisWeek = weekStartOf(today);
+  if (!thisWeek) return lastEnabled(steps);
+  for (let i = weeks.length - 1; i >= 0; i--) if (weeks[i] < thisWeek && !steps[i]?.disabled) return i;
+  return lastEnabled(steps);
+}
+
 /** The next selectable step in a direction from `index` (null = before the first), or null at the end. */
 export function nextEnabled(steps: TimelineStep[], index: number | null, dir: 1 | -1): number | null {
   let i = index == null ? (dir === 1 ? -1 : steps.length) : index;

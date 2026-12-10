@@ -167,3 +167,14 @@ export const fetchMemberLeave = (employees: string[], fromDate?: string, c?: str
     ...(fromDate ? { from_date: fromDate } : {}),
     ...crop(c),
   });
+
+export type TeamMemberAction = "add" | "remove" | "role";
+
+/** Change ONE member of a Spray Team for good (the Application Plan roster editor). */
+export const changeTeamMember = (
+  team: string,
+  action: TeamMemberAction,
+  employee: string,
+  role = "",
+  c?: string,
+) => call<SprayTeam>(`${API}.change_team_member`, { team, action, employee, role, ...crop(c) });

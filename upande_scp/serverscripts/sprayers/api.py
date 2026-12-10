@@ -29,6 +29,7 @@ CREATOR_ROLE = "SCP Spray Plan Creator"
 #: Rostered (non-manager) roles and the Farm roster each one is scoped by.
 ROSTERED_ROLES = {SUPERVISOR_ROLE: "spray_supervisors", CREATOR_ROLE: "spray_plan_creators"}
 TEAM_ROLES = ("Supervisor", "Sprayer", "Pump Operator")
+MEMBER_ACTIONS = ("add", "remove", "role")
 
 
 def _crop(crop, user=None):
@@ -202,6 +203,107 @@ def get_member_leave(employees=None, from_date=None, days=None, crop=None):
 	return out
 
 
+def _member_rows(doc, members, company, *, default_role="Sprayer", company_required=True):
+	"""Validated Spray Team Details rows for ``members`` ([{employee, role}]).
+
+	People already on the team are kept as they are; a NEW member must be an Active
+	employee of ``company`` (when ``company_required`` — a team with no farm has no
+	company to check against, and the plan editor may add to it all the same).
+	"""
+	rows, seen = [], set()
+	for m in members:
+		emp = (m.get("employee") or "").strip()
+		role = m.get("role") or default_role
+		if not emp or emp in seen:
+			continue
+		if role and role not in TEAM_ROLES:
+			frappe.throw(f"Unknown team role: {role}")
+		info = frappe.db.get_value("Employee", emp, ["status", "company"], as_dict=True)
+		if not info:
+			frappe.throw(f"Employee {emp} does not exist.")
+		existing = any(r.name1 == emp for r in doc.get("team") or [])
+		if not existing:
+			if info.status != "Active":
+				frappe.throw(f"Employee {emp} is not active.")
+			if company_required:
+				if not company:
+					frappe.throw("Set the team's farm (with a company) before adding members.")
+				if info.company != company:
+					frappe.throw(f"Employee {emp} is not in {company}.")
+		seen.add(emp)
+		rows.append({"name1": emp, "role": role})
+	return rows
+
+
+def apply_change(rows, action, employee, role=None):
+	"""Pure: [{employee, role}] after one add / remove / role action on a team roster.
+
+	Raises ValueError (user-facing) when refused; the last member cannot be removed.
+	"""
+	if action not in MEMBER_ACTIONS:
+		raise ValueError(f"Unknown action: {action}")
+	employee = (employee or "").strip()
+	if not employee:
+		raise ValueError("Pick an employee.")
+	role = (role or "").strip()
+	if role and role not in TEAM_ROLES:
+		raise ValueError(f"Unknown team role: {role}")
+	out = [{"employee": r["employee"], "role": r.get("role") or ""} for r in rows]
+	present = next((r for r in out if r["employee"] == employee), None)
+	if action == "add":
+		if present is None:
+			out.append({"employee": employee, "role": role})
+		elif role:
+			present["role"] = role
+	elif action == "remove":
+		if present is not None:
+			out = [r for r in out if r["employee"] != employee]
+			if not out:
+				raise ValueError("A spray team needs at least one member. Add someone else first.")
+	else:
+		if present is None:
+			raise ValueError(f"{employee} is not on this team.")
+		present["role"] = role
+	return out
+
+
+def can_edit_team(sc, team_farm, is_creator) -> bool:
+	"""Same farm rule as save_spray_team; a team with NO farm is open to any Spray Plan Creator."""
+	if not team_farm:
+		return bool(sc["manager"] or is_creator)
+	return _farm_ok(sc, team_farm)
+
+
+@frappe.whitelist(methods=["POST"])
+def change_team_member(team, action, employee, role=None, crop=None):
+	"""Add, remove or re-role ONE member of a Spray Team, from the Application Plan.
+
+	Goes through the same scope and validation as ``save_spray_team`` (the Spray Team
+	on_update hook re-syncs the sprayer register). Existing plans and Work Orders keep
+	their own crews — this only changes the team that FUTURE plans copy. Returns the
+	updated team like ``save_spray_team``.
+	"""
+	sc = scope(crop)
+	doc = frappe.get_doc("Spray Team", team)
+	is_creator = CREATOR_ROLE in set(frappe.get_roles())
+	if not can_edit_team(sc, doc.get("custom_farm"), is_creator):
+		frappe.throw(f"You cannot change team {team}.", frappe.PermissionError)
+	current = [{"employee": r.name1, "role": r.role} for r in doc.get("team") or []]
+	try:
+		members = apply_change(current, action, employee, role)
+	except ValueError as e:
+		frappe.throw(str(e))
+	doc.set(
+		"team",
+		_member_rows(
+			doc, members, _farm_company(doc.get("custom_farm")),
+			default_role="", company_required=bool(doc.get("custom_farm")),
+		),
+	)
+	doc.save(ignore_permissions=True)
+	return get_spray_teams_one(doc.name)
+
+
 @frappe.whitelist(methods=["POST"])
 def save_spray_team(team, members=None, farm=None, enabled=None, crop=None):
 	"""Replace a team's members, and optionally its farm and enabled flag.
@@ -226,29 +328,7 @@ def save_spray_team(team, members=None, farm=None, enabled=None, crop=None):
 	if members is not None:
 		if isinstance(members, str):
 			members = json.loads(members)
-		company = _farm_company(new_farm)
-		rows, seen = [], set()
-		for m in members or []:
-			emp = (m.get("employee") or "").strip()
-			role = m.get("role") or "Sprayer"
-			if not emp or emp in seen:
-				continue
-			if role not in TEAM_ROLES:
-				frappe.throw(f"Unknown team role: {role}")
-			info = frappe.db.get_value("Employee", emp, ["status", "company"], as_dict=True)
-			if not info:
-				frappe.throw(f"Employee {emp} does not exist.")
-			existing = any(r.name1 == emp for r in doc.get("team") or [])
-			if not existing:
-				if info.status != "Active":
-					frappe.throw(f"Employee {emp} is not active.")
-				if not company:
-					frappe.throw("Set the team's farm (with a company) before adding members.")
-				if info.company != company:
-					frappe.throw(f"Employee {emp} is not in {company}.")
-			seen.add(emp)
-			rows.append({"name1": emp, "role": role})
-		doc.set("team", rows)
+		doc.set("team", _member_rows(doc, members or [], _farm_company(new_farm)))
 
 	doc.save(ignore_permissions=True)
 	return get_spray_teams_one(doc.name)

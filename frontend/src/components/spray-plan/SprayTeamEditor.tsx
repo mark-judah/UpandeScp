@@ -5,9 +5,10 @@
  *   1. A "Spray Team" picker — picking a team seeds the member roster from
  *      the master `Spray Team Details` list. Clearing the picker or
  *      switching teams replaces the roster.
- *   2. An editable per-plan roster below. The operator can add, remove,
- *      and re-role members WITHOUT touching the master team — this is the
- *      whole point: each Application Floor Plan can have its own roster.
+ *   2. An editable roster below. While a team is picked, adding, removing or
+ *      re-roling a member is written to that Spray Team itself (future plans
+ *      see it) and the roster follows; plans already made keep their own
+ *      crews. With no team picked the roster is a plan-only list.
  *
  * The composed value is submitted as the WO's `custom_spray_plan_team_members`
  * child table; `auto_material_issue.py` reads that table first and only
@@ -33,6 +34,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -41,6 +43,7 @@ import {
   type CreatorSprayTeam,
   type EmployeeSearchHit,
 } from "@/lib/spray-plan-creator-api";
+import { changeTeamMember, type SprayTeam, type TeamMemberAction } from "@/lib/teams-api";
 
 /** Row shape held in component state. Mirrors `Custom Spray Plan Team Member`
  *  plus a display name we pre-resolved client-side. */
@@ -60,6 +63,8 @@ interface Props {
   onTeamChange: (next: string) => void;
   members: TeamMemberRow[];
   onMembersChange: (next: TeamMemberRow[]) => void;
+  /** Called with the saved team after a permanent change, to refresh the picker. */
+  onTeamUpdated?: (team: CreatorSprayTeam) => void;
 }
 
 /** Build "GK" from "GLADYS JEPKOECH KOSGEI" — used in the avatar circle. */
@@ -83,7 +88,11 @@ export function SprayTeamEditor({
   onTeamChange,
   members,
   onMembersChange,
+  onTeamUpdated,
 }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [pendingRemove, setPendingRemove] = useState<TeamMemberRow | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<EmployeeSearchHit[]>([]);
@@ -124,9 +133,45 @@ export function SprayTeamEditor({
     onMembersChange(seeded);
   };
 
-  const addEmployee = (hit: EmployeeSearchHit) => {
+  /** Write one change to the team itself, then mirror the saved team into the roster. */
+  const persist = async (
+    action: TeamMemberAction,
+    employee: string,
+    role: string,
+    local: () => TeamMemberRow[],
+  ): Promise<boolean> => {
+    if (!team) {
+      onMembersChange(local());
+      return true;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const saved: SprayTeam = await changeTeamMember(team, action, employee, role);
+      const rows: TeamMemberRow[] = saved.members.map((m) => ({
+        employee: m.employee,
+        employee_name: m.employee_name || m.employee,
+        designation: m.designation,
+        role: m.role || "",
+      }));
+      onMembersChange(rows);
+      onTeamUpdated?.({
+        name: saved.name,
+        custom_farm: saved.farm || "",
+        members: rows.map((r) => ({ ...r })),
+      });
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addEmployee = async (hit: EmployeeSearchHit) => {
     if (members.some((m) => m.employee === hit.employee)) return;
-    onMembersChange([
+    const ok = await persist("add", hit.employee, "", () => [
       ...members,
       {
         employee: hit.employee,
@@ -135,19 +180,27 @@ export function SprayTeamEditor({
         role: "",
       },
     ]);
-    setPickerOpen(false);
-    setQuery("");
+    if (ok) {
+      setPickerOpen(false);
+      setQuery("");
+    }
   };
 
-  const updateRole = (employee: string, role: string) =>
-    onMembersChange(
-      members.map((m) =>
-        m.employee === employee ? { ...m, role: role === ROLE_NONE ? "" : role } : m,
-      ),
+  const updateRole = (employee: string, role: string) => {
+    const next = role === ROLE_NONE ? "" : role;
+    void persist("role", employee, next, () =>
+      members.map((m) => (m.employee === employee ? { ...m, role: next } : m)),
     );
+  };
 
-  const removeMember = (employee: string) =>
-    onMembersChange(members.filter((m) => m.employee !== employee));
+  const doRemove = (employee: string) =>
+    persist("remove", employee, "", () => members.filter((m) => m.employee !== employee));
+
+  const removeMember = (employee: string) => {
+    // With a team picked the removal is permanent for the team, so ask first.
+    if (team) setPendingRemove(members.find((m) => m.employee === employee) ?? null);
+    else void doRemove(employee);
+  };
 
   const counts = {
     total: members.length,
@@ -193,9 +246,20 @@ export function SprayTeamEditor({
           </SelectContent>
         </Select>
         <p className="text-[0.65rem] text-muted-foreground leading-snug">
-          Picking a team copies its members below. Add or remove individuals for
-          this plan — the master team list is left untouched.
+          {team ? (
+            <>
+              Changes apply to <span className="font-medium text-foreground">{team}</span> for
+              future plans too. Plans already made keep their own crews.
+            </>
+          ) : (
+            "Picking a team copies its members below. With no team picked, edits are for this plan only."
+          )}
         </p>
+        {error && (
+          <p role="alert" className="text-[0.7rem] text-destructive leading-snug">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="rounded-xl border border-border bg-card overflow-hidden shadow-sm">
@@ -282,6 +346,7 @@ export function SprayTeamEditor({
                   </div>
                 </div>
                 <Select
+                  disabled={busy}
                   value={m.role || ROLE_NONE}
                   onValueChange={(v) => updateRole(m.employee, v)}
                 >
@@ -307,7 +372,9 @@ export function SprayTeamEditor({
                   size="icon"
                   className="h-7 w-7 text-muted-foreground hover:text-destructive"
                   onClick={() => removeMember(m.employee)}
-                  title="Remove from this plan"
+                  title={team ? `Remove from ${team}` : "Remove from this plan"}
+                  disabled={busy}
+                  aria-label={`Remove ${m.employee_name || m.employee}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -316,6 +383,33 @@ export function SprayTeamEditor({
           </ul>
         )}
       </div>
+
+      <Dialog open={!!pendingRemove} onOpenChange={(o) => !o && setPendingRemove(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Remove member</DialogTitle>
+            <DialogDescription>
+              {`Remove ${pendingRemove?.employee_name || pendingRemove?.employee} from ${team}? This changes the team for future plans.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPendingRemove(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const who = pendingRemove;
+                setPendingRemove(null);
+                if (who) void doRemove(who.employee);
+              }}
+            >
+              Remove
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="max-w-lg">
@@ -368,8 +462,8 @@ export function SprayTeamEditor({
                     <li key={hit.employee}>
                       <button
                         type="button"
-                        onClick={() => !already && addEmployee(hit)}
-                        disabled={already}
+                        onClick={() => !already && void addEmployee(hit)}
+                        disabled={already || busy}
                         className={
                           "w-full text-left px-3 py-2 flex items-center gap-3 transition-colors " +
                           (already

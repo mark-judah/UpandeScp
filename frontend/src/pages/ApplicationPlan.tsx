@@ -1783,6 +1783,18 @@ export function ApplicationPlan() {
                   onTeamChange={setSprayTeam}
                   members={teamMembers}
                   onMembersChange={setTeamMembers}
+                  onTeamUpdated={(t) =>
+                    setBootstrap((b) =>
+                      b
+                        ? {
+                            ...b,
+                            spray_teams: b.spray_teams.map((x) =>
+                              x.name === t.name ? { ...x, members: t.members } : x,
+                            ),
+                          }
+                        : b,
+                    )
+                  }
                 />
               </div>
 

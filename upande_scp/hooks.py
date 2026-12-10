@@ -523,9 +523,17 @@ scheduler_events = {
         # Thresholds → Scouting Alerts → in-app notifications (category
         # "scouting", never email). Self-gated: one run per 50 min across workers.
         "upande_scp.serverscripts.scouting.thresholds_check.run_threshold_check",
-        # The day's scouting alerts, one email per person, at 17:00 EAT
-        # (gated on Africa/Nairobi, whatever the site time zone; once per day).
-        "upande_scp.serverscripts.scouting.alert_digest.send_alert_digest",
+        # Hourly notification summaries (per crop and notice, from the notification
+        # event log). The fixed 17:00 alert digest (scouting.alert_digest.send_alert_digest)
+        # is retired: alerts are the "threshold_alert" notice, whose level and time
+        # are now set per crop; its code stays for the renderer and its tests.
+        "upande_scp.serverscripts.notify.digest.run_hourly",
+    ],
+    # Daily / weekly / monthly notification summaries run from the 15-minute
+    # dispatcher above (reports.schedule.dispatch -> notify.digest.run_slots).
+    "weekly": [
+        # Notification events older than 400 days.
+        "upande_scp.serverscripts.notify.digest.purge_weekly",
     ],
 }
 

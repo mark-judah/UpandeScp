@@ -1,0 +1,242 @@
+"""Hourly / daily / weekly / monthly summaries built from the event log.
+
+Each level reads the log for its own window ("since the last send of this level for
+this crop x type"), so a higher level is complete even when a lower one is off, and
+events that already went out instantly are listed again, marked ``already_sent``.
+
+Clocks: hourly is the Frappe ``hourly`` hook (``run_hourly``); daily/weekly/monthly are
+driven by the 15-minute report dispatcher (``reports.schedule.dispatch`` calls
+``run_slots``). Both claim a slot per crop x type x level, and commit the claim before
+sending, with the dispatcher's own locking (``schedule.stamp_claim``). A send that
+fails is logged and its slot is not retried, so a failure never double-sends.
+
+One email per person per crop per level slot: every type due at that moment becomes a
+section of the same email, rendered by ``notify.email.render_summary``.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+import frappe
+
+from upande_scp.serverscripts.notify import events, levels
+
+#: A figure at or above this share of its threshold (but under it) is "near".
+NEAR_FRACTION = 0.75
+FIGURE_TYPES = ("per_ha_alert", "threshold_alert")
+FIGURE_LEVELS = ("weekly", "monthly")
+#: Crops that logged an event inside this window are walked for defaults-only crops.
+CROP_LOOKBACK_DAYS = 62
+
+
+# ── pure ────────────────────────────────────────────────────────────────────
+
+
+def figure_status(per_ha, threshold) -> str:
+    """above / near / below / none for one block's weekly per-ha figure."""
+    if per_ha is None or not threshold:
+        return "none"
+    if per_ha >= threshold:
+        return "above"
+    return "near" if per_ha >= NEAR_FRACTION * threshold else "below"
+
+
+def event_item(ev: dict) -> dict:
+    """An event row as the section item ``render_summary`` takes."""
+    return {
+        "title": ev.get("title") or "",
+        "place": ev.get("place") or "",
+        "farm": ev.get("farm") or "",
+        "occurred_at": ev.get("occurred_at"),
+        "already_sent": bool(ev.get("instant_sent")),
+        "ref_doctype": ev.get("ref_doctype") or "",
+        "ref_name": ev.get("ref_name") or "",
+        "payload": ev.get("payload") or {},
+    }
+
+
+def recipients_of(evs: list[dict]) -> list[str]:
+    """Everyone any event in ``evs`` was meant for."""
+    return sorted({r for e in evs for r in (e.get("recipients") or []) if r})
+
+
+def partition_by_recipient(sections_events: dict) -> dict:
+    """``{type: [event]}`` -> ``{email: {type: [event]}}`` (an event goes to its own recipients)."""
+    out: dict = defaultdict(lambda: defaultdict(list))
+    for ntype, evs in sections_events.items():
+        for e in evs:
+            for r in e.get("recipients") or []:
+                out[r][ntype].append(e)
+    return out
+
+
+# ── data ────────────────────────────────────────────────────────────────────
+
+
+def enabled_emails(addresses) -> set[str]:
+    """The addresses still belonging to an enabled user, or to no user at all (an
+    external address). A user disabled since the event is dropped."""
+    addresses = sorted(set(addresses))
+    if not addresses:
+        return set()
+    off = set(frappe.get_all("User", filters={"email": ["in", addresses], "enabled": 0}, pluck="email", limit_page_length=0))
+    off |= set(frappe.get_all("User", filters={"name": ["in", addresses], "enabled": 0}, pluck="name", limit_page_length=0))
+    return {a for a in addresses if a not in off}
+
+
+def week_figures(crop: str, week_day) -> list[dict]:
+    """Each scouted block's per-ha figure for the ISO week holding ``week_day`` against its
+    threshold, for a block-grown crop. [] for any other crop or on any failure."""
+    try:
+        from upande_scp.serverscripts.common import crop_catalog, cumulative_rules as R
+        from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+        if not C.is_block_crop(crop):
+            return []
+        start, end = R.round_bounds(week_day, C.round_days(crop))
+        blocks = crop_catalog.greenhouses_for_crop(crop)
+        figs = C.round_figures(crop, blocks, start, end)
+        out = []
+        for block in blocks:
+            for f in figs.get(block, []):
+                out.append({
+                    "block": block, "farm": f.get("farm") or "", "observation": f["observation"],
+                    "per_ha": f["per_ha"], "threshold_per_ha": f["threshold_per_ha"],
+                    "status": figure_status(f["per_ha"], f["threshold_per_ha"]),
+                })
+        return out
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), f"notification summary figures: {crop}")
+        return []
+
+
+def _render(**kw):
+    from upande_scp.serverscripts.notify import email as render_email
+
+    return render_email.render_summary(**kw)
+
+
+def _send(addr, crop, level, start, end, sections, farms, company_of_events) -> bool:
+    from upande_scp.serverscripts.reports.report_sender import report_sender, sender_for_farms
+
+    subject, html = _render(crop=crop, level=level, window_start=start, window_end=end,
+                            sections=sections, recipient=addr)
+    frappe.sendmail(
+        recipients=[addr], subject=subject, message=html,
+        sender=sender_for_farms(farms) if farms else report_sender(company_of_events),
+    )
+    return True
+
+
+# ── the send ────────────────────────────────────────────────────────────────
+
+
+def _claim(key, level, row, now):
+    """Claim a slot. The previous stamp (None on a first send) or False."""
+    from upande_scp.serverscripts.reports.schedule import stamp_claim
+
+    return stamp_claim(levels.LAST_SENT_FIELD, key, now, lambda last: levels.due(row, level, last, now))
+
+
+def _last_stamps() -> dict:
+    return levels.parse_last_sent(frappe.db.get_single_value(levels.SETTINGS, levels.LAST_SENT_FIELD))
+
+
+def active_crops(now) -> list[str]:
+    """Crops with saved rows plus crops with recent events (a defaults-only crop has no row)."""
+    seen = set(levels.configured_crops())
+    since = now.replace(tzinfo=None) - timedelta(days=CROP_LOOKBACK_DAYS)
+    seen |= set(frappe.db.sql_list(
+        f"SELECT DISTINCT crop FROM `tab{events.DOCTYPE}` WHERE occurred_at >= %s", (since,)
+    ))
+    return sorted(c for c in seen if c)
+
+
+def send_level(level: str, now: datetime | None = None, crops=None) -> list[str]:
+    """Send every crop x type summary of ``level`` that is due at ``now`` (aware, EAT).
+    Returns the claimed slot keys."""
+    now = (now or datetime.now(levels.EAT)).astimezone(levels.EAT)
+    naive_now = now.replace(tzinfo=None)
+    stamps = _last_stamps()
+    done = []
+    for crop in (crops if crops is not None else active_crops(naive_now)):
+        rows = {r["notification_type"]: r for r in levels.rows_for(crop)}
+        claimed = {}      # type -> (start, end)
+        for ntype, row in rows.items():
+            key = levels.slot_key(crop, ntype, level)
+            if not levels.due(row, level, stamps.get(key), now):
+                continue
+            prev = _claim(key, level, row, now)
+            if prev is False:
+                continue
+            start, end = levels.window(level, prev, now)
+            claimed[ntype] = (start.replace(tzinfo=None), end.replace(tzinfo=None))
+            done.append(key)
+        if not claimed:
+            continue
+        try:
+            _send_crop(crop, level, claimed, now)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), f"notification summary: {crop} / {level}")
+    return done
+
+
+def _send_crop(crop, level, claimed: dict, now) -> int:
+    by_type = {t: events.events_between(crop, t, s, e) for t, (s, e) in claimed.items()}
+    by_type = {t: evs for t, evs in by_type.items() if evs}
+    if not by_type:
+        return 0
+    start = min(s for s, _ in claimed.values())
+    end = max(e for _, e in claimed.values())
+    people = partition_by_recipient(by_type)
+    ok = enabled_emails(people)
+    figures = {}
+    if level in FIGURE_LEVELS and any(t in by_type for t in FIGURE_TYPES):
+        figures = week_figures(crop, (end - timedelta(days=1)).date())
+    sent = 0
+    for addr in sorted(people):
+        if addr not in ok:
+            continue
+        sections, farms, company = [], set(), None
+        used_figures = False
+        for ntype in levels.TYPES:
+            evs = people[addr].get(ntype)
+            if not evs:
+                continue
+            sec = {"type": ntype, "label": levels.TYPES[ntype], "events": [event_item(e) for e in evs], "figures": []}
+            if ntype in FIGURE_TYPES and figures and not used_figures:
+                sec["figures"], used_figures = figures, True
+            sections.append(sec)
+            farms |= {e["farm"] for e in evs if e.get("farm")}
+            company = company or next((e["company"] for e in evs if e.get("company")), None)
+        if not sections:
+            continue
+        try:
+            _send(addr, crop, level, start, end, sections, farms, company)
+            sent += 1
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), f"notification summary email: {addr} / {crop} / {level}")
+    frappe.db.commit()
+    return sent
+
+
+# ── scheduler entries ───────────────────────────────────────────────────────
+
+
+def run_hourly(now: datetime | None = None) -> list[str]:
+    """Frappe ``hourly`` hook."""
+    return send_level("hourly", now)
+
+
+def run_slots(now: datetime | None = None) -> list[str]:
+    """Called by the 15-minute dispatcher: daily, weekly and monthly summaries that are due."""
+    out = []
+    for level in ("daily", "weekly", "monthly"):
+        out += send_level(level, now)
+    return out
+
+
+def purge_weekly() -> int:
+    """Frappe ``weekly`` hook: drop events past retention."""
+    return events.purge_old()

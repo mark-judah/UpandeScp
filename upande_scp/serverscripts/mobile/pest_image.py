@@ -240,22 +240,37 @@ def attach_scouting_photo():
             gh = gh or ""
             esc = frappe.utils.escape_html
             label = subject_name
-            frappe.sendmail(
-                recipients=recipients,
-                subject=f"Unidentified {kind} photo — {label}",
-                message=(
-                    f"<p>A scout flagged an unidentified {kind} and attached a photo.</p>"
-                    "<ul>"
-                    f"<li><b>{kind.capitalize()}:</b> {esc(label)}</li>"
-                    f"<li><b>Trap:</b> {esc(trap) or '—'}</li>"
-                    f"<li><b>Greenhouse:</b> {esc(gh) or '—'}</li>"
-                    f"<li><b>Scouting Entry:</b> {entry}</li>"
-                    + (f"<li><b>Caption:</b> {esc(caption)}</li>" if caption else "")
-                    + "</ul><p>Photo attached.</p>"
-                ),
-                attachments=[{"fname": fname, "fcontent": content}],
-                sender=report_sender(company_of_warehouse(gh or block)),
+            subject = f"Unidentified {kind} photo — {label}"
+            message = (
+                f"<p>A scout flagged an unidentified {kind} and attached a photo.</p>"
+                "<ul>"
+                f"<li><b>{kind.capitalize()}:</b> {esc(label)}</li>"
+                f"<li><b>Trap:</b> {esc(trap) or '—'}</li>"
+                f"<li><b>Greenhouse:</b> {esc(gh) or '—'}</li>"
+                f"<li><b>Scouting Entry:</b> {entry}</li>"
+                + (f"<li><b>Caption:</b> {esc(caption)}</li>" if caption else "")
+                + "</ul><p>Photo attached.</p>"
             )
+            company = company_of_warehouse(gh or block)
+
+            def _send_now():
+                frappe.sendmail(
+                    recipients=recipients, subject=subject, message=message,
+                    attachments=[{"fname": fname, "fcontent": content}],
+                    sender=report_sender(company),
+                )
+
+            from upande_scp.serverscripts.notify import events
+
+            events.record(
+                "unidentified_photo", events.crop_of_entry(entry), title=subject,
+                farm=frappe.db.get_value("Warehouse", gh or block, "custom_farm") if (gh or block) else None,
+                company=company, place=gh or block or "", ref_doctype="Scouting Entry", ref_name=entry,
+                payload={"kind": kind, "subject": label, "trap": trap or "", "caption": caption or "",
+                         "file": file_url},
+                recipients=recipients, send_instant=_send_now,
+            )
+            frappe.db.commit()
     except Exception:
         frappe.log_error("attach_scouting_photo: GM email failed", frappe.get_traceback())
 

@@ -538,15 +538,14 @@ def send_alert(fig, *, only_to=None) -> dict:
             "threshold_per_ha": fig["threshold_per_ha"], "crossed_on": fig["crossed_on"],
             "days": frappe.as_json([{"date": str(d["date"]), "count": d["count"]} for d in fig["daily"]]),
             "scouts": ", ".join(fig["scouts"]),
-            "status": "Sent", "emailed_at": frappe.utils.now_datetime(),
-            "recipients": ", ".join(recipients),
+            "status": "Sent", "recipients": ", ".join(recipients),
         })
         try:
             doc.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             return {"sent": False, "reason": "already alerted this round"}
         name = doc.name
-    try:
+    def _send_now():
         frappe.sendmail(
             recipients=recipients,
             subject=subject(fig, test=bool(only_to)),
@@ -555,14 +554,38 @@ def send_alert(fig, *, only_to=None) -> dict:
             reference_name=name,
             sender=report_sender(block_company(fig["block"])),
         )
-    except Exception:
-        # Nothing went out: drop the record so the next entry tries again.
-        if name:
-            frappe.delete_doc(DOCTYPE, name, ignore_permissions=True, force=True)
-        frappe.log_error(frappe.get_traceback(), f"cumulative alert email: {fig['block']} / {fig['observation']}")
-        return {"sent": False, "reason": "send failed"}
+
+    if only_to:
+        # A test goes straight to its one address: no event, no levels.
+        try:
+            _send_now()
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), f"cumulative alert email: {fig['block']} / {fig['observation']}")
+            return {"sent": False, "reason": "send failed"}
+        frappe.db.commit()
+        return {"sent": True, "name": name, "recipients": recipients}
+
+    # The crossing is logged for the crop's notification levels; the email goes out now only
+    # when Instant is ticked for per-ha alerts (by default it rolls up into the weekly summary).
+    # The doc above stays either way: it is the once-per-round marker.
+    from upande_scp.serverscripts.notify import events
+
+    unit = "per ha"
+    result = events.record(
+        "per_ha_alert", fig["crop"], title=f"{fig['observation']}: {fig['per_ha']:.1f} {unit} in {fig['block']}",
+        farm=fig["farm"] or None, company=block_company(fig["block"]), place=fig["block"],
+        ref_doctype=DOCTYPE, ref_name=name,
+        payload={"kind": fig["kind"], "observation": fig["observation"], "per_ha": fig["per_ha"],
+                 "threshold_per_ha": fig["threshold_per_ha"], "cumulative": fig["cumulative"],
+                 "area_ha": fig["area_ha"], "round_start": str(fig["round_start"]),
+                 "round_end": str(fig["round_end"]), "crossed_on": str(fig["crossed_on"] or "")},
+        recipients=recipients, send_instant=_send_now,
+    )
+    if result.get("instant_sent") and name:
+        frappe.db.set_value(DOCTYPE, name, "emailed_at", frappe.utils.now_datetime(), update_modified=False)
     frappe.db.commit()
-    return {"sent": True, "name": name, "recipients": recipients}
+    return {"sent": bool(result.get("instant_sent")), "recorded": True, "name": name, "recipients": recipients,
+            "instant": bool(result.get("instant"))}
 
 
 # ── hook ────────────────────────────────────────────────────────────────────
@@ -635,8 +658,11 @@ def farm_summary(blocks, figs, scouted, area_of) -> list:
 
 @frappe.whitelist()
 def get_round_per_ha(crop="Avocado", farm=None, block=None, day=None) -> dict:
-    """The current round's cumulative per-ha figures for a crop's blocks (all the
-    farm's blocks, or one): ``{"round": {...}, "blocks": [{block, farm, area_ha,
+    """The cumulative per-ha figures of the round holding ``day`` (today by default;
+    the Application Floor Plan passes the week on its timeline) for a crop's blocks
+    (all the farm's blocks, or one). ``thresholds`` lists the per-ha line of every
+    observation that has one, so a block scouted clean can still be judged "below".
+    Returns ``{"round": {...}, "blocks": [{block, farm, area_ha,
     observations: [...]}], "farm_per_ha": {kind|observation: {...}}}``."""
     from upande_scp.serverscripts.common import crop_scope
 
@@ -678,6 +704,10 @@ def get_round_per_ha(crop="Avocado", farm=None, block=None, day=None) -> dict:
         "round": {"start": str(start), "end": str(end), "days": days, "label": _round_label(start, end, days)},
         "blocks": out_blocks,
         "summary": summary,
+        "thresholds": [
+            {"kind": k, "observation": o, "threshold_per_ha": effective_threshold(crop, k, o, t)}
+            for (k, o), t in sorted(thresholds(crop).items())
+        ],
         "no_area": [b["block"] for b in out_blocks if not b["area_ha"]],
     }
 

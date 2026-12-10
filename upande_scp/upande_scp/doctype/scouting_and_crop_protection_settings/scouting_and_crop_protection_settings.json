@@ -133,6 +133,10 @@
   "it_monitor_section",
   "it_latest_app_version",
   "it_event_retention_days",
+  "notifications_tab",
+  "notification_levels_section",
+  "notification_levels",
+  "notification_last_sent",
   "site_tab",
   "crops_section",
   "enabled_crops",
@@ -987,6 +991,31 @@
    "read_only": 1,
    "label": "Report email last sent",
    "description": "JSON: when each report email last went out. Written by the dispatcher."
+  },
+  {
+   "fieldname": "notifications_tab",
+   "fieldtype": "Tab Break",
+   "label": "Notifications"
+  },
+  {
+   "fieldname": "notification_levels_section",
+   "fieldtype": "Section Break",
+   "label": "Notification levels"
+  },
+  {
+   "fieldname": "notification_levels",
+   "fieldtype": "Table",
+   "label": "Notification levels",
+   "options": "SCP Notification Level",
+   "description": "Per crop and notice: send instantly, or roll up hourly, daily, weekly or monthly. A crop and notice with no row uses the defaults. Edited from the SCP app's settings."
+  },
+  {
+   "fieldname": "notification_last_sent",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "read_only": 1,
+   "label": "Notification last sent",
+   "description": "JSON: when each crop|type|level summary last went out. Written by the notification dispatcher."
   },
   {
    "fieldname": "site_tab",

@@ -5,6 +5,7 @@
  *   • Access            — assign Spray Plan Creators to farms (legacy).
  *   • Spray Plan        — Spray Plan Settings (Single doctype) form.
  *   • Accounts          — cost-centre attribution + the GL account overrides.
+ *   • Notifications     — how often each notice reaches people, per crop.
  *   • Farms & Map       — Map Settings + per-farm coordinates.
  *   • Crop groups       — which crops sit together behind one section, Copy
  *                         from Production, each crop's Production link.
@@ -20,6 +21,7 @@
 import { useEffect, useState } from "react";
 import {
   Accessibility,
+  Bell,
   Gauge,
   Layers,
   ListOrdered,
@@ -40,6 +42,9 @@ import { FarmMapTab } from "@/components/settings/FarmMapTab";
 import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
 import { OrderingTab } from "@/components/settings/OrderingTab";
+import { NotificationsTab } from "@/components/settings/NotificationsTab";
+import { parseCropsParam } from "@/lib/crop-groups";
+import { cropDisplayName } from "@/lib/router";
 import { CropOverridesCard } from "@/components/settings/CropOverridesCard";
 import { CropGroupsTab } from "@/components/settings/CropGroupsTab";
 import { fetchCropSettings, type CropSettings } from "@/lib/settings-api";
@@ -52,7 +57,7 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "farms", "accessibility", "crop-groups",
+  "access", "spray-plan", "accounts", "thresholds", "ordering", "notifications", "farms", "accessibility", "crop-groups",
 ] as const;
 type TabId = (typeof TABS)[number];
 
@@ -278,6 +283,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 <ListOrdered />
                 Ordering
               </TabsTrigger>
+              <TabsTrigger value="notifications">
+                <Bell />
+                Notifications
+              </TabsTrigger>
               <TabsTrigger value="farms">
                 <MapPin />
                 Farms & Map
@@ -345,6 +354,12 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
             </TabsContent>
             <TabsContent value="ordering">
               <OrderingTab />
+            </TabsContent>
+            <TabsContent value="notifications">
+              <NotificationsTab
+                crop={crop}
+                crops={parseCropsParam(window.location.hash).map(cropDisplayName)}
+              />
             </TabsContent>
             <TabsContent value="farms">
               {bundle ? (

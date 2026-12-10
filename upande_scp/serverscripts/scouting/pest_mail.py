@@ -111,6 +111,18 @@ def _send(recipients, subject, message, attachments, place, reference=None):
     )
 
 
+def _record(ntype, place, entry, title, ref, recipients, payload, send_instant) -> dict:
+    """Log the notice under its crop (the entry's); send it now only if the crop ticks Instant."""
+    from upande_scp.serverscripts.notify import events
+
+    return events.record(
+        ntype, events.crop_of_entry(entry), title=title, farm=place.get("farm"),
+        company=company_of_warehouse(place.get("warehouse")),
+        place=place.get("warehouse") or "", ref_doctype=ref[0], ref_name=ref[1],
+        payload=payload, recipients=recipients, send_instant=send_instant,
+    )
+
+
 # -- general observation photo -------------------------------------------------
 
 
@@ -178,14 +190,17 @@ def notify_observation_photos(now=None) -> dict:
                 continue
             count = _count_of(entry, subject, stage)
             label = subject + (f" ({stage})" if stage else "")
-            _send(
-                recipients,
-                f"{label} photographed: {place.get('warehouse') or entry}",
-                observation_message(entry, place, subject, stage, count, caption, len(attachments)),
-                attachments, place, ("Scouting Entry", entry),
+            title = f"{label} photographed: {place.get('warehouse') or entry}"
+            message = observation_message(entry, place, subject, stage, count, caption, len(attachments))
+            result = _record(
+                "pest_photo", place, entry, title, ("Scouting Entry", entry), recipients,
+                {"subject": subject, "stage": stage, "count": count, "caption": caption,
+                 "photos": len(attachments), "scout": place.get("scouts_name") or ""},
+                lambda: _send(recipients, title, message, attachments, place, ("Scouting Entry", entry)),
             )
+            # "Sent" is the once-only flag: the notice is logged (and mailed now when Instant is on).
             _mark(names, "Sent")
-            sent += 1
+            sent += 1 if result.get("instant_sent") else 0
         except Exception:
             frappe.log_error(frappe.get_traceback(), f"pest photo email: {entry} / {subject}")
         frappe.db.commit()
@@ -222,10 +237,13 @@ def send_verification_request(doc, photo_urls) -> bool:
     link = app_link(place.get("crop_scouted"), "confirmations")
     foot = f"Is this in fact {escape_html(doc.pest)}? <a href='{link}'>Verify or reject</a>"
     attachments = file_attachments(doc.scouting_entry, photo_urls)
-    _send(
-        recipients,
-        f"Verify {label}: {place.get('warehouse') or doc.scouting_entry}",
-        _card(f"Please verify {label}", rows, foot),
-        attachments, place, ("Pest Confirmation", doc.name),
+    title = f"Verify {label}: {place.get('warehouse') or doc.scouting_entry}"
+    card = _card(f"Please verify {label}", rows, foot)
+    _record(
+        "lab_confirmation", place, doc.scouting_entry, title, ("Pest Confirmation", doc.name), recipients,
+        {"pest": doc.pest, "stage": doc.get("stage") or "", "scout": doc.get("scout_name") or "",
+         "features_present": ticked, "lab_notes": doc.get("lab_notes") or "",
+         "scouting_entry": doc.scouting_entry},
+        lambda: _send(recipients, title, card, attachments, place, ("Pest Confirmation", doc.name)),
     )
     return True

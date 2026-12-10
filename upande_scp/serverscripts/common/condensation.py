@@ -437,13 +437,24 @@ def _notify(alert, farm: str, house: str, run: dict) -> list[str]:
             }).insert(ignore_permissions=True)
         except Exception:
             frappe.log_error(frappe.get_traceback(), "condensation notice")
-    if emails:
-        try:
-            frappe.sendmail(recipients=emails, subject=f"{SUBJECT}: {short}", message=f"<p>{body}</p>",
-                            reference_doctype=ALERT, reference_name=alert.name,
-                            sender=report_sender(company))
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "condensation email")
+    def _send():
+        frappe.sendmail(recipients=emails, subject=f"{SUBJECT}: {short}", message=f"<p>{body}</p>",
+                        reference_doctype=ALERT, reference_name=alert.name,
+                        sender=report_sender(company))
+
+    from upande_scp.serverscripts.notify import events
+
+    try:
+        crop = next(iter(events.crops_for_houses([house])), None)
+        events.record(
+            "condensation", crop, title=f"{SUBJECT}: {short}", farm=farm, company=company, place=short,
+            ref_doctype=ALERT, ref_name=alert.name,
+            payload={"text": body, "hours": run["hours"], "min_spread": alert.min_spread,
+                     "max_rh": run["max_rh"], "start": str(run["start"]), "end": str(run["end"])},
+            recipients=emails, send_instant=_send if emails else None,
+        )
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "condensation email")
     return sorted(in_app | set(emails))
 
 

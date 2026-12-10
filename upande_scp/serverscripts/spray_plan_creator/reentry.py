@@ -254,11 +254,43 @@ def _send_email(users: list[str], subject: str, body: str, wo_name: str, company
 	return sent
 
 
-def _announce(wo, farm, subject_prefix: str, text: str, houses: list[str]) -> list[str]:
+def _announce(wo, farm, subject_prefix: str, text: str, houses: list[str], ntype: str = "sprayed", payload=None) -> list[str]:
+	"""Bell (always) + the email notice. The notice is recorded once per crop of the houses
+	in the notification event log; the email itself goes out now only when the crop's levels
+	tick Instant for ``ntype`` (otherwise it reaches people through the hourly/daily/... summary)."""
+	from upande_scp.serverscripts.notify import events
+
 	link = f"#/{_crop_slug_for_farm(farm)}/reentry"
 	bell, mail = _recipients(wo, farm)
 	notified = N.notify(bell, text, text, "Work Order", wo.name, category=CATEGORY, link=link)
-	_send_email(mail, f"{subject_prefix}: {', '.join(house_label(h) for h in houses)}", text, wo.name, wo.get("company"))
+	subject = f"{subject_prefix}: {', '.join(house_label(h) for h in houses)}"
+	state = {"sent": None}
+
+	def _once():
+		# One email however many crops the houses span.
+		if state["sent"] is None:
+			state["sent"] = bool(_send_email(mail, subject, text, wo.name, wo.get("company")))
+		return state["sent"]
+
+	crops = events.crops_for_houses(houses)
+	if not crops:
+		from upande_scp.serverscripts.common import crop_catalog
+
+		crops = [c for c in [crop_catalog.crop_for_farm(farm)] if c]
+	emails = [a for a in (_email_for(u) for u in mail) if a]
+	for crop in crops or [None]:
+		try:
+			events.record(
+				ntype, crop, title=subject, farm=farm, company=wo.get("company"),
+				place=", ".join(house_label(h) for h in houses),
+				ref_doctype="Work Order", ref_name=wo.name,
+				payload={"text": text, "houses": houses, **(payload or {})},
+				recipients=emails, send_instant=_once,
+			)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"reentry: record {ntype}")
+			if not crops or crop is None:
+				_once()
 	return notified
 
 
@@ -277,7 +309,11 @@ def notify_sprayed(wo) -> list[str]:
 		wo.custom_harvest_after,
 		wo.custom_reentry_period_hrs,
 	)
-	notified = _announce(wo, farm, "Sprayed", text, houses)
+	notified = _announce(
+		wo, farm, "Sprayed", text, houses, "sprayed",
+		{"products": _products(wo), "ended_at": str(ended), "reentry_time": str(wo.custom_reentry_time or ""),
+		 "harvest_after": str(wo.custom_harvest_after or "")},
+	)
 	frappe.db.set_value("Work Order", wo.name, "custom_reentry_notified", 1, update_modified=False)
 	return notified
 
@@ -320,7 +356,7 @@ def notify_cleared(now=None) -> dict:
 				_announce(
 					wo, farm, "Safe to re-enter",
 					f"{label} is safe to re-enter (since {_hhmm(r.custom_reentry_time)}).",
-					houses,
+					houses, "reentry_cleared", {"kind": "reentry", "reentry_time": str(r.custom_reentry_time)},
 				)
 				frappe.db.set_value(
 					"Work Order", wo.name, "custom_reentry_cleared_notified", 1, update_modified=False
@@ -330,7 +366,7 @@ def notify_cleared(now=None) -> dict:
 				_announce(
 					wo, farm, "Harvest may resume",
 					f"{label}: pre-harvest interval over, harvest may resume.",
-					houses,
+					houses, "reentry_cleared", {"kind": "harvest", "harvest_after": str(r.custom_harvest_after)},
 				)
 				frappe.db.set_value(
 					"Work Order", wo.name, "custom_phi_cleared_notified", 1, update_modified=False

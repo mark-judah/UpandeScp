@@ -1,0 +1,127 @@
+{
+ "actions": [],
+ "creation": "2026-12-10 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "crop",
+  "notification_type",
+  "instant",
+  "hourly",
+  "daily",
+  "daily_time",
+  "weekly",
+  "weekly_day",
+  "weekly_time",
+  "monthly",
+  "monthly_day",
+  "monthly_time",
+  "email",
+  "text",
+  "whatsapp"
+ ],
+ "fields": [
+  {
+   "fieldname": "crop",
+   "fieldtype": "Link",
+   "label": "Crop",
+   "options": "Crop Scouted",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "notification_type",
+   "fieldtype": "Select",
+   "label": "Notification type",
+   "options": "reentry_cleared\nlab_confirmation\nsprayed\ncondensation\npest_photo\nunidentified_photo\nper_ha_alert\nthreshold_alert",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "instant",
+   "fieldtype": "Check",
+   "label": "Instant",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "hourly",
+   "fieldtype": "Check",
+   "label": "Hourly",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "daily",
+   "fieldtype": "Check",
+   "label": "Daily",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "daily_time",
+   "fieldtype": "Time",
+   "label": "Daily time"
+  },
+  {
+   "fieldname": "weekly",
+   "fieldtype": "Check",
+   "label": "Weekly",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "weekly_day",
+   "fieldtype": "Select",
+   "label": "Weekly day",
+   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday"
+  },
+  {
+   "fieldname": "weekly_time",
+   "fieldtype": "Time",
+   "label": "Weekly time"
+  },
+  {
+   "fieldname": "monthly",
+   "fieldtype": "Check",
+   "label": "Monthly",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "monthly_day",
+   "fieldtype": "Data",
+   "label": "Monthly day",
+   "description": "1 to 28, or last"
+  },
+  {
+   "fieldname": "monthly_time",
+   "fieldtype": "Time",
+   "label": "Monthly time"
+  },
+  {
+   "fieldname": "email",
+   "fieldtype": "Check",
+   "label": "Email",
+   "default": "1"
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Check",
+   "label": "Text"
+  },
+  {
+   "fieldname": "whatsapp",
+   "fieldtype": "Check",
+   "label": "WhatsApp"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-10 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "SCP Notification Level",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

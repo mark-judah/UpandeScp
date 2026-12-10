@@ -247,31 +247,40 @@ def schedule_bundle(now: datetime | None = None) -> dict:
     }
 
 
-def _claim(key, now: datetime) -> bool:
-    """Lock the last-sent row, re-check due, stamp and commit. False if someone beat us to it."""
+def stamp_claim(field, key, now: datetime, still_due) -> datetime | bool:
+    """Lock the ``field`` JSON row of the settings, re-check ``still_due(last)`` against
+    the freshly read stamp, stamp ``key`` with ``now`` and commit. Returns the previous
+    stamp (or None for a first send) on success, False when someone beat us to it or it
+    is no longer due. Shared by the report dispatcher and the notification summaries."""
     frappe.db.sql(
         "INSERT IGNORE INTO `tabSingles` (doctype, field, value) VALUES (%s, %s, %s)",
-        (SETTINGS, LAST_SENT_FIELD, "{}"),
+        (SETTINGS, field, "{}"),
     )
     row = frappe.db.sql(
         "SELECT value FROM `tabSingles` WHERE doctype=%s AND field=%s FOR UPDATE",
-        (SETTINGS, LAST_SENT_FIELD),
+        (SETTINGS, field),
     )
     stamps = _loads(row[0][0] if row else "{}")
     try:
         last = datetime.fromisoformat(stamps[key]) if stamps.get(key) else None
     except Exception:
         last = None
-    if not is_due(read_schedule()[key], last, now):
+    if not still_due(last):
         frappe.db.rollback()
         return False
     stamps[key] = now.isoformat()
     frappe.db.sql(
         "UPDATE `tabSingles` SET value=%s WHERE doctype=%s AND field=%s",
-        (json.dumps(stamps), SETTINGS, LAST_SENT_FIELD),
+        (json.dumps(stamps), SETTINGS, field),
     )
     frappe.db.commit()
-    return True
+    return last
+
+
+def _claim(key, now: datetime) -> bool:
+    """Lock the last-sent row, re-check due, stamp and commit. False if someone beat us to it."""
+    got = stamp_claim(LAST_SENT_FIELD, key, now, lambda last: is_due(read_schedule()[key], last, now))
+    return got is not False
 
 
 # ── the dispatcher ──────────────────────────────────────────────────────────
@@ -300,6 +309,13 @@ def dispatch(now: datetime | None = None) -> list:
         except Exception:
             frappe.db.rollback()
             frappe.log_error(frappe.get_traceback(), f"report email: {key}")
+    # Daily / weekly / monthly notification summaries ride the same tick.
+    try:
+        from upande_scp.serverscripts.notify import digest
+
+        sent += [f"notify:{k}" for k in digest.run_slots(now)]
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "notification summaries")
     return sent
 
 

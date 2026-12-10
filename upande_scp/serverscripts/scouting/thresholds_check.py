@@ -474,10 +474,35 @@ def _notify(name, finding, action, note="") -> list:
                 f"{finding['sections_scouted']}/{finding['sections_total']} sections scouted · "
                 f"reliability {finding['reliability']}."
             )
+    _record_alert(name, finding, action, users, subject, body, farm)
     return notifications.notify(
         users, subject, body, DOCTYPE, name, category="scouting",
         link=dashboard_link(finding["crop"]),
     )
+
+
+def _record_alert(name, finding, action, users, subject, body, farm) -> None:
+    """Log the raise/escalation for the crop's notification levels. There is no instant
+    email for alerts (the bell above is the instant notice); the event feeds the
+    summaries, which replaced the fixed 17:00 digest. Never blocks the alert."""
+    try:
+        from upande_scp.serverscripts.notify import events
+
+        events.record(
+            "threshold_alert", finding["crop"], title=subject, farm=farm,
+            company=frappe.db.get_value("Farm", farm, "company") if farm else None,
+            place=finding["warehouse"], ref_doctype=DOCTYPE, ref_name=name,
+            payload={
+                "action": action, "text": body, "observation": finding["observation"],
+                "stage": finding.get("stage") or "", "iso_week": finding["iso_week"],
+                "alert_type": finding.get("alert_type"), "measure": finding.get("measure"),
+                "value": finding.get("value"), "unit": finding.get("unit"),
+                "reliability": finding.get("reliability"), "section_label": finding.get("section_label") or "",
+            },
+            recipients=events.emails_for_users(users),
+        )
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "threshold check: record event")
 
 
 def _hot_spot_text(finding) -> tuple:

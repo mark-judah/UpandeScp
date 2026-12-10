@@ -315,6 +315,13 @@ class TestConfirmationFlow(PestConfirmationCase):
 
 
 class TestObservationPhotoEmail(PestConfirmationCase):
+    def setUp(self):
+        super().setUp()
+        # These tests are about the photo email: Instant ticked for pest photos (off by default).
+        p = patch("upande_scp.serverscripts.notify.events.instant_wanted", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
     def run_mail(self):
         from upande_scp.serverscripts.scouting import pest_mail
         return pest_mail.notify_observation_photos(now=add_to_date(now_datetime(), minutes=10))

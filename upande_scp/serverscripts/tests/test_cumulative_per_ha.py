@@ -143,6 +143,8 @@ class TestAlertOnRealBlock(unittest.TestCase):
             mock.patch.object(C, "recipients_for_block", return_value=["nobody@example.invalid"]),
             mock.patch("frappe.db.commit"),
             mock.patch("frappe.utils.nowdate", return_value="2026-03-06"),
+            # These tests are about the alert email itself: Instant ticked for per-ha alerts.
+            mock.patch("upande_scp.serverscripts.notify.events.instant_wanted", return_value=True),
         ]
         for p in patches:
             p.start()

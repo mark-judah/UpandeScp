@@ -296,3 +296,63 @@ class TestAlertKeySource(unittest.TestCase):
         self.assertEqual(tree, R.alert_key("B1", "pest", "Mites", d, "tree"))
         self.assertNotEqual(tree, R.alert_key("B1", "pest", "Mites", d, "trap"))
         self.assertTrue(R.alert_key("B1", "pest", "Mites", d, "trap").startswith("CPA-20261207-"))
+
+
+class TestTrapAlertOnRealBlock(TestAlertOnRealBlock):
+    """Trap catches alert against the trap threshold, apart from tree sightings."""
+
+    def setUp(self):
+        super().setUp()
+        self.trap = frappe.get_doc({
+            "doctype": "Trap", "farm": frappe.db.get_value("Warehouse", self.block, "custom_farm"),
+            "greenhouse": self.block, "trap_number": "ZZ test trap alert", "location": "Outdoor", "type": "General",
+        }).insert(ignore_permissions=True, ignore_links=True)
+
+    def trap_threshold(self, per_ha):
+        frappe.db.set_value("Pest Filter", self.pf, "trap_per_ha_threshold", per_ha)
+
+    def catch(self, day, count):
+        frappe.get_doc({
+            "doctype": "Scouting Entry", "naming_series": "SCE-.YYYY.-", "scouts_name": self.scout,
+            "greenhouse": self.block, "crop_scouted": self.crop, "date_of_capture": day, "time_of_capture": "08:00:00",
+            "trap_scouting_entry": [{"trap": self.trap.name, "pest": self.pest, "count": count, "location": "Outdoor"}],
+        }).insert(ignore_permissions=True, ignore_links=True, ignore_mandatory=True)
+
+    def alerts(self, source):
+        return frappe.db.count("Cumulative Pest Alert", {"warehouse": self.block, "observation": self.pest, "source": source})
+
+    def test_a_trap_catch_over_the_trap_threshold_alerts_once_as_trap(self):
+        self.threshold(0)
+        self.trap_threshold(0.01)
+        self.catch(ROUND_1[0], 3)
+        out = self.C.evaluate_block(self.block, ROUND_1[0])
+        self.assertEqual(out["sent"], [self.pest])
+        self.assertEqual(self.alerts("trap"), 1)
+        self.assertIn("traps", self.sent[0]["subject"])
+        self.catch(ROUND_1[1], 3)
+        self.C.evaluate_block(self.block, ROUND_1[1])
+        self.assertEqual((self.alerts("trap"), len(self.sent)), (1, 1))
+
+    def test_tree_and_trap_alert_separately_each_on_its_own_threshold(self):
+        self.threshold(0.01)
+        self.trap_threshold(0)
+        self.entry(ROUND_1[0], 2)
+        self.catch(ROUND_1[0], 50)   # no trap threshold: never alerts, however high
+        self.C.evaluate_block(self.block, ROUND_1[0])
+        self.assertEqual((self.alerts("tree"), self.alerts("trap")), (1, 0))
+        self.trap_threshold(0.01)
+        self.C.evaluate_block(self.block, ROUND_1[0])
+        self.assertEqual((self.alerts("tree"), self.alerts("trap")), (1, 1))
+
+    def test_hook_queues_every_block_a_recorded_trap_covers(self):
+        other = frappe.db.get_value("Warehouse", {"custom_farm": frappe.db.get_value("Warehouse", self.block, "custom_farm"),
+                                                  "name": ["!=", self.block], "is_group": 0})
+        if not other:
+            self.skipTest("farm has one block")
+        self.trap.append("covers_blocks", {"block": other})
+        self.trap.save(ignore_permissions=True)
+        doc = frappe._dict(block=None, greenhouse=self.block, date_of_capture="2026-03-02",
+                           trap_scouting_entry=[frappe._dict(trap=self.trap.name)])
+        with mock.patch("frappe.enqueue") as enq:
+            self.C.on_scouting_entry(doc)
+        self.assertEqual({c.kwargs["block"] for c in enq.call_args_list}, {self.block, other})

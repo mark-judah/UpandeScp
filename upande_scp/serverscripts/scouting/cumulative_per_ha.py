@@ -483,8 +483,8 @@ def alert_findings(crop, today=None) -> list:
 # ── the alert ───────────────────────────────────────────────────────────────
 
 
-def _alerted(block, kind, observation, round_start) -> bool:
-    return bool(frappe.db.exists(DOCTYPE, R.alert_key(block, kind, observation, round_start)))
+def _alerted(block, kind, observation, round_start, source="tree") -> bool:
+    return bool(frappe.db.exists(DOCTYPE, R.alert_key(block, kind, observation, round_start, source)))
 
 
 def evaluate_block(block, day=None) -> dict:
@@ -506,9 +506,16 @@ def evaluate_block(block, day=None) -> dict:
         _log(f"skip {block}: round {start}..{end} is over — a late sync does not alert")
         return {"skipped": "round is over", "block": block, "round_start": str(start)}
 
+    from upande_scp.serverscripts.scouting import trap_per_ha
+
     sent, passed = [], []
-    for fig in round_figures(crop, [block], start, end).get(block, []):
-        if not R.should_alert(fig["per_ha"], fig["threshold_per_ha"], _alerted(block, fig["kind"], fig["observation"], start)):
+    # Tree sightings and trap catches, each judged against its own threshold.
+    figs = round_figures(crop, [block], start, end).get(block, []) + \
+        trap_per_ha.trap_figures(crop, [block], start, end)[0].get(block, [])
+    for fig in figs:
+        source = fig.get("source") or "tree"
+        if not R.should_alert(fig["per_ha"], fig["threshold_per_ha"],
+                              _alerted(block, fig["kind"], fig["observation"], start, source)):
             continue
         passed.append(fig["observation"])
         result = send_alert(fig)
@@ -530,7 +537,7 @@ def send_alert(fig, *, only_to=None) -> dict:
     name = None
     if not only_to:
         doc = frappe.get_doc({
-            "doctype": DOCTYPE,
+            "doctype": DOCTYPE, "source": fig.get("source") or "tree",
             "crop": fig["crop"], "farm": fig["farm"] or None, "warehouse": fig["block"],
             "kind": fig["kind"], "observation": fig["observation"],
             "round_start": fig["round_start"], "round_end": fig["round_end"],
@@ -545,11 +552,14 @@ def send_alert(fig, *, only_to=None) -> dict:
         except frappe.DuplicateEntryError:
             return {"sent": False, "reason": "already alerted this round"}
         name = doc.name
+    # A trap figure reads "Fruit fly (traps)" in the email; the record keeps the pest.
+    shown = {**fig, "observation": f"{fig['observation']} (traps)"} if fig.get("source") == "trap" else fig
+
     def _send_now():
         frappe.sendmail(
             recipients=recipients,
-            subject=subject(fig, test=bool(only_to)),
-            message=render(fig, test=bool(only_to)),
+            subject=subject(shown, test=bool(only_to)),
+            message=render(shown, test=bool(only_to)),
             reference_doctype=DOCTYPE if name else None,
             reference_name=name,
             sender=report_sender(block_company(fig["block"])),
@@ -572,10 +582,11 @@ def send_alert(fig, *, only_to=None) -> dict:
 
     unit = "per ha"
     result = events.record(
-        "per_ha_alert", fig["crop"], title=f"{fig['observation']}: {fig['per_ha']:.1f} {unit} in {fig['block']}",
+        "per_ha_alert", fig["crop"], title=f"{shown['observation']}: {fig['per_ha']:.1f} {unit} in {fig['block']}",
         farm=fig["farm"] or None, company=block_company(fig["block"]), place=fig["block"],
         ref_doctype=DOCTYPE, ref_name=name,
-        payload={"kind": fig["kind"], "observation": fig["observation"], "per_ha": fig["per_ha"],
+        payload={"kind": fig["kind"], "observation": fig["observation"], "source": fig.get("source") or "tree",
+                 "per_ha": fig["per_ha"],
                  "threshold_per_ha": fig["threshold_per_ha"], "cumulative": fig["cumulative"],
                  "area_ha": fig["area_ha"], "round_start": str(fig["round_start"]),
                  "round_end": str(fig["round_end"]), "crossed_on": str(fig["crossed_on"] or "")},
@@ -596,18 +607,28 @@ def on_scouting_entry(doc, method=None) -> None:
     only checks the entry is a block entry and queues the recompute, one queued
     job per block at a time."""
     try:
+        blocks = set()
         block = (doc.get("block") or "").strip()
-        if not block or doc.get("greenhouse"):
-            return
-        frappe.enqueue(
-            "upande_scp.serverscripts.scouting.cumulative_per_ha.evaluate_block",
-            queue="short",
-            job_id=f"scp-cumulative-{frappe.local.site}-{block}",
-            deduplicate=True,
-            enqueue_after_commit=True,
-            block=block,
-            day=str(doc.get("date_of_capture") or ""),
-        )
+        if block and not doc.get("greenhouse"):
+            blocks.add(block)
+        # Trap readings (filed with the block in ``greenhouse``) recompute every
+        # block their traps cover — the catch is spread over the whole group.
+        traps = [r.get("trap") for r in (doc.get("trap_scouting_entry") or []) if r.get("trap")]
+        if traps:
+            from upande_scp.serverscripts.scouting import trap_per_ha
+
+            # Only block-grown crops: a rose house's trap readings queue nothing.
+            blocks |= {b for b in trap_per_ha.covered_blocks(traps) if is_block_crop(crop_for_block(b))}
+        for block in sorted(blocks):
+            frappe.enqueue(
+                "upande_scp.serverscripts.scouting.cumulative_per_ha.evaluate_block",
+                queue="short",
+                job_id=f"scp-cumulative-{frappe.local.site}-{block}",
+                deduplicate=True,
+                enqueue_after_commit=True,
+                block=block,
+                day=str(doc.get("date_of_capture") or ""),
+            )
     except Exception:
         frappe.log_error(frappe.get_traceback(), "cumulative alert: enqueue")
 

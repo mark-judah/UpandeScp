@@ -57,6 +57,12 @@ class TestTagSources(unittest.TestCase):
         # Thrips has no trap anywhere: its label stays as it was.
         self.assertEqual([f["observation"] for f in T.tag_sources(tree, trap)["C"]], ["Thrips"])
 
+    def test_labels_can_follow_a_wider_set_of_trapped_observations(self):
+        """A report labels every week alike: a week with no trap reading still says '· trees'."""
+        tree = {"B": [self.fig(BACTO, 2.0)]}
+        got = T.tag_sources(tree, {}, trapped={("pest", BACTO)})
+        self.assertEqual([f["observation"] for f in got["B"]], [f"{BACTO} · trees"])
+
     def test_a_trap_only_observation_has_no_total_line(self):
         got = T.tag_sources({}, {"B": [self.fig(BACTO, 1.0, "trap")]})
         self.assertEqual([f["observation"] for f in got["B"]], [f"{BACTO} · traps"])
@@ -152,7 +158,9 @@ class TestTheWeekCarriesBothSources(unittest.TestCase):
 
     def patched(self):
         tree = lambda crop, blocks, s, e, *a, **k: {self.block: [self.fig(BACTO, 4.4, "tree", 0)]}
-        trap = lambda crop, blocks, s, e: ({self.block: [self.fig(BACTO, 1.12, "trap", 1.0)]}, 2)
+        # Trap readings only in the week of 7 Dec: the week before has tree sightings alone.
+        trap = lambda crop, blocks, s, e: (
+            ({self.block: [self.fig(BACTO, 1.12, "trap", 1.0)]}, 2) if str(s) >= "2026-12-07" else ({}, 0))
         return mock.patch.object(self.C, "round_figures", side_effect=tree), \
             mock.patch.object(T, "trap_figures", side_effect=trap)
 
@@ -175,3 +183,5 @@ class TestTheWeekCarriesBothSources(unittest.TestCase):
         self.assertEqual(rep["off_target"], 2)
         cur = {f["observation"] for f in rep["weeks"][-1]["figures"] if f["block"] == self.block}
         self.assertIn(f"{BACTO} · traps", cur)
+        labels = {f["observation"] for w in rep["weeks"] for f in w["figures"] if f["block"] == self.block}
+        self.assertNotIn(BACTO, labels)   # never the bare name beside the sourced ones

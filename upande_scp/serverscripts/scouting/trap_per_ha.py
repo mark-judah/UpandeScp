@@ -170,12 +170,18 @@ def _labelled(fig, source) -> dict:
             "observation": f"{fig['observation']} · {SUFFIX[source]}"}
 
 
-def tag_sources(tree: dict, trap: dict) -> dict[str, list[dict]]:
+def trapped_in(trap: dict) -> set[tuple[str, str]]:
+    """``{(kind, observation)}`` that have a trap figure in ``trap``."""
+    return {(f["kind"], f["observation"]) for figs in trap.values() for f in figs}
+
+
+def tag_sources(tree: dict, trap: dict, trapped: set | None = None) -> dict[str, list[dict]]:
     """Tree and trap figures together, per block. Where an observation has trap
     figures anywhere, its lines read ``<obs> · traps`` / ``· trees`` and a block
     with both gets ``<obs> · total`` (the two per-ha figures added; no threshold —
-    the total is shown, never judged). Without trap figures nothing changes."""
-    trapped = {(f["kind"], f["observation"]) for figs in trap.values() for f in figs}
+    the total is shown, never judged). Without trap figures nothing changes.
+    ``trapped`` widens the labelled observations (a report labels all its weeks alike)."""
+    trapped = trapped_in(trap) | set(trapped or ())
     if not trapped:
         return tree
     out: dict = {}
@@ -205,3 +211,13 @@ def sourced_figures(crop, blocks, start, end) -> tuple[dict[str, list[dict]], in
 
     trap, off_target = trap_figures(crop, blocks, start, end)
     return tag_sources(C.round_figures(crop, blocks, start, end), trap), off_target
+
+
+def sourced_rounds(crop, blocks, rounds) -> list[tuple[dict[str, list[dict]], int]]:
+    """``sourced_figures`` for each ``(start, end)`` in ``rounds``, labelled alike: an
+    observation trapped in any of the rounds reads '· trees' in every one of them."""
+    from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+    raw = [(C.round_figures(crop, blocks, s, e), *trap_figures(crop, blocks, s, e)) for s, e in rounds]
+    trapped = set().union(*(trapped_in(trap) for _, trap, _ in raw)) if raw else set()
+    return [(tag_sources(tree, trap, trapped), off) for tree, trap, off in raw]

@@ -143,11 +143,13 @@ def week_report(crop: str, week_day, farms=None, weeks: int = TREND_WEEKS) -> di
 
         from upande_scp.serverscripts.scouting import trap_per_ha
 
-        history, off_target = [], 0
-        for i in range(weeks - 1, -1, -1):
-            start, end = R.round_bounds(R.as_date(week_day) - timedelta(days=days * i), days)
-            # Tree sightings and trap catches, labelled by source where both exist.
-            figs, off_target = trap_per_ha.sourced_figures(crop, blocks, start, end)
+        rounds = [R.round_bounds(R.as_date(week_day) - timedelta(days=days * i), days)
+                  for i in range(weeks - 1, -1, -1)]
+        # Tree sightings and trap catches, labelled by source alike in every week.
+        sourced = trap_per_ha.sourced_rounds(crop, blocks, rounds)
+        off_target = sourced[-1][1] if sourced else 0
+        history = []
+        for (start, end), (figs, _) in zip(rounds, sourced):
             history.append({
                 "label": f"Wk {start.isocalendar()[1]}" if days == 7 else f"{start:%-d %b}",
                 "start": start, "end": end,

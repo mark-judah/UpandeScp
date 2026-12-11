@@ -196,3 +196,12 @@ def tag_sources(tree: dict, trap: dict) -> dict[str, list[dict]]:
         figs.extend(_labelled(t, TRAP) for t in traps.values())
         out[block] = sorted(figs, key=lambda f: (-(f.get("per_ha") or 0), f["observation"]))
     return out
+
+
+def sourced_figures(crop, blocks, start, end) -> tuple[dict[str, list[dict]], int]:
+    """The reports' figures: tree and trap together (``tag_sources``), and the
+    round's off-target trap readings."""
+    from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+    trap, off_target = trap_figures(crop, blocks, start, end)
+    return tag_sources(C.round_figures(crop, blocks, start, end), trap), off_target

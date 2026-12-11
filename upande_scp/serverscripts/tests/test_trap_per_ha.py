@@ -130,3 +130,48 @@ class TestTrapFiguresOnSite(unittest.TestCase):
         alone, spread = 3 / self.areas[self.blocks[0]], 4 / sum(self.areas.values())
         self.assertEqual(mine[0]["trap"], other.name if alone > spread else self.trap.name)
         self.assertAlmostEqual(mine[0]["per_ha"], round(max(alone, spread), 2), places=2)
+
+
+class TestTheWeekCarriesBothSources(unittest.TestCase):
+    """digest.week_figures / week_report read figures through sourced_figures."""
+
+    def setUp(self):
+        from upande_scp.serverscripts.common import crop_catalog
+        from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+        self.C = C
+        blocks = [b for b in crop_catalog.greenhouses_for_crop("Avocado")
+                  if frappe.db.get_value("Warehouse", b, "custom_area_ha")]
+        if not blocks:
+            self.skipTest("no avocado block with an area")
+        self.block = blocks[0]
+
+    def fig(self, obs, per_ha, source, thr):
+        return {"block": self.block, "farm": "", "kind": "pest", "observation": obs, "per_ha": per_ha,
+                "cumulative": per_ha, "area_ha": 1.0, "threshold_per_ha": thr, "source": source}
+
+    def patched(self):
+        tree = lambda crop, blocks, s, e, *a, **k: {self.block: [self.fig(BACTO, 4.4, "tree", 0)]}
+        trap = lambda crop, blocks, s, e: ({self.block: [self.fig(BACTO, 1.12, "trap", 1.0)]}, 2)
+        return mock.patch.object(self.C, "round_figures", side_effect=tree), \
+            mock.patch.object(T, "trap_figures", side_effect=trap)
+
+    def test_week_figures_has_the_three_lines_and_judges_the_trap_one(self):
+        from upande_scp.serverscripts.notify import digest
+
+        a, b = self.patched()
+        with a, b:
+            got = {f["observation"]: f for f in digest.week_figures("Avocado", "2026-12-09") if f["block"] == self.block}
+        self.assertEqual(set(got), {f"{BACTO} · traps", f"{BACTO} · trees", f"{BACTO} · total"})
+        self.assertEqual(got[f"{BACTO} · traps"]["status"], "above")
+        self.assertNotEqual(got[f"{BACTO} · total"]["status"], "above")
+
+    def test_week_report_carries_the_sources_and_this_weeks_off_target_count(self):
+        from upande_scp.serverscripts.notify import digest
+
+        a, b = self.patched()
+        with a, b:
+            rep = digest.week_report("Avocado", "2026-12-09", weeks=2)
+        self.assertEqual(rep["off_target"], 2)
+        cur = {f["observation"] for f in rep["weeks"][-1]["figures"] if f["block"] == self.block}
+        self.assertIn(f"{BACTO} · traps", cur)

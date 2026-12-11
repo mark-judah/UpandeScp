@@ -96,9 +96,11 @@ def week_figures(crop: str, week_day) -> list[dict]:
 
         if not C.is_block_crop(crop):
             return []
+        from upande_scp.serverscripts.scouting import trap_per_ha
+
         start, end = R.round_bounds(week_day, C.round_days(crop))
         blocks = crop_catalog.greenhouses_for_crop(crop)
-        figs = C.round_figures(crop, blocks, start, end)
+        figs, _ = trap_per_ha.sourced_figures(crop, blocks, start, end)
         out = []
         for block in blocks:
             for f in figs.get(block, []):
@@ -139,10 +141,13 @@ def week_report(crop: str, week_day, farms=None, weeks: int = TREND_WEEKS) -> di
         groups = [{"label": render_email.readable_label(p) or "Blocks", "blocks": bl}
                   for p, bl in sorted(grouped.items(), key=lambda kv: kv[0].lower())]
 
-        history = []
+        from upande_scp.serverscripts.scouting import trap_per_ha
+
+        history, off_target = [], 0
         for i in range(weeks - 1, -1, -1):
             start, end = R.round_bounds(R.as_date(week_day) - timedelta(days=days * i), days)
-            figs = C.round_figures(crop, blocks, start, end)
+            # Tree sightings and trap catches, labelled by source where both exist.
+            figs, off_target = trap_per_ha.sourced_figures(crop, blocks, start, end)
             history.append({
                 "label": f"Wk {start.isocalendar()[1]}" if days == 7 else f"{start:%-d %b}",
                 "start": start, "end": end,
@@ -166,6 +171,7 @@ def week_report(crop: str, week_day, farms=None, weeks: int = TREND_WEEKS) -> di
             "farm": farm_names[0] if len(farm_names) == 1 else "",
             "logo": frappe.utils.get_url(logo) if logo else "",
             "groups": groups, "weeks": history,
+            "off_target": off_target,   # the current (last) week's
         }
     except Exception:
         frappe.log_error(frappe.get_traceback(), f"notification summary report: {crop}")

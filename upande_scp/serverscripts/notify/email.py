@@ -35,6 +35,7 @@ MAX_BAR_BLOCKS = 5   # blocks per "highest blocks" graph
 MAX_BAR_GRAPHS = 4
 NEAR_FRACTION = 0.5  # a reading at or above this share of its threshold is "near"
 TILES_PER_ROW = 4
+TOTAL_SUFFIX = " · total"   # trap_per_ha.tag_sources: trap + tree, shown but never judged
 
 INK = "#0a0a0a"
 TEXT = "#3a3a34"
@@ -425,7 +426,8 @@ def _week_model(report: dict) -> dict:
     cur = len(weeks) - 1
     cur_obs = sorted({o for (_, o) in cells[cur]}) if weeks else []
     return {"groups": groups, "area_of": area_of, "thr_of": thr_of, "cells": cells, "scouted": scouted,
-            "value": value, "avg": avg, "cur": cur, "cur_obs": cur_obs, "weeks": weeks}
+            "value": value, "avg": avg, "cur": cur, "cur_obs": cur_obs, "weeks": weeks,
+            "off_target": int(report.get("off_target") or 0)}
 
 
 def _active_obs(m, blocks) -> list[str]:
@@ -711,7 +713,14 @@ def _quality(m, week_no) -> str:
         names = ", ".join(_e(b) for b in noarea[:MAX_NAMED])
         more = f" and {len(noarea) - MAX_NAMED} more" if len(noarea) > MAX_NAMED else ""
         bits.append(f"No area recorded for {names}{more}, so they have no per-hectare figure.")
-    nothr = [o for o in m["cur_obs"] if not m["thr_of"].get(o)]
+    totals = [o for o in m["cur_obs"] if o.endswith(TOTAL_SUFFIX)]
+    if totals:
+        bits.append("Trap catches and tree sightings are each judged against its own threshold; "
+                    "the total adds the two and is shown for information, never judged.")
+    nothr = [o for o in m["cur_obs"] if not m["thr_of"].get(o) and not o.endswith(TOTAL_SUFFIX)]
+    if m["off_target"]:
+        bits.append(f"{_plural(m['off_target'], 'trap reading was', 'trap readings were')} of a pest "
+                    "the trap is not set for; they are not counted.")
     if nothr:
         bits.append(f"No threshold is set for {', '.join(_e(o) for o in nothr[:MAX_NAMED])}; "
                     "their figures are shown without a colour.")

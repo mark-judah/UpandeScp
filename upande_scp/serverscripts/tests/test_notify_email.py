@@ -195,3 +195,26 @@ class TestEmbeddedPhotos(unittest.TestCase):
         bad["payload"] = {"images": ["https://elsewhere/x.jpg"]}
         html = render([{"type": "unidentified_photo", "label": "Unidentified", "events": [ev, bad], "figures": []}], "daily")[1]
         self.assertEqual(html.count("<img embed="), 1)
+
+
+class TestTrapAndTreeSources(unittest.TestCase):
+    def sourced(self, off_target=0):
+        rep = report()
+        rep["off_target"] = off_target
+        rep["weeks"][-1]["figures"] = [
+            {"block": "B1 - KL", "observation": "Fruit fly · traps", "per_ha": 1.12, "threshold_per_ha": 1.0},
+            {"block": "B1 - KL", "observation": "Fruit fly · trees", "per_ha": 4.4, "threshold_per_ha": 0},
+            {"block": "B1 - KL", "observation": "Fruit fly · total", "per_ha": 5.52, "threshold_per_ha": 0},
+        ]
+        return render([{"type": "p", "label": "P", "events": [], "figures": [], "report": rep}])
+
+    def test_the_total_is_explained_and_not_listed_as_missing_a_threshold(self):
+        subject, html = self.sourced()
+        self.assertIn("Fruit fly · traps", html)
+        self.assertIn("each judged against its own threshold", html)
+        self.assertNotRegex(html, r"No threshold is set for[^<]*total")
+        self.assertIn("1 above threshold", subject)   # the trap line only, never the total
+
+    def test_off_target_readings_are_noted(self):
+        self.assertIn("3 trap readings were of a pest the trap is not set for", self.sourced(3)[1])
+        self.assertNotIn("trap readings were of a pest", self.sourced(0)[1])

@@ -282,6 +282,21 @@ class TestSummaries(SiteCase):
         self.assertEqual([(s["type"], bool(s["figures"])) for s in secs], [("per_ha_alert", True), ("threshold_alert", False)])
 
 
+    def test_the_weekly_report_goes_to_the_farm_with_no_alert_that_week(self):
+        figs = [{"block": "B1", "farm": "F", "observation": "Mites", "per_ha": 0.4, "threshold_per_ha": 1, "status": "below"}]
+        with mock.patch.object(digest, "week_figures", return_value=figs), \
+                mock.patch.object(digest, "week_report", return_value={"farm": "F"}), \
+                mock.patch.object(digest, "farm_recipients", return_value={"m@x.io": {"F"}}), \
+                mock.patch("frappe.db.get_value", return_value=None):
+            digest.send_level("weekly", at(2026, 12, 14, 7, 5), crops=[CROP])
+        self.assertEqual([m["recipients"] for m in self.mails], [["m@x.io"]])
+        secs = self.renders[0]["sections"]
+        self.assertEqual([(s["type"], s["events"], bool(s.get("report"))) for s in secs], [("per_ha_alert", [], True)])
+
+    def test_no_figures_and_no_alerts_sends_nothing_weekly(self):
+        digest.send_level("weekly", at(2026, 12, 14, 7, 5), crops=[CROP])
+        self.assertEqual(self.mails, [])
+
 class TestRetention(SiteCase):
     def test_events_older_than_400_days_are_deleted(self):
         now = datetime(2026, 12, 10, 12, 0)

@@ -246,36 +246,56 @@ def send_level(level: str, now: datetime | None = None, crops=None) -> list[str]
     return done
 
 
+def farm_recipients(farms) -> dict:
+    """``{email: {farm}}``: the people who hear about each farm's blocks (the same
+    rule as the per-ha alerts: the farm company's spray-plan creators, managers and
+    the farm's own manager role)."""
+    from upande_scp.serverscripts.scouting import cumulative_per_ha as C
+
+    out: dict = defaultdict(set)
+    for farm in sorted(f for f in farms if f):
+        for addr in C.recipients_for_farm(farm):
+            out[addr].add(farm)
+    return out
+
+
 def _send_crop(crop, level, claimed: dict, now) -> int:
+    """Send the crop's due summary. The weekly / monthly per-ha report goes out on its
+    day to each scouted farm's people even when nothing crossed a threshold that week:
+    the figures against their thresholds are the report, alerts are only part of it."""
     by_type = {t: events.events_between(crop, t, s, e) for t, (s, e) in claimed.items()}
     by_type = {t: evs for t, evs in by_type.items() if evs}
-    if not by_type:
-        return 0
     start = min(s for s, _ in claimed.values())
     end = max(e for _, e in claimed.values())
-    people = partition_by_recipient(by_type)
-    ok = enabled_emails(people)
-    figures = {}
     week_day = (end - timedelta(days=1)).date()
-    if level in FIGURE_LEVELS and any(t in by_type for t in FIGURE_TYPES):
-        figures = week_figures(crop, week_day)
+    figure_types = [t for t in levels.TYPES if t in FIGURE_TYPES and t in claimed] if level in FIGURE_LEVELS else []
+    figures = week_figures(crop, week_day) if figure_types else []
+    if not by_type and not figures:
+        return 0
+    people = partition_by_recipient(by_type)
+    by_farm = farm_recipients({f["farm"] for f in figures}) if figures else {}
+    ok = enabled_emails(set(people) | set(by_farm))
     reports: dict = {}
     sent = 0
-    for addr in sorted(people):
+    for addr in sorted(set(people) | set(by_farm)):
         if addr not in ok:
             continue
+        mine_evs = people.get(addr) or {}
         sections, farms, company = [], set(), None
         used_figures = False
-        mine = {e["farm"] for evs in people[addr].values() for e in evs if e.get("farm")}
+        mine = {e["farm"] for evs in mine_evs.values() for e in evs if e.get("farm")} | set(by_farm.get(addr) or ())
         for ntype in levels.TYPES:
-            evs = people[addr].get(ntype)
-            if not evs:
+            evs = mine_evs.get(ntype) or []
+            carries_figures = bool(figures) and not used_figures and ntype in FIGURE_TYPES and (
+                evs or (addr in by_farm and ntype == figure_types[0]))
+            if not evs and not carries_figures:
                 continue
             sec = {"type": ntype, "label": levels.TYPES[ntype], "events": [event_item(e) for e in evs], "figures": []}
             farms |= {e["farm"] for e in evs if e.get("farm")}
             company = company or next((e["company"] for e in evs if e.get("company")), None)
-            if ntype in FIGURE_TYPES and figures and not used_figures:
+            if carries_figures:
                 sec["figures"], used_figures = figures, True
+                farms |= set(by_farm.get(addr) or ())
                 key = frozenset(mine)
                 if key not in reports:
                     reports[key] = week_report(crop, week_day, mine)
@@ -284,6 +304,8 @@ def _send_crop(crop, level, claimed: dict, now) -> int:
             sections.append(sec)
         if not sections:
             continue
+        if company is None and farms:
+            company = frappe.db.get_value("Farm", sorted(farms)[0], "company")
         try:
             _send(addr, crop, level, start, end, sections, farms, company)
             sent += 1

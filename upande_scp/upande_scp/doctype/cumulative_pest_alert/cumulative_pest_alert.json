@@ -9,6 +9,7 @@
   "warehouse",
   "kind",
   "observation",
+  "source",
   "round_start",
   "round_end",
   "figure_section",
@@ -64,6 +65,15 @@
    "read_only": 1,
    "in_list_view": 1,
    "reqd": 1
+  },
+  {
+   "default": "tree",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Source",
+   "options": "tree\ntrap",
+   "read_only": 1
   },
   {
    "fieldname": "round_start",
@@ -155,7 +165,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-02 09:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Cumulative Pest Alert",

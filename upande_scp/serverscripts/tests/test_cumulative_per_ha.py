@@ -287,3 +287,12 @@ class TestAlertOnRealBlock(unittest.TestCase):
     def test_hook_never_raises(self):
         with mock.patch("frappe.enqueue", side_effect=RuntimeError("redis down")):
             self.C.on_scouting_entry(frappe._dict(block=self.block, greenhouse=None, date_of_capture="2026-03-02"))
+
+
+class TestAlertKeySource(unittest.TestCase):
+    def test_tree_key_is_unchanged_and_trap_key_differs(self):
+        d = date(2026, 12, 7)
+        tree = R.alert_key("B1", "pest", "Mites", d)
+        self.assertEqual(tree, R.alert_key("B1", "pest", "Mites", d, "tree"))
+        self.assertNotEqual(tree, R.alert_key("B1", "pest", "Mites", d, "trap"))
+        self.assertTrue(R.alert_key("B1", "pest", "Mites", d, "trap").startswith("CPA-20261207-"))

@@ -103,9 +103,12 @@ def should_alert(per_ha_value, threshold, already_alerted) -> bool:
         return False
 
 
-def alert_key(block, kind, observation, round_start) -> str:
-    """The dedupe record's name: stable for one block x observation x round."""
+def alert_key(block, kind, observation, round_start, source="tree") -> str:
+    """The dedupe record's name: stable for one block x observation x round x source.
+    A tree-observation key is the same as before sources existed."""
     raw = "|".join([block or "", kind or "", observation or "", str(as_date(round_start))])
+    if (source or "tree") != "tree":
+        raw += f"|{source}"
     return f"CPA-{as_date(round_start):%Y%m%d}-{hashlib.sha1(raw.encode()).hexdigest()[:10]}"
 
 

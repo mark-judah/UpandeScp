@@ -16,6 +16,7 @@
   "unit_type",
   "unit_column",
   "unit",
+  "covers_blocks",
   "location_section",
   "location_source",
   "location_fixes",
@@ -82,6 +83,13 @@
    "mandatory_depends_on": "eval:doc.unit_type"
   },
   {
+   "fieldname": "covers_blocks",
+   "fieldtype": "Table",
+   "label": "Also covers blocks",
+   "options": "Trap Covered Block",
+   "description": "Blocks besides its own whose area this trap's catch is spread over (one trap per block group)."
+  },
+  {
    "fieldname": "location_section",
    "fieldtype": "Section Break",
    "label": "Fixed Location"
@@ -136,7 +144,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-29 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Trap",

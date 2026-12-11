@@ -20,6 +20,7 @@
   "per_ha_low_threshold",
   "per_ha_moderate_threshold",
   "cumulative_per_ha_threshold",
+  "trap_per_ha_threshold",
   "per_ha_low_enabled",
   "per_ha_moderate_enabled",
   "per_ha_high_enabled",
@@ -56,7 +57,7 @@
   },
   {
    "default": "Percentage",
-   "description": "How the bands are read. Percentage: adjusted share of scouted stations carrying it (0–100). Count: average count per scouted station — only for a pest with a stage scouts record as a number.",
+   "description": "How the bands are read. Percentage: adjusted share of scouted stations carrying it (0\u2013100). Count: average count per scouted station \u2014 only for a pest with a stage scouts record as a number.",
    "fieldname": "measure",
    "fieldtype": "Select",
    "in_list_view": 1,
@@ -133,6 +134,12 @@
    "precision": "2"
   },
   {
+   "fieldname": "trap_per_ha_threshold",
+   "fieldtype": "Float",
+   "label": "Trap threshold per ha",
+   "description": "Trap catches per hectare of the area the trap covers, for the week. Judged separately from tree observations."
+  },
+  {
    "default": "0",
    "description": "Off by default: the per hectare measure today is the single High line.",
    "fieldname": "per_ha_low_enabled",
@@ -170,7 +177,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-02 09:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Pest Filter",

@@ -578,14 +578,18 @@ def sync_spray_session(payload) -> dict:
 			# token, so it is visible rather than a reason to lose the session.
 			team = payload.get("team")
 			if isinstance(team, list) and team:
-				SS._update_work_order_team(work_order, team, enforce_leave=False)
+				team_res = SS._update_work_order_team(work_order, team, enforce_leave=False)
+				produced["crew_warnings"] = list((team_res or {}).get("crew_warnings") or [])
 			started = SS._start_spray_session(
 				work_order,
 				started_at=moments["started_at"],
 				enforce_cutoff=False,
 				employee=payload.get("employee") or _supervisor_of(work_order),
 			)
-			produced["crew_warnings"] = (started or {}).get("crew_warnings") or []
+			produced["crew_warnings"] = list(dict.fromkeys(
+				list(produced.get("crew_warnings") or [])
+				+ list((started or {}).get("crew_warnings") or [])
+			))
 
 		# 3. end — submits the logsheet and fires the Material Issue at the spray's own
 		#    moment, which is the entry that decides the costing month.

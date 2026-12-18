@@ -154,6 +154,28 @@ def fetchScheduledApplications(start_date=None, end_date=None, on_date=None):
 		for wo in work_orders:
 			wo["required_items"] = by_wo.get(wo["name"], [])
 
+		# The crew of each plan (employee id, name, role), so a supervisor who spends the
+		# day offline still has real Employee ids to send back. Without it the handset
+		# rebuilt the crew from the `custom_spray_team` label and sent a team or display
+		# name as an id. Additive: older apps ignore the field.
+		crew: dict[str, list[dict]] = {}
+		for m in frappe.get_all(
+			"Custom Spray Plan Team Member",
+			filters={
+				"parent": ("in", [wo["name"] for wo in work_orders]),
+				"parenttype": "Work Order",
+				"parentfield": "custom_spray_plan_team_members",
+			},
+			fields=["parent", "employee", "employee_name", "role"],
+			order_by="idx asc",
+		):
+			crew.setdefault(m["parent"], []).append({
+				"id": m["employee"], "name": m["employee_name"] or m["employee"],
+				"role": m["role"] or "",
+			})
+		for wo in work_orders:
+			wo["members"] = crew.get(wo["name"], [])
+
 		# Who scanned each chemical and when, so a second phone (or a read-only viewer)
 		# shows "X scanned this at 07:12" with no signal.
 		from upande_scp.serverscripts.spray_plan_creator.spray_session import chemical_scans_of

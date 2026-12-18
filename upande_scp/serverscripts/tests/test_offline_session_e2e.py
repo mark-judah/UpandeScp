@@ -385,6 +385,21 @@ class TestTenSecondSessionCompletes(_GuardBase, unittest.TestCase):
         self.assertTrue(out["issue_stock_entry"])
 
 
+class TestBadCrewDoesNotRefuseTheSpray(_GuardBase, unittest.TestCase):
+    """A bare team name (what the handset sends when it could not load the crew) used
+    to fail Employee link validation and refuse the whole session (Dec 2026)."""
+
+    TAG = "E2E BC"
+
+    def test_a_team_name_as_the_crew_completes_and_warns(self):
+        p = self._payload(end_after_minutes=30)
+        p["team"] = [{"id": "NO SUCH TEAM CHEPSITO CSU 2", "name": "NO SUCH TEAM CHEPSITO CSU 2", "role": ""}]
+        out = OS.sync_spray_session(p)
+        self.assertEqual(out["status"], "Synced", out)
+        self.assertEqual(self._state(), SS.STATE_COMPLETED)
+        self.assertIn("NO SUCH TEAM", out["crew_warnings"] or "")
+
+
 class TestOneSecondSessionIsHeld(_GuardBase, unittest.TestCase):
     """With a minimum configured, a session of a second is held (the old incident)."""
 

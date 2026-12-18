@@ -77,6 +77,20 @@ class TestFetchScheduledApplications(unittest.TestCase):
 		for plan in plans[:50]:
 			self.assertEqual(plan["custom_type"], "Application Floor Plan")
 
+	def test_every_plan_carries_its_crew_rows_for_offline_use(self):
+		from upande_scp.serverscripts.mobile.scheduled_applications import (
+			fetchScheduledApplications,
+		)
+
+		plans = fetchScheduledApplications()
+		if not plans:
+			self.skipTest("no submitted floor plans on this site")
+		for plan in plans[:20]:
+			self.assertIsInstance(plan["members"], list)
+			for m in plan["members"]:
+				self.assertEqual(set(m), {"id", "name", "role"})
+				self.assertTrue(frappe.db.exists("Employee", m["id"]))
+
 	def test_every_plan_carries_its_required_items(self):
 		from upande_scp.serverscripts.mobile.scheduled_applications import (
 			fetchScheduledApplications,

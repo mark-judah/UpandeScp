@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from contextlib import contextmanager
 from typing import Any
 
@@ -1256,26 +1257,47 @@ def _sal_farm_for(wo) -> str:
     )
 
 
-def _sal_first_target_pest(wo) -> str | None:
-    """Parse wo.custom_targets (Code field, JSON) and return the first entry
-    that names a known Pest. Returns None if nothing matches."""
-    raw = (getattr(wo, "custom_targets", None) or "").strip()
+def _sal_target_names(raw) -> list[str]:
+    """Candidate target names from wo.custom_targets: a JSON list (strings or
+    dicts with name/pest/label) or plain text split on newlines/commas/semicolons."""
+    if isinstance(raw, str):
+        raw = raw.strip()
     if not raw:
-        return None
-    try:
-        targets = json.loads(raw)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(targets, list):
-        return None
-    for entry in targets:
-        name = None
+        return []
+    entries = None
+    if isinstance(raw, list):
+        entries = raw
+    else:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                entries = parsed
+        except (ValueError, TypeError):
+            pass
+    if entries is None:
+        entries = re.split(r"[\n\r,;]+", raw)
+    names = []
+    for entry in entries:
         if isinstance(entry, str):
             name = entry.strip()
         elif isinstance(entry, dict):
             name = (entry.get("name") or entry.get("pest") or entry.get("label") or "").strip()
-        if name and frappe.db.exists("Pest", name):
+        else:
+            name = ""
+        if name:
+            names.append(name)
+    return names
+
+
+def _sal_first_target_pest(wo) -> str | None:
+    """Return the first wo.custom_targets entry that names a known Pest (exact,
+    then case-insensitive). Diseases don't match (Link is to Pest). None if no match."""
+    for name in _sal_target_names(getattr(wo, "custom_targets", None)):
+        if frappe.db.exists("Pest", name):
             return name
+        hit = frappe.db.get_value("Pest", {"name": ["like", name]}, "name")
+        if hit and hit.lower() == name.lower():
+            return hit
     return None
 
 
@@ -1497,13 +1519,16 @@ def _start_spray_session(
     sms.flags.ignore_permissions = True
     sms.insert()
 
+    start_vals = {
+        "application_start_time": now.time(),
+        "start_time": now.time(),
+    }
+    if frappe.get_meta("Spray Application Logsheet").get_field("custom_application_start_at"):
+        start_vals["custom_application_start_at"] = now
     frappe.db.set_value(
         "Spray Application Logsheet",
         sal_name,
-        {
-            "application_start_time": now.time(),
-            "start_time": now.time(),
-        },
+        start_vals,
         update_modified=True,
     )
 
@@ -1658,6 +1683,87 @@ def update_work_order_team(work_order: str = None, team=None) -> dict[str, Any]:
     return _update_work_order_team(work_order, team, enforce_leave=True)
 
 
+def resolve_crew(team) -> tuple[list[dict[str, Any]], list[str]]:
+    """Turn whatever a handset sent as a crew into real Employee rows.
+
+    Each member's ``id`` (or ``employee``) is tried, then its ``name``, in this order:
+    an existing Employee name; a unique ACTIVE Employee with that ``employee_name``;
+    a Spray Team (by name or team_name), expanded to its members. Anything else is
+    dropped and returned so the caller can record it. Never raises for a bad row.
+    Returns ``(rows, dropped)``, rows being ``{employee, employee_name, role, via_team}``
+    (``via_team`` marks people who only came from a team's roster).
+    """
+    rows: list[dict[str, Any]] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+
+    def add(employee: str, supplied_name: str, role: str, via_team: bool = False) -> None:
+        if employee in seen:
+            return
+        seen.add(employee)
+        rows.append({
+            "via_team": via_team,
+            "employee": employee,
+            "employee_name": supplied_name
+            or frappe.db.get_value("Employee", employee, "employee_name")
+            or "",
+            "role": role,
+        })
+
+    def as_employee(value: str):
+        if frappe.db.exists("Employee", value):
+            return value
+        hits = frappe.get_all(
+            "Employee",
+            filters={"employee_name": value, "status": "Active"},
+            pluck="name",
+            limit=2,
+        )
+        return hits[0] if len(hits) == 1 else None
+
+    def as_team(value: str):
+        name = frappe.db.get_value("Spray Team", value, "name") or frappe.db.get_value(
+            "Spray Team", {"team_name": value}, "name"
+        )
+        if not name:
+            return None
+        return frappe.get_all(
+            "Spray Team Details",
+            filters={"parent": name, "parenttype": "Spray Team"},
+            fields=["name1", "role"],
+            order_by="idx asc",
+        )
+
+    for member in team or []:
+        if not isinstance(member, dict):
+            continue
+        ident = str(member.get("id") or member.get("employee") or "").strip()
+        label = str(member.get("name") or member.get("employee_name") or "").strip()
+        role = str(member.get("role") or "").strip()
+        if not ident and not label:
+            continue
+        supplied = label
+        done = False
+        for cand in dict.fromkeys(c for c in (ident, label) if c):
+            emp = as_employee(cand)
+            if emp:
+                # keep the supplied label only when it came with a real id; otherwise
+                # use the Employee's own name
+                add(emp, supplied if cand == ident and emp == ident else "", role)
+                done = True
+                break
+            members = as_team(cand)
+            if members is not None:
+                for m in members:
+                    if m.get("name1") and frappe.db.exists("Employee", m["name1"]):
+                        add(m["name1"], "", role or (m.get("role") or ""), via_team=True)
+                done = True
+                break
+        if not done:
+            dropped.append(ident or label)
+    return rows, dropped
+
+
 def _update_work_order_team(
     work_order: str = None, team=None, enforce_leave: bool = True
 ) -> dict[str, Any]:
@@ -1695,30 +1801,70 @@ def _update_work_order_team(
     if not frappe.db.exists("Work Order", work_order):
         frappe.throw(f"{work_order} does not exist.")
 
-    # `id` is the Employee, `name` its display name — the shape `plan-details.tsx`
-    # builds from `custom_spray_plan_team_members` and hands straight back.
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for member in team:
-        if not isinstance(member, dict):
-            continue
-        employee = str(member.get("id") or member.get("employee") or "").strip()
-        if not employee or employee in seen:
-            continue
-        seen.add(employee)
-        rows.append({
-            "employee": employee,
-            "employee_name": str(
-                member.get("name") or member.get("employee_name") or ""
-            ).strip(),
-            "role": str(member.get("role") or "").strip(),
-        })
+    # `id` is meant to be the Employee, `name` its display name — the shape
+    # `plan-details.tsx` builds from `custom_spray_plan_team_members`. A handset that
+    # could not load the crew rebuilds it from the `custom_spray_team` label instead, so
+    # `id` can arrive as a team name or a person's display name. Resolve rather than
+    # trust: an unresolvable id used to fail link validation and refuse the whole spray.
+    rows, dropped = resolve_crew(team)
+    if dropped:
+        crew_warnings_dropped = [
+            f"Crew entry not recognised and left out: {d}" for d in dropped
+        ]
+    else:
+        crew_warnings_dropped = []
 
-    # An empty team is refused rather than written: it is far more likely to be a
-    # screen that lost its state than a deliberate act, and overwriting a real team
-    # with nothing costs the logsheet its applicators.
+    existing = frappe.get_all(
+        "Custom Spray Plan Team Member",
+        filters={"parent": work_order, "parenttype": "Work Order",
+                 "parentfield": "custom_spray_plan_team_members"},
+        pluck="employee",
+    )
+    if rows and existing and all(r["via_team"] for r in rows):
+        # Only a team NAME was sent (a handset that could not load the crew rebuilt it
+        # from the plan's label). The plan already holds the people planned onto that
+        # team; the team's whole roster would overwrite them with everyone, present or
+        # not. Keep the snapshot and say so.
+        note = [
+            "Crew sent as a team name; the plan's own crew was kept "
+            f"({len(existing)} members)."
+        ]
+        from upande_scp.serverscripts.common import crew_availability as CA
+
+        CA.comment_on_work_order(work_order, note + crew_warnings_dropped)
+        return {
+            "success": True,
+            "work_order": work_order,
+            "members": len(existing),
+            "kept_existing_team": True,
+            "crew_warnings": note + crew_warnings_dropped,
+        }
+
     if not rows:
-        frappe.throw("A spray team needs at least one member with an employee.")
+        # An empty team is refused rather than written: it is far more likely to be a
+        # screen that lost its state than a deliberate act, and overwriting a real team
+        # with nothing costs the logsheet its applicators.
+        if enforce_leave:
+            if dropped:
+                frappe.throw(
+                    "None of the crew could be matched to an employee: "
+                    + ", ".join(dropped)
+                    + ". Pick the people from the list and confirm again."
+                )
+            frappe.throw("A spray team needs at least one member with an employee.")
+        # Replay of a spray that already happened: never refused for a bad crew. The
+        # Work Order's existing team snapshot stays, and the bad values are recorded.
+        if crew_warnings_dropped:
+            from upande_scp.serverscripts.common import crew_availability as CA
+
+            CA.comment_on_work_order(work_order, crew_warnings_dropped)
+        return {
+            "success": True,
+            "work_order": work_order,
+            "members": 0,
+            "kept_existing_team": True,
+            "crew_warnings": crew_warnings_dropped,
+        }
 
     # Crew availability TODAY — the crew is confirmed on the morning it sprays, so that
     # is the day that matters, not the plan's planned date (planning uses that one).
@@ -1731,6 +1877,10 @@ def _update_work_order_team(
         getdate(today()),
         can_block=bool(enforce_leave),
     )
+    if crew_warnings_dropped:
+        from upande_scp.serverscripts.common import crew_availability as CA
+
+        CA.comment_on_work_order(work_order, crew_warnings_dropped)
 
     frappe.db.delete(
         "Custom Spray Plan Team Member",
@@ -1747,7 +1897,7 @@ def _update_work_order_team(
             "parenttype": "Work Order",
             "parentfield": "custom_spray_plan_team_members",
             "idx": idx,
-            **row,
+            **{k: v for k, v in row.items() if k != "via_team"},
         })
         child.flags.ignore_permissions = True
         child.insert()
@@ -1769,7 +1919,7 @@ def _update_work_order_team(
         "success": True,
         "work_order": work_order,
         "members": len(rows),
-        "crew_warnings": crew_check["messages"],
+        "crew_warnings": crew_warnings_dropped + crew_check["messages"],
     }
 
 

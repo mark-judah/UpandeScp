@@ -64,7 +64,7 @@ def summarize(production_unit: str) -> dict:
 	for wh, d, n in frappe.db.sql(
 		"""select coalesce(nullif(block, ''), greenhouse) wh, max(date_of_capture), count(*)
 		   from `tabScouting Entry`
-		   where docstatus < 2 and (block in %(w)s or greenhouse in %(w)s)
+		   where is_evaluation = 0 and docstatus < 2 and (block in %(w)s or greenhouse in %(w)s)
 		   group by 1""",
 		{"w": tuple(blocks)},
 	):

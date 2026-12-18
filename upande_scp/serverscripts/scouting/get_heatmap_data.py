@@ -56,7 +56,7 @@ def getHeatmapData(date, greenhouse):
     try:
         scouting_entries = frappe.get_all(
             "Scouting Entry",
-            filters={"date_of_capture": date, "greenhouse": greenhouse},
+            filters={"date_of_capture": date, "greenhouse": greenhouse, "is_evaluation": 0},
             fields=["name", "zone", "bed", "greenhouse"],
             limit_page_length=0,
         )
@@ -208,7 +208,7 @@ def getAllScoutedGreenhouses(date):
             """
             SELECT DISTINCT greenhouse
             FROM `tabScouting Entry`
-            WHERE date_of_capture = %s
+            WHERE is_evaluation = 0 AND date_of_capture = %s
             ORDER BY greenhouse
             """,
             (date,),
@@ -233,7 +233,7 @@ def getRecentScoutingDates(date, limit=3):
             """
             SELECT DISTINCT date_of_capture
             FROM `tabScouting Entry`
-            WHERE date_of_capture <= %s
+            WHERE is_evaluation = 0 AND date_of_capture <= %s
             ORDER BY date_of_capture DESC
             LIMIT %s
             """,
@@ -259,7 +259,7 @@ def getRecentScoutingDatesPerGreenhouse(date, limit=3):
             """
             SELECT DISTINCT date_of_capture
             FROM `tabScouting Entry`
-            WHERE date_of_capture <= %s
+            WHERE is_evaluation = 0 AND date_of_capture <= %s
             ORDER BY date_of_capture DESC
             LIMIT %s
             """,
@@ -275,7 +275,7 @@ def getRecentScoutingDatesPerGreenhouse(date, limit=3):
             """
             SELECT DISTINCT greenhouse
             FROM `tabScouting Entry`
-            WHERE date_of_capture IN %(dates)s
+            WHERE is_evaluation = 0 AND date_of_capture IN %(dates)s
               AND greenhouse IS NOT NULL AND greenhouse != ''
             """,
             {"dates": tuple(date_list)},
@@ -289,7 +289,7 @@ def getRecentScoutingDatesPerGreenhouse(date, limit=3):
             """
             SELECT DISTINCT greenhouse, date_of_capture
             FROM `tabScouting Entry`
-            WHERE date_of_capture <= %(date)s
+            WHERE is_evaluation = 0 AND date_of_capture <= %(date)s
               AND greenhouse IN %(ghs)s
             ORDER BY greenhouse ASC, date_of_capture DESC
             """,

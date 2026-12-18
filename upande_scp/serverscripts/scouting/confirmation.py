@@ -82,6 +82,8 @@ def matching_finds(doc, rules=None) -> list:
 
     A find is a pest row with a count above zero. One assignment per pest and
     stage, however many plant sections reported it."""
+    if doc.get("is_evaluation"):
+        return []  # an evaluator's finds need no confirmation duty
     rules = _load_rules() if rules is None else rules
     if not rules:
         return []

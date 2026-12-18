@@ -109,7 +109,7 @@ def _collect(wk):
             SUM(tse.count) AS total_caught
         FROM `tabTrap Scouting Entry` tse
         JOIN `tabScouting Entry` se ON se.name = tse.parent
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
         GROUP BY WEEK(se.date_of_capture, 1)
         ORDER BY week_number
         """,
@@ -138,7 +138,7 @@ def _collect(wk):
             COUNT(DISTINCT tse.parent) AS scouting_entries
         FROM `tabTrap Scouting Entry` tse
         JOIN `tabScouting Entry` se ON se.name = tse.parent
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND tse.pest IS NOT NULL AND tse.pest != ''
         GROUP BY WEEK(se.date_of_capture, 1), tse.pest
         ORDER BY week_number, total_caught DESC
@@ -171,7 +171,7 @@ def _collect(wk):
         FROM `tabTrap Scouting Entry` tse
         JOIN `tabScouting Entry` se ON se.name = tse.parent
         LEFT JOIN `tabEmployee` emp ON emp.name = se.scouts_name
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND tse.count >= %s
           AND tse.pest IS NOT NULL AND tse.pest != ''
         ORDER BY tse.count DESC
@@ -192,7 +192,7 @@ def _collect(wk):
             FROM `tabTrap Scouting Entry` tse
             JOIN `tabScouting Entry` se ON se.name = tse.parent
             LEFT JOIN `tabEmployee` emp ON emp.name = se.scouts_name
-            WHERE se.date_of_capture BETWEEN %s AND %s
+            WHERE se.is_evaluation = 0 AND se.date_of_capture BETWEEN %s AND %s
               AND tse.pest = %s
               AND tse.count > 0
             ORDER BY se.date_of_capture, tse.count DESC

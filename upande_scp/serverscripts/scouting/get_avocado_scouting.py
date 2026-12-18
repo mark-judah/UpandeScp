@@ -20,6 +20,7 @@ def get_avocado_scouting():
     filters = {
         "date_of_capture": date_str,
         "crop_scouted": "Avocado",
+        "is_evaluation": 0,
     }
     if block:
         filters["block"] = block

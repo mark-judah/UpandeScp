@@ -77,7 +77,7 @@ def getScoutingObservations():
 
         greenhouse = frappe.form_dict.get("greenhouse") or ""
 
-        se_filters = {"date_of_capture": date_str}
+        se_filters = {"date_of_capture": date_str, "is_evaluation": 0}
         if greenhouse:
             se_filters["greenhouse"] = greenhouse
 

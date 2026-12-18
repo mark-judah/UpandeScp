@@ -71,7 +71,7 @@ def _build(greenhouse: str, obs_name: str, obs_kind: str) -> dict:
         SELECT DISTINCT se.date_of_capture
         FROM `tabScouting Entry` se
         JOIN `{table}` c ON c.parent = se.name
-        WHERE (se.greenhouse = %(gh)s OR se.block = %(gh)s)
+        WHERE se.is_evaluation = 0 AND (se.greenhouse = %(gh)s OR se.block = %(gh)s)
           AND c.{col} = %(obs)s
           AND se.date_of_capture >= DATE_SUB(CURDATE(), INTERVAL 90 DAY)
         ORDER BY se.date_of_capture DESC
@@ -94,7 +94,7 @@ def _build(greenhouse: str, obs_name: str, obs_kind: str) -> dict:
                COUNT(*) AS n
         FROM `tabScouting Entry` se
         JOIN `{table}` c ON c.parent = se.name
-        WHERE (se.greenhouse = %(gh)s OR se.block = %(gh)s)
+        WHERE se.is_evaluation = 0 AND (se.greenhouse = %(gh)s OR se.block = %(gh)s)
           AND c.{col} = %(obs)s
           AND se.date_of_capture IN %(dates)s
           AND se.zone IS NOT NULL AND se.zone != ''

@@ -275,12 +275,12 @@ def get_block_findings(blocks, days: int = 30) -> dict:
 		"""select se.block as block, 'pest' as kind, p.pest as name,
 		          sum(coalesce(p.count, 1)) as count, max(se.date_of_capture) as last_seen
 		   from `tabScouting Entry` se join `tabPests Scouting Entry` p on p.parent = se.name
-		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(p.pest, '') != ''
+		   where se.is_evaluation = 0 and se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(p.pest, '') != ''
 		   group by se.block, p.pest
 		   union all
 		   select se.block, 'disease', d.disease, count(*), max(se.date_of_capture)
 		   from `tabScouting Entry` se join `tabDiseases Scouting Entry` d on d.parent = se.name
-		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(d.disease, '') != ''
+		   where se.is_evaluation = 0 and se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(d.disease, '') != ''
 		   group by se.block, d.disease""",
 		{"b": tuple(blocks), "since": since},
 		as_dict=True,
@@ -303,7 +303,7 @@ def get_block_heat(blocks, days: int = 30) -> dict:
 		"""select se.block as block, round(se.latitude, 5) as lat, round(se.longitude, 5) as lng,
 		          count(*) as visits
 		   from `tabScouting Entry` se
-		   where se.block in %(b)s and se.date_of_capture >= %(since)s
+		   where se.is_evaluation = 0 and se.block in %(b)s and se.date_of_capture >= %(since)s
 		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
 		   group by se.block, round(se.latitude, 5), round(se.longitude, 5)""",
 		args, as_dict=True,
@@ -312,13 +312,13 @@ def get_block_heat(blocks, days: int = 30) -> dict:
 		"""select se.block as block, round(se.latitude, 5) as lat, round(se.longitude, 5) as lng,
 		          'pest' as kind, p.pest as name, sum(coalesce(p.count, 1)) as count
 		   from `tabScouting Entry` se join `tabPests Scouting Entry` p on p.parent = se.name
-		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(p.pest, '') != ''
+		   where se.is_evaluation = 0 and se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(p.pest, '') != ''
 		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
 		   group by se.block, round(se.latitude, 5), round(se.longitude, 5), p.pest
 		   union all
 		   select se.block, round(se.latitude, 5), round(se.longitude, 5), 'disease', d.disease, count(*)
 		   from `tabScouting Entry` se join `tabDiseases Scouting Entry` d on d.parent = se.name
-		   where se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(d.disease, '') != ''
+		   where se.is_evaluation = 0 and se.block in %(b)s and se.date_of_capture >= %(since)s and ifnull(d.disease, '') != ''
 		     and ifnull(se.latitude, 0) != 0 and ifnull(se.longitude, 0) != 0
 		   group by se.block, round(se.latitude, 5), round(se.longitude, 5), d.disease""",
 		args, as_dict=True,

@@ -1,0 +1,157 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "scout",
+  "scout_name",
+  "scout_entry",
+  "evaluator_entry",
+  "greenhouse_or_block",
+  "bed_or_row",
+  "zone",
+  "subject_type",
+  "subject",
+  "stage",
+  "scout_count",
+  "evaluator_count",
+  "match_level",
+  "distance_m",
+  "evaluator_gps_accuracy",
+  "scout_gps_accuracy",
+  "time_gap_minutes",
+  "stale",
+  "outcome",
+  "score"
+ ],
+ "fields": [
+  {
+   "fieldname": "scout",
+   "fieldtype": "Link",
+   "label": "Scout",
+   "options": "Employee",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "scout_name",
+   "fieldtype": "Data",
+   "label": "Scout name",
+   "fetch_from": "scout.employee_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "scout_entry",
+   "fieldtype": "Link",
+   "label": "Scout entry",
+   "options": "Scouting Entry"
+  },
+  {
+   "fieldname": "evaluator_entry",
+   "fieldtype": "Link",
+   "label": "Evaluator entry",
+   "options": "Scouting Entry"
+  },
+  {
+   "fieldname": "greenhouse_or_block",
+   "fieldtype": "Data",
+   "label": "Greenhouse / block",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "bed_or_row",
+   "fieldtype": "Data",
+   "label": "Bed / row"
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Data",
+   "label": "Zone"
+  },
+  {
+   "fieldname": "subject_type",
+   "fieldtype": "Select",
+   "label": "Type",
+   "options": "Pest\nDisease"
+  },
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "label": "Subject",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "stage",
+   "fieldtype": "Data",
+   "label": "Stage"
+  },
+  {
+   "fieldname": "scout_count",
+   "fieldtype": "Float",
+   "label": "Scout count"
+  },
+  {
+   "fieldname": "evaluator_count",
+   "fieldtype": "Float",
+   "label": "Evaluator count"
+  },
+  {
+   "fieldname": "match_level",
+   "fieldtype": "Select",
+   "label": "Matched at",
+   "options": "Bed\nZone\nGreenhouse\nNone",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "distance_m",
+   "fieldtype": "Float",
+   "label": "Distance (m)"
+  },
+  {
+   "fieldname": "evaluator_gps_accuracy",
+   "fieldtype": "Float",
+   "label": "Evaluator GPS accuracy (m)"
+  },
+  {
+   "fieldname": "scout_gps_accuracy",
+   "fieldtype": "Float",
+   "label": "Scout GPS accuracy (m)"
+  },
+  {
+   "fieldname": "time_gap_minutes",
+   "fieldtype": "Float",
+   "label": "Time between recordings (min)"
+  },
+  {
+   "fieldname": "stale",
+   "fieldtype": "Check",
+   "label": "Stale"
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "options": "Agree\nCount differs\nMissed by scout\nNot found by evaluator",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Float",
+   "label": "Score (0-1)",
+   "precision": "3",
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-17 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "Scouting Evaluation Match",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

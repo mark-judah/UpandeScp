@@ -73,7 +73,7 @@ def _collect(target_date):
     try:
         rows = frappe.db.sql(
             "SELECT owner, COUNT(*) AS total FROM `tabScouting Entry` "
-            "WHERE owner != 'Administrator' AND (DATE(creation)=%s OR date_of_capture=%s) "
+            "WHERE is_evaluation = 0 AND owner != 'Administrator' AND (DATE(creation)=%s OR date_of_capture=%s) "
             "GROUP BY owner",
             (target_date, target_date),
             as_dict=True,
@@ -97,7 +97,7 @@ def _collect(target_date):
             res = frappe.db.sql(
                 "SELECT COUNT(ct.name) FROM `tab" + child_tab + "` ct "
                 "JOIN `tabScouting Entry` se ON se.name=ct.parent "
-                "WHERE se.owner!='Administrator' AND (DATE(se.creation)=%s OR se.date_of_capture=%s)",
+                "WHERE se.is_evaluation=0 AND se.owner!='Administrator' AND (DATE(se.creation)=%s OR se.date_of_capture=%s)",
                 (target_date, target_date),
             )
             child_counts_total[label] = _safe_int(res[0][0]) if res else 0
@@ -109,7 +109,7 @@ def _collect(target_date):
             rows = frappe.db.sql(
                 "SELECT se.owner, COUNT(ct.name) AS total FROM `tab" + child_tab + "` ct "
                 "JOIN `tabScouting Entry` se ON se.name=ct.parent "
-                "WHERE se.owner!='Administrator' AND (DATE(se.creation)=%s OR se.date_of_capture=%s) "
+                "WHERE se.is_evaluation=0 AND se.owner!='Administrator' AND (DATE(se.creation)=%s OR se.date_of_capture=%s) "
                 "GROUP BY se.owner",
                 (target_date, target_date),
                 as_dict=True,

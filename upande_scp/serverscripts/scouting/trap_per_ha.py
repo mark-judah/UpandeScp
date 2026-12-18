@@ -118,7 +118,7 @@ def trap_figures(crop, blocks, start, end) -> tuple[dict[str, list[dict]], int]:
         FROM `tabTrap Scouting Entry` t
         JOIN `tabScouting Entry` se ON se.name = t.parent AND t.parenttype = 'Scouting Entry'
         WHERE t.trap IN %(traps)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
-          AND se.docstatus < 2 AND t.pest IS NOT NULL AND t.pest != ''
+          AND se.is_evaluation = 0 AND se.docstatus < 2 AND t.pest IS NOT NULL AND t.pest != ''
         GROUP BY t.trap, t.pest, se.date_of_capture, se.scouts_name
         """,
         {"traps": tuple(by_name), "start": start, "end": end}, as_dict=True,

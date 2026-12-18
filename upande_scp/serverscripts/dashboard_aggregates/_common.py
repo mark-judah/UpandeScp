@@ -596,7 +596,8 @@ def parent_filter_conditions(
     if greenhouse_scope == []:
         return "1=0", {}
 
-    parts = ["se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s"]
+    # Scout evaluation entries never count (common/evaluation_scope).
+    parts = ["se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s", "se.is_evaluation = 0"]
     params = {"from_date": from_date, "to_date": to_date}
 
     if crop:

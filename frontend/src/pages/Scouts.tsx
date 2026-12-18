@@ -29,6 +29,7 @@ import { ActivityFeed, ActivityFeedSkeleton, type FeedItem } from "@/components/
 import { CompareDialog } from "@/components/people/CompareDialog";
 import { useDashboardAggregate } from "@/hooks/use-dashboard-aggregate";
 import { DEFAULT_CROP } from "@/lib/scouting-api";
+import { scoutAccuracy, type ScoutAccuracyRow } from "@/lib/scout-evaluation-api";
 import { onLeaveText, weekLabel, type FarmMedians, type ScoutRecord, type ScoutsPayload } from "@/lib/scouts-api";
 import { KIND } from "@/pages/dashboard/DataQualityTab";
 import { cn, ymd } from "@/lib/utils";
@@ -121,6 +122,18 @@ export function Scouts({ initialCrop }: { initialCrop?: string } = {}) {
     true,
   );
   const data = q.data;
+  // Accuracy from evaluator re-scouts (Scouting evaluation): its own read, a scout with no
+  // evaluations shows "—". A failure leaves the column empty rather than breaking the page.
+  const [accuracy, setAccuracy] = useState<Map<string, ScoutAccuracyRow>>(new Map());
+  useEffect(() => {
+    let live = true;
+    scoutAccuracy({ crop, from_date: from, to_date: to })
+      .then((rows) => live && setAccuracy(new Map((rows ?? []).map((r) => [r.scout, r]))))
+      .catch(() => live && setAccuracy(new Map()));
+    return () => {
+      live = false;
+    };
+  }, [crop, from, to]);
   // First load (nothing to show yet): the frame is drawn, the figures pending.
   const pending = !data && !q.error;
 
@@ -269,6 +282,15 @@ export function Scouts({ initialCrop }: { initialCrop?: string } = {}) {
                       label="GPS"
                       value={fmt(selected.gps)}
                       hint={selected.gpsNote || `${fmt(selected.offZonePct, "%")} off zone`}
+                    />
+                    <Figure
+                      label="Accuracy"
+                      value={fmt(accuracy.get(selected.scout)?.accuracy, "%")}
+                      hint={
+                        accuracy.get(selected.scout)
+                          ? `${accuracy.get(selected.scout)!.evaluations} ${accuracy.get(selected.scout)!.evaluations === 1 ? "evaluation" : "evaluations"}`
+                          : "not evaluated"
+                      }
                     />
                   </FigureRow>
                   <div className="-mt-2 flex flex-wrap items-center gap-3">
@@ -465,7 +487,7 @@ function ScoutRecordSkeleton() {
     <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,280px)]">
       <div className="flex min-w-0 flex-col gap-5">
         <FigureRow>
-          {["Score", "Effort", "Integrity", "GPS"].map((l) => (
+          {["Score", "Effort", "Integrity", "GPS", "Accuracy"].map((l) => (
             <Figure key={l} label={l} value="" loading />
           ))}
         </FigureRow>

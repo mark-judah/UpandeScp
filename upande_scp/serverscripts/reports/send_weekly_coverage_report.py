@@ -161,7 +161,7 @@ def collect(week_start=None) -> dict:
         f"""
         SELECT {_house_expr()} AS house, se.scouts_name AS scout, se.date_of_capture AS day, COUNT(*) AS n
         FROM `tabScouting Entry` se
-        WHERE se.date_of_capture BETWEEN %(start)s AND %(end)s AND se.docstatus < 2
+        WHERE se.is_evaluation = 0 AND se.date_of_capture BETWEEN %(start)s AND %(end)s AND se.docstatus < 2
         GROUP BY house, scout, day
         """,
         {"start": week_start, "end": week_end},
@@ -178,7 +178,7 @@ def collect(week_start=None) -> dict:
             f"""
             SELECT `{col}`, MAX(date_of_capture)
             FROM `tabScouting Entry`
-            WHERE date_of_capture >= %(from)s AND date_of_capture < %(start)s AND IFNULL(`{col}`, '') != ''
+            WHERE is_evaluation = 0 AND date_of_capture >= %(from)s AND date_of_capture < %(start)s AND IFNULL(`{col}`, '') != ''
             GROUP BY `{col}`
             """,
             {"from": look_from, "start": week_start},

@@ -134,7 +134,7 @@ def fetch_interventions(greenhouse: str, from_date: str, to_date: str) -> list:
 def scouting_by_week(greenhouse: str, from_date: str, to_date: str, crop: str = "") -> dict:
     """``{week: {first, last, entries, scouts}}`` — session date bounds (to place
     an intervention before/after a week's scouting) and the sample size."""
-    where = ["se.greenhouse = %(gh)s", "se.date_of_capture BETWEEN %(f)s AND %(t)s"]
+    where = ["se.greenhouse = %(gh)s", "se.date_of_capture BETWEEN %(f)s AND %(t)s", "se.is_evaluation = 0"]
     params = {"gh": greenhouse, "f": from_date, "t": to_date}
     if crop:
         where.append(crop_catalog.entry_crop_condition("se"))

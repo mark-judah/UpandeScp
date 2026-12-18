@@ -317,6 +317,7 @@ def _build_month_entries(from_date, to_date, crop=None):
                    se.date_of_capture, se.latitude, se.longitude
             FROM `tabScouting Entry` se
             WHERE se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s
+              AND se.is_evaluation = 0
               AND {crop_catalog.entry_crop_condition("se")}
             ORDER BY se.date_of_capture DESC, se.time_of_capture DESC
             """,
@@ -326,7 +327,7 @@ def _build_month_entries(from_date, to_date, crop=None):
     else:
         scouting_entries = frappe.get_all(
             "Scouting Entry",
-            filters=[["date_of_capture", "between", [from_date, to_date]]],
+            filters=[["date_of_capture", "between", [from_date, to_date]], ["is_evaluation", "=", 0]],
             fields=[
                 "name",
                 "scouts_name",
@@ -482,7 +483,7 @@ def get_entries_since(since=None, greenhouse=None, farm=None, limit=2000):
 
     server_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
 
-    base_filters = [["modified", ">", since]]
+    base_filters = [["modified", ">", since], ["is_evaluation", "=", 0]]
     or_filters = None
     if greenhouse_filter:
         or_filters = [

@@ -382,7 +382,7 @@ def _disabled_but_scouted():
     ):
         col = "greenhouse" if r.warehouse_type == "Greenhouse" else "block"
         if frappe.db.sql(
-            f"SELECT 1 FROM `tabScouting Entry` WHERE `{col}` = %s"
+            f"SELECT 1 FROM `tabScouting Entry` WHERE is_evaluation = 0 AND `{col}` = %s"
             " AND date_of_capture >= %s LIMIT 1",
             (r.name, cutoff),
         ):
@@ -585,7 +585,7 @@ def get_fcm_trap_counts_weekly(year, farm=None):
             FROM  `tabTrap Scouting Entry` tse
             JOIN  `tabScouting Entry` se ON se.name = tse.parent
             LEFT JOIN `tabTrap` t ON t.name = tse.trap
-            WHERE YEAR(se.date_of_capture) = %s
+            WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
               AND tse.pest = 'FCM'
               {cond}
             -- Collapse exact-duplicate observations (same scout, trap, day and
@@ -628,7 +628,7 @@ def get_weekly_trap_pest_totals_indoor(year, farm=None):
             FROM  `tabTrap Scouting Entry` tse
             JOIN  `tabScouting Entry` se ON se.name = tse.parent
             LEFT JOIN `tabTrap` t ON t.name = tse.trap
-            WHERE YEAR(se.date_of_capture) = %s
+            WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
               AND tse.count > 0
               AND tse.pest IS NOT NULL AND tse.pest != ''
               AND COALESCE(tse.location, t.location, 'Indoor') = 'Indoor'
@@ -670,7 +670,7 @@ def get_plant_pests_weekly(year, farm=None):
             FROM  `tabPests Scouting Entry` pse
             JOIN  `tabScouting Entry` se ON se.name = pse.parent
             LEFT JOIN `tabWarehouse` gh ON gh.name = se.greenhouse
-            WHERE YEAR(se.date_of_capture) = %s
+            WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
               AND pse.count > 0
               {cond}
             -- Collapse the same pest/stage logged twice on the same plant by
@@ -709,7 +709,7 @@ def get_fcm_larvae_weekly(year, farm=None):
             FROM  `tabPests Scouting Entry` pse
             JOIN  `tabScouting Entry` se ON se.name = pse.parent
             LEFT JOIN `tabWarehouse` gh ON gh.name = se.greenhouse
-            WHERE YEAR(se.date_of_capture) = %s
+            WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
               AND pse.pest = 'FCM'
               AND LOWER(pse.stage) REGEXP 'egg|larva|larvae|nymph'
               {cond}
@@ -772,7 +772,7 @@ def get_scouting_records_weekly(year, farm=None, week=None):
         JOIN  `tabScouting Entry` se ON se.name = pse.parent
         LEFT JOIN `tabWarehouse` gh ON gh.name = se.greenhouse
         LEFT JOIN `tabEmployee`  emp ON emp.name = se.scouts_name
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND pse.count > 0
           {gh_cond}
           {week_cond}
@@ -801,7 +801,7 @@ def get_scouting_records_weekly(year, farm=None, week=None):
         JOIN  `tabScouting Entry` se ON se.name = tse.parent
         LEFT JOIN `tabTrap`      t  ON t.name = tse.trap
         LEFT JOIN `tabEmployee`  emp ON emp.name = se.scouts_name
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND tse.count > 0
           {trap_cond}
           {week_cond}

@@ -83,6 +83,13 @@ class TestZoneSourceSetting(unittest.TestCase):
             with self._with(junk):
                 self.assertFalse(zone_source.scout_picks_zone())
 
+    def test_zone_walk_is_off_unless_the_scout_picks(self):
+        for mode in (None, "", GPS):
+            with self._with(mode):
+                self.assertFalse(zone_source.walk_enabled())
+        with self._with(PICK):
+            self.assertTrue(zone_source.walk_enabled())
+
     def test_scout_pick_mode(self):
         with self._with(PICK):
             self.assertTrue(zone_source.scout_picks_zone())
@@ -144,6 +151,9 @@ def _run(payload, mode, *, geo_zone=None, zone_bed=BED, distance=None):
             mock.patch.object(ce.frappe.db, "rollback"), \
             mock.patch.object(ce.greenhouse_alias, "apply_to_batch", side_effect=lambda d: d), \
             mock.patch.object(ce.confirmation, "matching_finds", return_value=[]), \
+            mock.patch.object(ce.evaluation_scope, "is_evaluator", return_value=False), \
+            mock.patch.object(ce.zero_tolerance, "refusal", return_value=None), \
+            mock.patch.object(ce.zero_tolerance, "register"), \
             mock.patch.object(ce, "clamp_future_capture", side_effect=lambda d, t: (d, t, False)), \
             mock.patch.object(ce, "_is_duplicate_by_client_id", return_value=None), \
             mock.patch.object(ce, "_is_duplicate_by_time_window", return_value=False), \
@@ -176,6 +186,19 @@ class TestGpsOnlyModeIsUnchanged(unittest.TestCase):
         self.assertEqual(data[0]["zone_source"], "GPS")
         self.assertIsNone(data[0]["zone_verification"])
         self.assertFalse(hasattr(docs["Scouting Entry Metadata"], "selected_zone"))
+
+    def test_old_app_zone_fields_raise_no_verdict_when_off(self):
+        """An old handset still sends its pick and zone_source; with the walk off
+        neither is stored, measured or flagged."""
+        with mock.patch.object(zone_source, "verdict") as verdict:
+            data, status, docs = _run(
+                _payload(zone="Z-picked", zone_source="Manual", selected_zone="Z-picked"),
+                GPS, geo_zone="Z-gps", distance=500.0)
+        verdict.assert_not_called()
+        self.assertEqual(status, 200)
+        self.assertEqual(docs["Scouting Entry"].zone_source, "GPS")
+        self.assertIsNone(data[0]["zone_verification"])
+        self.assertIsNone(data[0]["selected_zone_distance"])
 
     def test_unresolvable_zone_is_refused(self):
         data, status, _ = _run(_payload(zone="Z-picked"), GPS, geo_zone=None)

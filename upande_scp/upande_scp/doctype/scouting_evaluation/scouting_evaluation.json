@@ -1,0 +1,170 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "evaluator",
+  "evaluator_name",
+  "evaluator_user",
+  "date",
+  "crop",
+  "status",
+  "finished_at",
+  "column_break_a",
+  "entries",
+  "unpaired_entries",
+  "overall_accuracy",
+  "scouts_section",
+  "scouts",
+  "matches_section",
+  "matches"
+ ],
+ "fields": [
+  {
+   "fieldname": "evaluator",
+   "fieldtype": "Link",
+   "label": "Evaluator",
+   "options": "Employee",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "evaluator_name",
+   "fieldtype": "Data",
+   "label": "Evaluator name",
+   "fetch_from": "evaluator.employee_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "evaluator_user",
+   "fieldtype": "Link",
+   "label": "Evaluator user",
+   "options": "User",
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "crop",
+   "fieldtype": "Link",
+   "label": "Crop",
+   "options": "Crop Scouted",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Open\nFinished",
+   "default": "Open",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "finished_at",
+   "fieldtype": "Datetime",
+   "label": "Finished at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": "Column break a"
+  },
+  {
+   "fieldname": "entries",
+   "fieldtype": "Int",
+   "label": "Entries",
+   "read_only": 1
+  },
+  {
+   "fieldname": "unpaired_entries",
+   "fieldtype": "Int",
+   "label": "Entries with no scout to compare",
+   "read_only": 1
+  },
+  {
+   "fieldname": "overall_accuracy",
+   "fieldtype": "Percent",
+   "label": "Overall accuracy",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "scouts_section",
+   "fieldtype": "Section Break",
+   "label": "Scouts compared"
+  },
+  {
+   "fieldname": "scouts",
+   "fieldtype": "Table",
+   "label": "Scouts",
+   "options": "Scouting Evaluation Scout",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matches_section",
+   "fieldtype": "Section Break",
+   "label": "Matches"
+  },
+  {
+   "fieldname": "matches",
+   "fieldtype": "Table",
+   "label": "Matches",
+   "options": "Scouting Evaluation Match",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-17 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "Scouting Evaluation",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:SEV-{YYYY}-{#####}",
+ "naming_rule": "Expression",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "SCP General Manager"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "SCP Scouting Evaluator",
+   "if_owner": 1,
+   "write": 1
+  }
+ ],
+ "title_field": "evaluator_name",
+ "track_changes": 1
+}

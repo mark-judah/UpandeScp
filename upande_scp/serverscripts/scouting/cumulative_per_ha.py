@@ -253,7 +253,7 @@ def _round_rows(blocks, start, end, stage=None, section=None):
                se.date_of_capture AS day, se.scouts_name AS scout, SUM(p.count) AS n
         FROM `tabPests Scouting Entry` p
         JOIN `tabScouting Entry` se ON se.name = p.parent
-        WHERE se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
+        WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
           AND p.pest IS NOT NULL AND p.pest != ''{extra.format(a="p")}
         GROUP BY se.block, p.pest, p.stage, se.date_of_capture, se.scouts_name
         """,
@@ -266,7 +266,7 @@ def _round_rows(blocks, start, end, stage=None, section=None):
                se.date_of_capture AS day, se.scouts_name AS scout, COUNT(*) AS n
         FROM `tabDiseases Scouting Entry` d
         JOIN `tabScouting Entry` se ON se.name = d.parent
-        WHERE se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
+        WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
           AND d.disease IS NOT NULL AND d.disease != ''{extra.format(a="d")}
         GROUP BY se.block, d.disease, se.date_of_capture, se.scouts_name
         """,
@@ -283,7 +283,7 @@ def _scouted_blocks(blocks, start, end) -> set:
     return set(frappe.db.sql_list(
         """
         SELECT DISTINCT block FROM `tabScouting Entry`
-        WHERE block IN %(blocks)s AND date_of_capture BETWEEN %(start)s AND %(end)s
+        WHERE is_evaluation = 0 AND block IN %(blocks)s AND date_of_capture BETWEEN %(start)s AND %(end)s
         """,
         {"blocks": tuple(blocks), "start": start, "end": end},
     ))
@@ -377,7 +377,7 @@ def weekly_per_ha(crop, blocks, start, end, kind, observation=None, stage=None, 
             SELECT YEARWEEK(se.date_of_capture, 3) AS wk, p.pest AS obs, p.stage AS stage, SUM(p.count) AS n
             FROM `tabPests Scouting Entry` p
             JOIN `tabScouting Entry` se ON se.name = p.parent
-            WHERE se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
+            WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
               AND p.pest IS NOT NULL AND p.pest != ''{obs_sql}{extra.format(a="p")}
             GROUP BY wk, p.pest, p.stage
             """,
@@ -392,7 +392,7 @@ def weekly_per_ha(crop, blocks, start, end, kind, observation=None, stage=None, 
             SELECT YEARWEEK(se.date_of_capture, 3) AS wk, d.disease AS obs, '' AS stage, COUNT(*) AS n
             FROM `tabDiseases Scouting Entry` d
             JOIN `tabScouting Entry` se ON se.name = d.parent
-            WHERE se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
+            WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s AND se.date_of_capture BETWEEN %(start)s AND %(end)s
               AND d.disease IS NOT NULL AND d.disease != ''{obs_sql}{extra.format(a="d")}
             GROUP BY wk, d.disease
             """,
@@ -401,7 +401,7 @@ def weekly_per_ha(crop, blocks, start, end, kind, observation=None, stage=None, 
     scouted = frappe.db.sql(
         """
         SELECT DISTINCT YEARWEEK(date_of_capture, 3) AS wk, block FROM `tabScouting Entry`
-        WHERE block IN %(blocks)s AND date_of_capture BETWEEN %(start)s AND %(end)s
+        WHERE is_evaluation = 0 AND block IN %(blocks)s AND date_of_capture BETWEEN %(start)s AND %(end)s
         """,
         {"blocks": tuple(blocks), "start": start, "end": end}, as_dict=True,
     )
@@ -607,6 +607,8 @@ def on_scouting_entry(doc, method=None) -> None:
     only checks the entry is a block entry and queues the recompute, one queued
     job per block at a time."""
     try:
+        if doc.get("is_evaluation"):
+            return  # scout evaluation entries never count or alert
         blocks = set()
         block = (doc.get("block") or "").strip()
         if block and not doc.get("greenhouse"):

@@ -1,0 +1,78 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "scout",
+  "scout_name",
+  "entries_compared",
+  "items_compared",
+  "accuracy",
+  "avg_time_gap_minutes",
+  "bed_matches",
+  "zone_matches"
+ ],
+ "fields": [
+  {
+   "fieldname": "scout",
+   "fieldtype": "Link",
+   "label": "Scout",
+   "options": "Employee",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "scout_name",
+   "fieldtype": "Data",
+   "label": "Scout name",
+   "fetch_from": "scout.employee_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "entries_compared",
+   "fieldtype": "Int",
+   "label": "Entries compared",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "items_compared",
+   "fieldtype": "Int",
+   "label": "Items compared",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "accuracy",
+   "fieldtype": "Percent",
+   "label": "Accuracy",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "avg_time_gap_minutes",
+   "fieldtype": "Float",
+   "label": "Average time between recordings (min)"
+  },
+  {
+   "fieldname": "bed_matches",
+   "fieldtype": "Int",
+   "label": "Bed matches"
+  },
+  {
+   "fieldname": "zone_matches",
+   "fieldtype": "Int",
+   "label": "Zone matches"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-17 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "Scouting Evaluation Scout",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

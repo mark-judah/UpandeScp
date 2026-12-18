@@ -29,6 +29,7 @@ def getTrapData(week):
             filters={
                 'date_of_capture': ['between', [start_date_str, end_date_str]],
                 'docstatus': ['!=', 2],
+                'is_evaluation': 0,
             },
             fields=[
                 'name', 'greenhouse', 'bed', 'zone', 'date_of_capture',
@@ -139,6 +140,7 @@ def exportFcmCsv(week_from=None, week_to=None, greenhouse=None):
         entry_filters = {
             "date_of_capture": ["between", [start_date_str, end_date_str]],
             "docstatus": ["!=", 2],
+            "is_evaluation": 0,
         }
         if greenhouse:
             entry_filters["greenhouse"] = greenhouse

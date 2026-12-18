@@ -23,6 +23,9 @@
   "date_of_capture",
   "latitude",
   "longitude",
+  "gps_accuracy",
+  "is_evaluation",
+  "scouting_evaluation",
   "section_break_hwtj",
   "pests_scouting_entry",
   "section_break_usor",
@@ -175,6 +178,29 @@
    "label": "Longitude"
   },
   {
+   "description": "Horizontal accuracy of the phone's GPS fix, in metres.",
+   "fieldname": "gps_accuracy",
+   "fieldtype": "Float",
+   "label": "GPS accuracy (m)",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Recorded by a scouting evaluator to be compared with a scout's own entry. Never counted in any scouting figure, alert or report.",
+   "fieldname": "is_evaluation",
+   "fieldtype": "Check",
+   "label": "Evaluation entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "scouting_evaluation",
+   "fieldtype": "Link",
+   "label": "Scouting Evaluation",
+   "options": "Scouting Evaluation",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_hwtj",
    "fieldtype": "Section Break"
   },
@@ -278,7 +304,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-17 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Scouting Entry",

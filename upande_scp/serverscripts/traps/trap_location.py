@@ -51,7 +51,7 @@ def _fixes(farm=None, trap=None):
             GROUP BY parent
             HAVING COUNT(DISTINCT trap) = 1
         ) x
-        JOIN `tabScouting Entry` se ON se.name = x.parent AND se.docstatus < 2
+        JOIN `tabScouting Entry` se ON se.name = x.parent AND se.docstatus < 2 AND se.is_evaluation = 0
         JOIN `tabScouting Entry Metadata` m ON m.scouting_entry = x.parent
         JOIN `tabTrap` tr ON tr.name = x.trap
         WHERE CAST(m.gps_accuracy AS DECIMAL(12, 4)) > 0

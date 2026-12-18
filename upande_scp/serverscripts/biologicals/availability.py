@@ -98,7 +98,7 @@ def _population() -> set[str]:
 			"""SELECT DISTINCT IFNULL(se.crop_scouted, ''), COALESCE(NULLIF(se.greenhouse, ''), se.block, '')
 			   FROM `tabPredators Scouting Entry` pse
 			   JOIN `tabScouting Entry` se ON se.name = pse.parent
-			   WHERE IFNULL(pse.count, 0) > 0"""
+			   WHERE se.is_evaluation = 0 AND IFNULL(pse.count, 0) > 0"""
 		)
 		stations = {s for _c, s in raw if s}
 		crop_of = crop_catalog.crops_for_greenhouses(stations) if stations else {}

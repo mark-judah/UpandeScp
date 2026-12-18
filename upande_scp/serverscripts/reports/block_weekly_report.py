@@ -114,7 +114,7 @@ def report_weeks(crop: str, farm, limit: int = 26) -> list[dict]:
 		       WEEK(se.date_of_capture, 3) AS iso_week,
 		       COUNT(*) AS entries
 		FROM `tabScouting Entry` se
-		WHERE se.block IN %(blocks)s AND se.crop_scouted = %(crop)s
+		WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s AND se.crop_scouted = %(crop)s
 		  AND se.date_of_capture IS NOT NULL
 		GROUP BY iso_year, iso_week
 		ORDER BY iso_year DESC, iso_week DESC
@@ -151,7 +151,7 @@ def _pest_counts(blocks: list[str], monday, sunday, crop: str) -> dict:
 		SELECT se.block AS block, p.pest AS pest, SUM(p.count) AS total
 		FROM `tabPests Scouting Entry` p
 		JOIN `tabScouting Entry` se ON se.name = p.parent
-		WHERE se.block IN %(blocks)s
+		WHERE se.is_evaluation = 0 AND se.block IN %(blocks)s
 		  AND se.crop_scouted = %(crop)s
 		  AND se.date_of_capture BETWEEN %(monday)s AND %(sunday)s
 		  AND p.pest IS NOT NULL AND p.pest != ''

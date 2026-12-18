@@ -89,7 +89,7 @@ def _read_day(day) -> dict:
     for house, bed, zone, n in frappe.db.sql(
         """SELECT se.greenhouse, IFNULL(se.bed, ''), IFNULL(se.zone, ''), COUNT(*)
              FROM `tabScouting Entry` se
-            WHERE se.date_of_capture = %s AND IFNULL(se.greenhouse, '') != '' AND se.docstatus < 2
+            WHERE se.date_of_capture = %s AND se.is_evaluation = 0 AND IFNULL(se.greenhouse, '') != '' AND se.docstatus < 2
             GROUP BY se.greenhouse, se.bed, se.zone""",
         (day,),
     ):

@@ -75,7 +75,7 @@ def getScoutingData():
         # ── Get last 2 distinct scouting dates ──────────────────────────
         latest_dates = frappe.get_all(
             "Scouting Entry",
-            filters={"greenhouse": greenhouse},
+            filters={"greenhouse": greenhouse, "is_evaluation": 0},
             fields=["date_of_capture"],
             order_by="date_of_capture DESC",
             limit=2,
@@ -148,7 +148,8 @@ def getScoutingData():
                 fields=["name", "bed", "zone", "time_of_capture", "scouts_name"],
                 filters=[
                     ["greenhouse", "=", greenhouse],
-                    ["date_of_capture", "=", target_date]
+                    ["date_of_capture", "=", target_date],
+                    ["is_evaluation", "=", 0],
                 ],
                 order_by="time_of_capture ASC"
             )
@@ -356,7 +357,8 @@ def getScoutingData():
                 fields=["name", "bed", "zone"],
                 filters=[
                     ["greenhouse", "=", greenhouse],
-                    ["date_of_capture", "=", date_str]
+                    ["date_of_capture", "=", date_str],
+                    ["is_evaluation", "=", 0],
                 ]
             )
 

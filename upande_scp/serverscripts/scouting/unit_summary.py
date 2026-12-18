@@ -96,7 +96,7 @@ def _build(from_date, to_date, crop, greenhouse) -> dict:
 		params["gh"] = greenhouse
 	if frappe.db.sql(
 		f"""SELECT 1 FROM `tabScouting Entry` se
-		    WHERE se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s AND IFNULL(se.tree, '') != ''
+		    WHERE se.is_evaluation = 0 AND se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s AND IFNULL(se.tree, '') != ''
 		      AND {cond}{gh} LIMIT 1""",
 		params,
 	):
@@ -106,7 +106,7 @@ def _build(from_date, to_date, crop, greenhouse) -> dict:
 		           COALESCE(NULLIF(se.crop_scouted, ''), %(crop)s) AS crop_scouted,
 		           se.time_of_capture, se.date_of_capture, se.latitude, se.longitude
 		    FROM `tabScouting Entry` se
-		    WHERE se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s AND {cond}{gh}""",
+		    WHERE se.is_evaluation = 0 AND se.date_of_capture BETWEEN %(from_date)s AND %(to_date)s AND {cond}{gh}""",
 		params,
 		as_dict=True,
 	)

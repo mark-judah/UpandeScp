@@ -148,7 +148,7 @@ def collect(farm, monday) -> dict:
         for scout, day, time, block, tree, lat, lon in frappe.db.sql(
             """SELECT scouts_name, date_of_capture, time_of_capture, block, tree, latitude, longitude
                  FROM `tabScouting Entry`
-                WHERE block IN %(blocks)s AND date_of_capture BETWEEN %(a)s AND %(b)s AND docstatus < 2""",
+                WHERE is_evaluation = 0 AND block IN %(blocks)s AND date_of_capture BETWEEN %(a)s AND %(b)s AND docstatus < 2""",
             {"blocks": tuple(blocks), "a": monday, "b": sunday},
         ):
             entries.append({"scout": scout, "day": day, "time": time, "block": block, "tree": tree,

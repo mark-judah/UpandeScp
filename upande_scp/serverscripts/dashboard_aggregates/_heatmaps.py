@@ -123,7 +123,7 @@ def _latest_scouting_date(crop: str = "") -> str:
     disappears and the page reads as broken rather than as out of range.
     """
     if not crop:
-        row = frappe.db.sql("SELECT MAX(date_of_capture) FROM `tabScouting Entry`")
+        row = frappe.db.sql("SELECT MAX(date_of_capture) FROM `tabScouting Entry` WHERE is_evaluation = 0")
         return str(row[0][0])[:10] if row and row[0] and row[0][0] else ""
     # D5 as index-backed pieces (an OR over crop_scouted / station is a full
     # scan, ~0.19s here): the crop's own newest entry, plus the newest
@@ -131,7 +131,7 @@ def _latest_scouting_date(crop: str = "") -> str:
     # Crop-less rows are a handful, so the grouped read is tiny.
     canon = crop_catalog.canonical(crop)
     best = frappe.db.sql(
-        "SELECT MAX(date_of_capture) FROM `tabScouting Entry` WHERE crop_scouted = %s",
+        "SELECT MAX(date_of_capture) FROM `tabScouting Entry` WHERE is_evaluation = 0 AND crop_scouted = %s",
         (canon or crop_catalog.NO_MATCH,),
     )[0][0]
     stations = set(crop_catalog.greenhouses_for_crop(canon))
@@ -139,7 +139,7 @@ def _latest_scouting_date(crop: str = "") -> str:
         """
         SELECT COALESCE(NULLIF(greenhouse, ''), block) AS st, MAX(date_of_capture) AS d
         FROM `tabScouting Entry`
-        WHERE crop_scouted IS NULL OR crop_scouted = ''
+        WHERE is_evaluation = 0 AND (crop_scouted IS NULL OR crop_scouted = '')
         GROUP BY st
         """
     )
@@ -509,7 +509,7 @@ def scouts_and_coverage(greenhouse: str, from_date: str, to_date: str, crop: str
     if not greenhouse:
         return {}
 
-    where = ["se.greenhouse = %(gh)s", "se.date_of_capture BETWEEN %(f)s AND %(t)s"]
+    where = ["se.greenhouse = %(gh)s", "se.date_of_capture BETWEEN %(f)s AND %(t)s", "se.is_evaluation = 0"]
     params = {"gh": greenhouse, "f": from_date, "t": to_date}
     if crop:
         where.append(crop_catalog.entry_crop_condition("se"))

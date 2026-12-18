@@ -36,7 +36,7 @@ def getScoutingAnalysis():
         # The "greenhouse" param is actually a warehouse name — could be a
         # Block or a Greenhouse — so match either field on the entry. Avocado
         # entries carry the warehouse on `block`, rose entries on `greenhouse`.
-        se_filters = {"date_of_capture": date_str}
+        se_filters = {"date_of_capture": date_str, "is_evaluation": 0}
         se_or_filters = None
         if greenhouse:
             se_or_filters = [

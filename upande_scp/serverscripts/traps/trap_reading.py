@@ -21,7 +21,7 @@ _LATEST = """
 SELECT se.name, se.scouts_name, se.date_of_capture, se.time_of_capture, c.pest, c.`count`,
        COALESCE(NULLIF(se.block, ''), se.greenhouse)
 FROM `tabTrap Scouting Entry` c
-JOIN `tabScouting Entry` se ON se.name = c.parent AND se.docstatus < 2
+JOIN `tabScouting Entry` se ON se.name = c.parent AND se.docstatus < 2 AND se.is_evaluation = 0
 WHERE c.parenttype = 'Scouting Entry' AND c.trap = %(trap)s{where}
 ORDER BY se.date_of_capture DESC, se.time_of_capture DESC, se.creation DESC
 LIMIT 1
@@ -50,7 +50,7 @@ _PHOTOS = """
 SELECT ph.image, ph.subject, se.name, se.scouts_name, se.date_of_capture, se.time_of_capture,
        c.pest, c.`count`
 FROM `tabTrap Scouting Entry` c
-JOIN `tabScouting Entry` se ON se.name = c.parent AND se.docstatus < 2
+JOIN `tabScouting Entry` se ON se.name = c.parent AND se.docstatus < 2 AND se.is_evaluation = 0
 JOIN `tabScouting Entry Photo` ph ON ph.parent = se.name AND ph.parenttype = 'Scouting Entry'
 WHERE c.parenttype = 'Scouting Entry' AND c.trap = %(trap)s
   AND IFNULL(ph.image, '') != ''

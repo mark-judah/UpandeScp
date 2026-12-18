@@ -99,7 +99,7 @@ def _farms_with_data(year):
         SELECT DISTINCT gh.custom_farm AS farm
         FROM  `tabScouting Entry` se
         JOIN  `tabWarehouse` gh ON gh.name = se.greenhouse
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND gh.custom_farm IS NOT NULL
           AND gh.custom_farm != ''
         ORDER BY gh.custom_farm
@@ -1035,7 +1035,7 @@ def list_report_weeks(farm, year=None):
         SELECT DISTINCT WEEK(se.date_of_capture, 1) AS wk
         FROM  `tabScouting Entry` se
         JOIN  `tabWarehouse` gh ON gh.name = se.greenhouse
-        WHERE YEAR(se.date_of_capture) = %s
+        WHERE se.is_evaluation = 0 AND YEAR(se.date_of_capture) = %s
           AND gh.custom_farm IN %s
         ORDER BY wk DESC
         """,

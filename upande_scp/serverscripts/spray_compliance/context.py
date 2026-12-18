@@ -125,7 +125,7 @@ def load_predators(greenhouse, now, days) -> list[dict]:
 	for r in frappe.db.sql("""select p.predator, p.stage, p.count qty,
 	                                 timestamp(s.date_of_capture, ifnull(s.time_of_capture, '00:00:00')) `when`
 	                          from `tabPredators Scouting Entry` p join `tabScouting Entry` s on s.name = p.parent
-	                          where s.greenhouse=%(gh)s and ifnull(p.count,0) > 0
+	                          where s.is_evaluation = 0 and s.greenhouse=%(gh)s and ifnull(p.count,0) > 0
 	                            and s.date_of_capture between date(%(cut)s) and date(%(now)s)
 	                          having `when` between %(cut)s and %(now)s""",
 	                       {"gh": greenhouse, "cut": cut, "now": now}, as_dict=True):

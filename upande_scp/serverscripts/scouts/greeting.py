@@ -52,7 +52,7 @@ def _window_rows(emp: str, today) -> list:
 	return frappe.db.sql(
 		"""SELECT date_of_capture, greenhouse, COUNT(*)
 		   FROM `tabScouting Entry`
-		   WHERE date_of_capture BETWEEN %s AND %s AND scouts_name = %s AND docstatus < 2
+		   WHERE is_evaluation = 0 AND date_of_capture BETWEEN %s AND %s AND scouts_name = %s AND docstatus < 2
 		   GROUP BY date_of_capture, greenhouse""",
 		(add_days(today, -WINDOW_DAYS), today, emp),
 	)
@@ -73,7 +73,7 @@ def build_lifetime_baseline(cutoff=None) -> int:
 	cutoff = getdate(cutoff) if cutoff else _monday(getdate(nowdate())) - timedelta(days=7)
 	rows = frappe.db.sql(
 		"""SELECT scouts_name, COUNT(*) FROM `tabScouting Entry`
-		   WHERE date_of_capture < %s AND docstatus < 2 AND IFNULL(scouts_name, '') != ''
+		   WHERE is_evaluation = 0 AND date_of_capture < %s AND docstatus < 2 AND IFNULL(scouts_name, '') != ''
 		   GROUP BY scouts_name""",
 		(str(cutoff),),
 	)

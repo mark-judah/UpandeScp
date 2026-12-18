@@ -8,7 +8,7 @@ def getWorkspaceStats():
 
         entries = frappe.get_all(
             "Scouting Entry",
-            filters={"date_of_capture": date_str},
+            filters={"date_of_capture": date_str, "is_evaluation": 0},
             fields=["name", "scouts_name", "bed", "zone", "greenhouse"]
         )
 

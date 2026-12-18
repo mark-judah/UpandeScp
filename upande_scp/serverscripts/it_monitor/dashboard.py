@@ -402,7 +402,7 @@ def data_flow(days=7, farm=None):
 	by_scout = frappe.db.sql(
 		f"""SELECT e.date_of_capture AS date, e.scouts_name AS scout, COUNT(*) AS entries
 		    FROM `tabScouting Entry` e {farm_join}
-		    WHERE e.date_of_capture BETWEEN %s AND %s{farm_cond}
+		    WHERE e.is_evaluation = 0 AND e.date_of_capture BETWEEN %s AND %s{farm_cond}
 		    GROUP BY e.date_of_capture, e.scouts_name""",
 		[from_d, to_d] + fargs,
 		as_dict=True,
@@ -416,7 +416,7 @@ def data_flow(days=7, farm=None):
 		f"""SELECT e.date_of_capture AS date, COUNT(*) AS n
 		    FROM `tabScouting Entry Photo` p
 		    JOIN `tabScouting Entry` e ON e.name = p.parent {farm_join}
-		    WHERE e.date_of_capture BETWEEN %s AND %s{farm_cond}
+		    WHERE e.is_evaluation = 0 AND e.date_of_capture BETWEEN %s AND %s{farm_cond}
 		    GROUP BY e.date_of_capture""",
 		[from_d, to_d] + fargs,
 		as_dict=True,

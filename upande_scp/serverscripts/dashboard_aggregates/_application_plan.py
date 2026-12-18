@@ -254,7 +254,7 @@ def _query_kind(filters: dict, kind: str) -> list:
                {count_expr}                             AS n
         FROM `tabScouting Entry` se
         JOIN `{table}` c ON c.parent = se.name
-        WHERE (se.greenhouse = %(gh)s OR se.block = %(gh)s)
+        WHERE se.is_evaluation = 0 AND (se.greenhouse = %(gh)s OR se.block = %(gh)s)
           AND se.date_of_capture BETWEEN %(from)s AND %(to)s
           AND se.zone IS NOT NULL AND se.zone != ''
           {crop_clause}

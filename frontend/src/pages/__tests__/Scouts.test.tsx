@@ -43,6 +43,10 @@ vi.mock("@/hooks/use-dashboard-aggregate", () => ({
   useDashboardAggregate: (...a: unknown[]) => useDashboardAggregate(...(a as [])),
 }));
 
+vi.mock("@/lib/scout-evaluation-api", () => ({
+  scoutAccuracy: vi.fn(async () => [{ scout: "HR-1", scout_name: "Ann Chebet", evaluations: 3, items_compared: 40, accuracy: 87.5 }]),
+}));
+
 const { Scouts, lastFourWeeks } = await import("@/pages/Scouts");
 
 describe("Personnel ▸ Scouts", () => {
@@ -120,5 +124,15 @@ describe("Personnel ▸ Scouts", () => {
   it("draws no left-border accent strips", () => {
     const { container } = render(<Scouts initialCrop="Rose" />);
     expect(container.innerHTML).not.toMatch(/border-l-|border-left/);
+  });
+
+  it("shows the evaluator-based Accuracy, and a dash for an unevaluated scout", async () => {
+    render(<Scouts initialCrop="Rose" />);
+    let record = screen.getByTestId("scout-record");
+    expect(await within(record).findByText("87.5%")).toBeInTheDocument();
+    expect(within(record).getByText("3 evaluations")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("person-HR-2"));
+    record = screen.getByTestId("scout-record");
+    expect(within(record).getByText("not evaluated")).toBeInTheDocument();
   });
 });

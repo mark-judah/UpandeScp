@@ -54,7 +54,9 @@ function defaultRange(): { from: string; to: string } {
   return { from: ymd(from), to: ymd(today) };
 }
 
-export function ChemicalProgress() {
+/** `initialCrop` is the route's crop: the page lists only plans on places growing it,
+ *  so the roses section never shows an avocado farm's plans (Lokitela did). */
+export function ChemicalProgress({ initialCrop }: { initialCrop?: string } = {}) {
   const [from, setFrom] = useState(defaultRange().from);
   const [to, setTo] = useState(defaultRange().to);
   const [places, setPlaces] = useState<PlaceSet>(EMPTY_PLACE_SET);
@@ -70,7 +72,7 @@ export function ChemicalProgress() {
   const load = () => {
     setLoading(true);
     setError(null);
-    fetchLifecycleSummary({ from_date: from, to_date: to })
+    fetchLifecycleSummary({ from_date: from, to_date: to, crop: initialCrop })
       .then((r) => {
         setRows(r);
         setLoaded(true);
@@ -85,7 +87,7 @@ export function ChemicalProgress() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [from, to]);
+  useEffect(load, [from, to, initialCrop]);
 
   // The summary rows carry no farm, so the farm is read off the house name
   // (lib/places `farmPrefix`, the one shared copy of that rule).

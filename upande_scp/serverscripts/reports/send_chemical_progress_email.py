@@ -95,7 +95,14 @@ def _role_user_names(role: str) -> list[str]:
 
 
 def _recipient_farms(all_farms: set[str]) -> dict[str, set[str]]:
-    """Map each entitled user (login) → the set of farms their email covers."""
+    """Map each entitled user (login) → the set of farms their email covers.
+
+    Always within the user's own companies (``crop_scope.allowed_farms``): a
+    Karen Roses General Manager is not sent Kaitet Ltd.'s Lokitela. Group-level
+    users (a company with children) see the children's farms, as everywhere else.
+    """
+    from upande_scp.serverscripts.common import crop_scope
+
     out: dict[str, set[str]] = {}
     for u in set(_role_user_names("SCP General Manager")) | set(_role_user_names("System Manager")):
         out.setdefault(u, set()).update(all_farms)
@@ -111,6 +118,49 @@ def _recipient_farms(all_farms: set[str]) -> dict[str, set[str]]:
         out.setdefault(u, set()).update(farms)
     out.pop("Administrator", None)
     out.pop("Guest", None)
+    for u in list(out):
+        mine = crop_scope.allowed_farms(u)
+        if mine is not None:
+            out[u] = out[u] & mine
+        if not out[u]:
+            out.pop(u)
+    return out
+
+
+def _farm_crops(farm: str) -> list[str]:
+    return sorted(frappe.get_all(
+        "Farm Filter", filters={"parenttype": "Crop Scouted", "farm": farm}, pluck="parent",
+    ))
+
+
+def _greenhouse_crop(greenhouse: str | None, crops: list[str]) -> str | None:
+    """The crop of one greenhouse/block on a farm that grows several: the crop whose
+    production station it is, when the site records one; else unknown."""
+    if not greenhouse:
+        return None
+    for field in ("custom_crop", "crop"):
+        if frappe.db.has_column("Warehouse", field):
+            c = frappe.db.get_value("Warehouse", greenhouse, field)
+            if c in crops:
+                return c
+    return None
+
+
+def sectioned(farm_to_wos: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """Re-key per-farm plans as "Company · Farm" (plus " · Crop" on a farm that grows
+    more than one crop), so the email reads company, then farm, then crop. The
+    renderers sort sections by key, which gives exactly that order."""
+    from upande_scp.serverscripts.reports.report_sender import company_of_farm
+
+    out: dict[str, list[dict]] = {}
+    for farm, wos in farm_to_wos.items():
+        company = company_of_farm(farm) or "No company"
+        crops = _farm_crops(farm) if farm != "Unassigned" else []
+        for w in wos:
+            key = f"{company} · {farm}"
+            if len(crops) > 1:
+                key += f" · {_greenhouse_crop(w.get('custom_greenhouse'), crops) or 'Other'}"
+            out.setdefault(key, []).append(w)
     return out
 
 
@@ -305,7 +355,7 @@ def _build_and_send(target_date, dry_run: bool = False) -> dict:
         if attach_pdf:
             scope = frozenset(mine)
             if scope not in pdfs:
-                pdfs[scope] = build_pdf(mine, target_date)
+                pdfs[scope] = build_pdf(sectioned(mine), target_date)
             if pdfs[scope]:
                 attachments = [{"fname": pdf_name, "fcontent": pdfs[scope]}]
 
@@ -314,7 +364,7 @@ def _build_and_send(target_date, dry_run: bool = False) -> dict:
                 "to": email,
                 "farms": sorted(mine),
                 "plans": sum(len(v) for v in mine.values()),
-                "html_bytes": len(render_v2(mine, target_date).encode()),
+                "html_bytes": len(render_v2(sectioned(mine), target_date).encode()),
                 "pdf_bytes": len(attachments[0]["fcontent"]) if attachments else 0,
             })
             continue
@@ -325,7 +375,7 @@ def _build_and_send(target_date, dry_run: bool = False) -> dict:
                 # the mail body is the day at a glance: the count, the exceptions,
                 # and finished plans in one line each. Everything in full, in
                 # Poppins, rides along as the attachment.
-                message=render_v2(mine, target_date),
+                message=render_v2(sectioned(mine), target_date),
                 attachments=attachments,
                 reference_doctype="Scouting and Crop Protection Settings",
                 sender=sender_for_farms(mine),

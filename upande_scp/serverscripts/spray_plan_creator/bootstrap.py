@@ -157,7 +157,7 @@ def fetch_creator_bootstrap(crop: str | None = None) -> dict:
         farm_set = set(farms)
         tank_mixes = [t for t in tank_mixes if not t.get("custom_farm") or t.get("custom_farm") in farm_set]
 
-    rate_limits = _fetch_rate_limits()
+    rate_limits = _fetch_rate_limits(crop)
 
     if crop:
         # The crop's own lists: empty stays empty, never the whole catalog.
@@ -253,25 +253,65 @@ def _narrow_to_crop(scope: dict, crop: str, user: str) -> dict:
     }
 
 
-def _fetch_rate_limits() -> dict:
-    """Build {item_code: {lower, upper}} from the Spray Product records.
+def _fetch_rate_limits(crop: str | None = None) -> dict:
+    """Build {item_code: {lower, upper}} per 1000 L from the Spray Product records.
 
-    Default limits only. The page seeds an input with these and validates
-    against them; a per-crop limit needs the crop, which the client sends with
-    the plan, so `crop_protection.get_product_rate(item, crop)` resolves it at
-    the point the plan is actually checked.
+    The page seeds the tank-mix dose input with these (its column is "Dose / 1000 L")
+    and validates against them. Resolution matches `spray_rates.rates_for`: the
+    crop's own Water row, then a Water row with no crop, then the product's
+    default limits. A row set per another amount (e.g. per 100 L) is rescaled.
+    Reading only the defaults left a product with per-crop rates and no default
+    with an empty dose box on that crop's page.
     """
-    out: dict = {}
-    for r in frappe.get_all(
+    from upande_scp.serverscripts.common.spray_rates import WATER, WATER_UNIT_L, per_unit
+
+    products = frappe.get_all(
         "Spray Product",
         filters={"disabled": 0},
-        fields=["item", "default_lower_rate_limit", "default_upper_rate_limit"],
+        fields=["name", "item", "default_lower_rate_limit", "default_upper_rate_limit"],
         limit_page_length=0,
-    ):
-        lower = r.default_lower_rate_limit or None
-        upper = r.default_upper_rate_limit or None
+    )
+    item_of = {p.name: p.item for p in products if p.item}
+
+    # name -> (rank, lower, upper); rank 0 = this crop, 1 = no crop. First row by idx wins.
+    picked: dict = {}
+    rows = frappe.get_all(
+        "Spray Product Crop Rate",
+        filters={"parenttype": "Spray Product", "parentfield": "crop_rates"},
+        fields=["parent", "crop", "basis", "per_qty", "per_uom", "lower_rate_limit", "upper_rate_limit"],
+        order_by="parent asc, idx asc",
+        limit_page_length=0,
+    )
+    for r in rows:
+        if r.parent not in item_of or (r.basis or WATER) != WATER:
+            continue
+        if r.crop and r.crop != crop:
+            continue
+        lower, upper = flt(r.lower_rate_limit), flt(r.upper_rate_limit)
+        if not (lower or upper):
+            continue
+        rank = 0 if r.crop else 1
+        if r.parent in picked and picked[r.parent][0] <= rank:
+            continue
+        try:
+            per_base = per_unit(WATER, r.per_qty, r.per_uom)[2]
+        except Exception:
+            continue
+        if not per_base:
+            continue
+        k = WATER_UNIT_L / per_base
+        picked[r.parent] = (rank, lower * k, upper * k)
+
+    out: dict = {}
+    for p in products:
+        if not p.item:
+            continue
+        if p.name in picked:
+            _rank, lower, upper = picked[p.name]
+        else:
+            lower, upper = flt(p.default_lower_rate_limit), flt(p.default_upper_rate_limit)
         if lower or upper:
-            out[r.item] = {"lower": lower, "upper": upper}
+            out[p.item] = {"lower": lower or None, "upper": upper or None}
     return out
 
 

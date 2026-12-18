@@ -564,6 +564,7 @@ def send_back_work_order(wo_name, note):
            WHERE name=%s""",
         (note, user, now, now, user, wo_name),
     )
+    _release_reservations(wo_name)
     frappe.get_doc({
         "doctype": "Comment",
         "comment_type": "Workflow",
@@ -578,6 +579,28 @@ def send_back_work_order(wo_name, note):
 
     _tell_creator_sent_back(row, note, user)
     return {"wo": wo_name, "status": "sent_back"}
+
+
+def _release_reservations(wo_name):
+    """Recompute the store reservation for every chemical on a plan that just left
+    docstatus 1.
+
+    The send-back flips docstatus by raw SQL, so ERPNext's own cancel never runs and
+    the Bin keeps the plan's quantities reserved: the store then shows the chemical as
+    unavailable even after the plan is edited or deleted. ERPNext's recompute reads
+    open (docstatus 1) Work Orders only, so running it now drops this plan's share.
+    """
+    from erpnext.stock.utils import get_bin
+
+    pairs = frappe.db.sql(
+        """SELECT DISTINCT woi.item_code, COALESCE(NULLIF(woi.source_warehouse, ''), wo.source_warehouse)
+           FROM `tabWork Order Item` woi JOIN `tabWork Order` wo ON wo.name = woi.parent
+           WHERE woi.parent = %s""",
+        wo_name,
+    )
+    for item_code, warehouse in pairs:
+        if item_code and warehouse:
+            get_bin(item_code, warehouse).update_reserved_qty_for_production()
 
 
 def _tell_creator_sent_back(row, note, by):

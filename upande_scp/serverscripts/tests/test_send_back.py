@@ -172,3 +172,44 @@ class TestSendBack(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestSendBackReleasesTheStore(unittest.TestCase):
+	"""A sent-back plan no longer holds its chemicals in the store (Kapkolia Azumo,
+	2026-12-17: a deleted plan kept 75 kg reserved and the store read as empty)."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		for p in (
+			mock.patch.object(A, "_ensure_approval_role"),
+			mock.patch.object(A, "_ensure_wo_in_approver_scope"),
+			mock.patch.object(A, "_tell_creator_sent_back"),
+			mock.patch.object(A.frappe.db, "commit"),
+		):
+			p.start()
+			self.addCleanup(p.stop)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_the_reservation_is_recomputed_without_the_plan(self):
+		from erpnext.stock.utils import get_bin
+
+		item = frappe.db.get_value("Item", {"is_stock_item": 1, "disabled": 0}, "name")
+		wh = frappe.db.get_value("Warehouse", {"is_group": 0, "disabled": 0}, "name")
+		name = _wo("WO-SB-RES")
+		frappe.db.set_value("Work Order", name, "status", "Not Started")
+		frappe.get_doc({
+			"doctype": "Work Order Item", "parent": name, "parenttype": "Work Order",
+			"parentfield": "required_items", "item_code": item, "source_warehouse": wh,
+			"required_qty": 75, "transferred_qty": 0,
+		}).db_insert()
+		b = get_bin(item, wh)
+		b.update_reserved_qty_for_production()
+		held = frappe.db.get_value("Bin", b.name, "reserved_qty_for_production")
+		self.assertGreaterEqual(held, 75)
+
+		A.send_back_work_order(name, "Azumo 75 kg should be about 6.25 kg.")
+
+		after = frappe.db.get_value("Bin", b.name, "reserved_qty_for_production")
+		self.assertAlmostEqual(held - after, 75, places=3)

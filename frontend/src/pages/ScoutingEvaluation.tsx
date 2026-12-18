@@ -182,7 +182,7 @@ export function ScoutingEvaluation({ initialCrop }: { initialCrop?: string } = {
                         {r.status !== "Finished" && <span className="text-[11px] text-[var(--sd-quiet)]">{r.status}</span>}
                       </span>
                       <span className="text-[18px] font-semibold tabular-nums text-[var(--sd-ink)]">
-                        {fmt(r.overall_accuracy, "%")}
+                        {r.status === "Open" ? "—" : fmt(r.overall_accuracy, "%")}
                       </span>
                     </button>
                   ))
@@ -244,7 +244,7 @@ function EvaluationDetailView({ name }: { name: string }) {
     <div className="flex min-w-0 flex-col gap-5" data-testid="evaluation-detail">
       <LoadProgress active={loading && !!d} progress={null} className="self-end" />
       <FigureRow>
-        <Figure label="Overall accuracy" value={fmt(d?.overall_accuracy)} unit={d ? "%" : undefined} hint={d ? `${d.date} · ${d.status}` : ""} loading={!d} />
+        <Figure label="Overall accuracy" value={d?.status === "Open" ? "—" : fmt(d?.overall_accuracy)} unit={d && d.status !== "Open" ? "%" : undefined} hint={d ? (d.status === "Open" ? `${d.date} · Open — scored when the evaluator presses Finish evaluation` : `${d.date} · ${d.status}`) : ""} loading={!d} />
         <Figure label="Entries" value={d ? fmt(d.entries) : ""} hint={d ? `by ${d.evaluator_name ?? d.evaluator}` : ""} loading={!d} />
         <Figure label="Scouts picked up" value={d ? String(d.scouts.length) : ""} hint={d ? `${d.matches.length} observations compared` : ""} loading={!d} />
       </FigureRow>
@@ -299,7 +299,7 @@ function EvaluationDetailView({ name }: { name: string }) {
         </CardContent>
       </Card>
 
-      <MatchesCard matches={d ? d.matches : null} />
+      <MatchesCard matches={d ? d.matches : null} open={d?.status === "Open"} />
     </div>
   );
 }
@@ -395,7 +395,7 @@ function Comparison3D({ cells }: { cells: EvaluationDetail["cells"] }) {
 
 const HEAD = "text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--sd-quiet)]";
 
-function MatchesCard({ matches }: { matches: EvaluationMatch[] | null }) {
+function MatchesCard({ matches, open = false }: { matches: EvaluationMatch[] | null; open?: boolean }) {
   return (
     <Card>
       <CardHeader>
@@ -453,7 +453,9 @@ function MatchesCard({ matches }: { matches: EvaluationMatch[] | null }) {
             ) : (
               <TableRow>
                 <TableCell colSpan={8} className="text-[13px] text-[var(--sd-muted)]">
-                  No observations were compared.
+                  {open
+                    ? "Not compared yet. The entries are matched against the scouts when the evaluator presses Finish evaluation on the phone."
+                    : "No observations were compared."}
                 </TableCell>
               </TableRow>
             )}

@@ -113,6 +113,21 @@ def _obs(*items):
 	return out
 
 
+class TestSettings(unittest.TestCase):
+	"""An Int field saved blank on the settings form is stored as 0. That must mean "use the
+	default", not a zero-day window that pairs nothing."""
+
+	def test_stored_zero_or_blank_falls_back_to_the_defaults(self):
+		for raw in ("0", 0, "", None, "-3", "junk"):
+			with patch.object(EV.zone_source, "_stored", return_value=raw):
+				self.assertEqual(EV.window_days(), EV.DEFAULT_WINDOW_DAYS, raw)
+				self.assertEqual(EV.stale_hours(), EV.DEFAULT_STALE_HOURS, raw)
+
+	def test_a_set_value_is_used(self):
+		with patch.object(EV.zone_source, "_stored", return_value="90"):
+			self.assertEqual(EV.window_days(), 90)
+
+
 class TestScoring(unittest.TestCase):
 	def one(self, rows):
 		self.assertEqual(len(rows), 1, rows)

@@ -83,7 +83,9 @@ def _int_setting(field, default):
 		value = int(float(raw))
 	except (TypeError, ValueError):
 		return default
-	return value if value >= 0 else default
+	# An Int field saved blank on the settings form is stored as 0, so 0 means "not set" here:
+	# a zero-day window would pair nothing and score every evaluation 0.
+	return value if value > 0 else default
 
 
 def window_days():
@@ -512,11 +514,23 @@ def my_evaluation_status():
 	if not row:
 		return {"is_evaluator": True, "open": None}
 	r = row[0]
-	entries = frappe.db.count("Scouting Entry", {
-		"owner": user, "is_evaluation": 1, "date_of_capture": r.date, "docstatus": ["<", 2],
-		**({"crop_scouted": r.crop} if r.crop else {}),
-	})
+	entries = _open_entries(user, r.date, r.crop)
 	return {"is_evaluator": True, "open": {"name": r.name, "date": str(r.date), "crop": r.crop, "entries": entries}}
+
+
+def _open_entries(user, day, crop):
+	"""Entries an evaluator has synced so far for an evaluation that is still open. ``entries`` on the
+	document is only written at Finish, so an open evaluation would otherwise read 0."""
+	return frappe.db.count("Scouting Entry", {
+		"owner": user, "is_evaluation": 1, "date_of_capture": day, "docstatus": ["<", 2],
+		**({"crop_scouted": crop} if crop else {}),
+	})
+
+
+def _entries_of(r):
+	if r.status == "Open":
+		return _open_entries(r.evaluator_user, r.date, r.crop)
+	return cint(r.entries)
 
 
 # ── visibility ──────────────────────────────────────────────────────────────
@@ -615,7 +629,7 @@ def list_evaluations(crop=None, from_date=None, to_date=None, scout=None, evalua
 		out.append({
 			"name": r.name, "date": str(r.date), "crop": r.crop, "evaluator": r.evaluator,
 			"evaluator_name": names.get(r.evaluator) or r.evaluator, "status": r.status,
-			"entries": cint(r.entries), "overall_accuracy": flt(r.overall_accuracy),
+			"entries": _entries_of(r), "overall_accuracy": flt(r.overall_accuracy),
 			"scouts": [
 				{"scout": s.scout, "scout_name": names.get(s.scout) or s.scout, "accuracy": flt(s.accuracy)}
 				for s in srows[r.name] if not mine or s.scout == viewer.employee
@@ -669,7 +683,7 @@ def get_evaluation(name, subject=None):
 	return {
 		"name": doc.name, "date": str(doc.date), "crop": doc.crop, "evaluator": doc.evaluator,
 		"evaluator_name": names.get(doc.evaluator) or doc.evaluator, "status": doc.status,
-		"entries": cint(doc.entries), "unpaired_entries": cint(doc.unpaired_entries),
+		"entries": _entries_of(doc), "unpaired_entries": cint(doc.unpaired_entries),
 		"overall_accuracy": flt(doc.overall_accuracy),
 		"finished_at": str(doc.finished_at) if doc.finished_at else None,
 		"scouts": scouts, "matches": matches,

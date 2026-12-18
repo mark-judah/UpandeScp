@@ -2,7 +2,8 @@ import frappe
 
 from upande_scp.serverscripts.mobile import greenhouse_alias
 from datetime import datetime, timedelta
-from upande_scp.serverscripts.scouting import confirmation, zone_source
+from upande_scp.serverscripts.scouting import confirmation, zero_tolerance, zone_source
+from upande_scp.serverscripts.common import evaluation_scope
 from .geo_utils import (
     get_distance_to_zone,
     get_zone_from_coordinates,
@@ -328,7 +329,11 @@ def createScoutingEntry():
                 app             = entry_data.get('app')
                 latitude        = entry_data.get('latitude')
                 longitude       = entry_data.get('longitude')
+                # `accuracy` is what the Scout app has always sent (metres); `gps_accuracy` is
+                # accepted as an alias so either name reaches the entry and its metadata.
                 accuracy        = entry_data.get('accuracy')
+                if accuracy is None:
+                    accuracy = entry_data.get('gps_accuracy')
                 greenhouse      = entry_data.get('greenhouse')
                 bed             = entry_data.get('bed')
                 block           = entry_data.get('block')
@@ -581,6 +586,15 @@ def createScoutingEntry():
                 scout_doc.latitude        = latitude
                 scout_doc.longitude       = longitude
                 scout_doc.crop_scouted    = entry_data.get('crop_scouted')
+                # The phone's fix accuracy in metres (the evaluation pairing weighs it). A
+                # client-sent is_evaluation is ignored: the server decides from the sender's
+                # role (evaluation.tag_entry repeats this for every other way in), and it must
+                # be set before the confirmation duties below, which an evaluator never gets.
+                try:
+                    scout_doc.gps_accuracy = float(accuracy) if accuracy not in (None, "") else 0
+                except (TypeError, ValueError):
+                    scout_doc.gps_accuracy = 0
+                scout_doc.is_evaluation = 1 if evaluation_scope.is_evaluator() else 0
 
                 scout_metadata_doc = frappe.new_doc("Scouting Entry Metadata")
                 scout_metadata_doc.latitude         = latitude
@@ -627,6 +641,17 @@ def createScoutingEntry():
                 # at once (inserted as submitted, so its children are written once).
                 # One with such a find stays a draft and gets a confirmation
                 # assignment per find; the entry is submitted when those are decided.
+                # Zero tolerance: a find the handset knew needed a photo, sent with none
+                # declared, is refused (scouting/zero_tolerance.py has the offline policy).
+                zt_message = zero_tolerance.refusal(scout_doc, entry_data)
+                if zt_message:
+                    has_errors = True
+                    results.append({
+                        "status": "error", "code": "zero_tolerance_photo_required",
+                        "message": zt_message, "retry": False,
+                    })
+                    continue
+
                 finds = confirmation.matching_finds(scout_doc)
                 if not finds:
                     scout_doc.docstatus = 1
@@ -638,6 +663,7 @@ def createScoutingEntry():
                 scout_metadata_doc.insert()
 
                 confirmations = confirmation.create_for_entry(scout_doc, finds) if finds else []
+                zero_tolerance.register(scout_doc)
 
                 result = {
                     "status": "success",

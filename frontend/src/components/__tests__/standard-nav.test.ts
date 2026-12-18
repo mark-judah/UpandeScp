@@ -41,6 +41,15 @@ describe("standard pages in every crop's nav", () => {
     }
   });
 
+  it("lists Scouting evaluation in Personnel for every crop", () => {
+    for (const crop of ["rose", "avocado", "coffee", "tea"]) {
+      const personnel = navForCrop(crop).find((s) => s.label === "Personnel");
+      const labels = personnel?.items.map((i) => (i.kind === "view" ? i.view : "")) ?? [];
+      expect(labels).toContain("scouting-evaluation");
+      expect(labels.indexOf("scouting-evaluation")).toBeGreaterThan(labels.indexOf("scouts"));
+    }
+  });
+
   it("keeps the rose extras on top of the standard set", () => {
     expect(viewsOf("rose")).toEqual(expect.arrayContaining(["spraying", "dew-point"]));
     expect(viewsOf("coffee")).not.toContain("spraying");

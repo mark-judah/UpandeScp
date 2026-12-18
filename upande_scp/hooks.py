@@ -392,6 +392,13 @@ doc_events = {
     # month (see docs/data_caching.md L4 section).
     "Scouting Entry": {
         **_SCP_SCOUTING_EVENTS,
+        # Scout evaluation: tag an evaluator's entry (never counted elsewhere) and file it
+        # under their Open evaluation for the day.
+        "before_insert": "upande_scp.serverscripts.scouting.evaluation.tag_entry",
+        "after_insert": [
+            _SCP_REALTIME_DIRTY,
+            "upande_scp.serverscripts.scouting.evaluation.ensure_open_evaluation",
+        ],
         # Block crops: queue the block's cumulative per-ha recompute (enqueue
         # only; never inline in the scout's save).
         "on_update": [
@@ -456,7 +463,11 @@ doc_events = {
     },
     # Purchase Receipts into a farm chemical store also refresh the baseline.
     "Purchase Receipt": {
-        "on_submit": "upande_scp.serverscripts.spray_plan_creator.loaning.capture_baseline_on_receipt",
+        "on_submit": [
+            "upande_scp.serverscripts.spray_plan_creator.loaning.capture_baseline_on_receipt",
+            # An Ordered procurement cycle moves to Received on its first receipt.
+            "upande_scp.serverscripts.store.procurement.on_purchase_receipt_submit",
+        ],
     },
 }
 
@@ -480,7 +491,9 @@ scheduler_events = {
         # Manager emails with the pest/disease photos scouts took on general
         # observations (one per entry, pest and stage, after the photos settle).
         "*/5 * * * *": [
-            "upande_scp.serverscripts.scouting.pest_mail.notify_observation_photos"
+            "upande_scp.serverscripts.scouting.pest_mail.notify_observation_photos",
+            # A zero-tolerance find still without its photo goes out without one.
+            "upande_scp.serverscripts.scouting.zero_tolerance.sweep",
         ],
         # Keep the dashboard aggregates warm. The invalidation stamp bumps at
         # most once per DASH_AGG_BUMP_DEBOUNCE (20 min); running every 10 min
@@ -506,6 +519,8 @@ scheduler_events = {
         # IT monitor: expire phone events past the retention window (setting
         # it_event_retention_days, default 60) and refresh stored device statuses.
         "upande_scp.serverscripts.it_monitor.ingest.daily",
+        # Delete procurement practice cycles nobody has touched for 14 days.
+        "upande_scp.serverscripts.store.procurement.purge_stale_practice_cycles",
     ],
     "hourly": [
         # Greenhouse sensors: temperature minus dew point <= 2 C for 2 h raises
@@ -751,7 +766,8 @@ fixtures = [
         "filters": [["name", "in", [
             "SCP General Manager", "SCP Spray Supervisor", "SCP Spray Plan Creator",
             "SCP Spray Plan Approver", "SCP Scout", "SCP Chemical Store Keeper",
-            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager", "SCP CEO"
+            "SCP Scouting User", "SCP Production Supervisor", "SCP Farm Manager", "SCP CEO",
+            "SCP Scouting Evaluator"
         ]]]
     }
     # NOTE: We deliberately do NOT export permissions (Custom DocPerm) from

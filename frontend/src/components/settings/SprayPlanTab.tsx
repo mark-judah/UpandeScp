@@ -39,7 +39,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { TrapPhotoCard } from "@/components/settings/TrapPhotoCard";
 import { ReportSenderCard } from "@/components/settings/ReportSenderCard";
 import { WeeklyEmailsCard } from "@/components/settings/WeeklyEmailsCard";
 import { StaleSuggestionsLink } from "@/components/settings/StaleSuggestionsLink";
@@ -112,7 +111,12 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
     setError(null);
     setOk(false);
     try {
-      await saveSprayPlanSettings(draft);
+      // The trap photo rules are edited and saved on the Zero tolerance tab; a stale copy
+      // from this tab's bundle must not overwrite them.
+      const { trap_photo_rules: _rules, trap_pests: _pests, ...rest } = draft;
+      void _rules;
+      void _pests;
+      await saveSprayPlanSettings(rest as SprayPlanSettings);
       setOk(true);
       onSaved?.(draft);
     } catch (e) {
@@ -440,11 +444,6 @@ export function SprayPlanTab({ initial, farms, onSaved }: Props) {
 
       <ScoutCaptureCard value={draft} onChange={(key, value) => set(key, value)} />
       <AssetChecksCard />
-      <TrapPhotoCard
-        pests={draft.trap_pests ?? []}
-        rules={draft.trap_photo_rules ?? []}
-        onChange={(rules) => set("trap_photo_rules", rules)}
-      />
 
       <Card className="lg:col-span-2">
         <CardHeader>

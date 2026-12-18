@@ -178,6 +178,21 @@ def attach_scouting_photo():
     row_kind = _row_kind(observation_kind, pest, disease, trap, subject_name, is_unidentified)
 
     if not is_unidentified and not capture_settings.allows("photos"):
+        # A zero-tolerance find needs its photo whatever the general switch says. Which
+        # pests those are depends on the entry's crop, so the entry must have synced:
+        # until it has, the photo waits (never refused for good, which would drop it).
+        from upande_scp.serverscripts.scouting import zero_tolerance
+
+        owner = confirmation.scouting_entry if confirmation else frappe.db.get_value(
+            "Scouting Entry Metadata", {"client_id": client_id}, "scouting_entry"
+        )
+        if not owner:
+            frappe.response["data"] = {"status": "pending"}
+            return
+        allowed = zero_tolerance.requires_photo(owner, subject_name)
+    else:
+        allowed = True
+    if not allowed:
         # The app is told before it draws the camera, so arriving here means a
         # stale handset or a switch flipped mid-round. Nothing is stored.
         frappe.response["data"] = {
@@ -222,7 +237,9 @@ def attach_scouting_photo():
 
         file_url = save_file(fname, content, "Scouting Entry", entry, is_private=1).file_url
 
-    if not _record_on_entry(entry, file_url, caption, subject_name, stage, row_kind, notify=not confirmation):
+    # An evaluator's photos never raise notices (scout evaluation, common/evaluation_scope).
+    is_eval = bool(frappe.db.get_value("Scouting Entry", entry, "is_evaluation"))
+    if not _record_on_entry(entry, file_url, caption, subject_name, stage, row_kind, notify=not confirmation and not is_eval):
         # A retry after a lost success response: the row is already there (a
         # retry may still carry a caption the first attempt never delivered,
         # so its words were reconciled), and the GM has had the email.
@@ -234,7 +251,7 @@ def attach_scouting_photo():
     # Best-effort GM email (P8: only for something unnamed) — a mail failure
     # must not fail the upload; the photo is already on the entry.
     try:
-        recipients = _gm_recipients() if is_unidentified else []
+        recipients = _gm_recipients() if is_unidentified and not is_eval else []
         if recipients:
             gh, block = frappe.db.get_value("Scouting Entry", entry, ["greenhouse", "block"]) or ("", "")
             gh = gh or ""
@@ -349,4 +366,12 @@ def _record_on_entry(entry, file_url, caption, subject_name, stage="", kind="", 
     # upload is decoupled from the sync on purpose, and re-saving the entry
     # would re-run its validation and hooks for a picture.
     row.insert(ignore_permissions=True)
+    # A zero-tolerance find waiting for this photo is alerted now, picture attached.
+    # Never fails the upload: the photo is already on the entry.
+    try:
+        from upande_scp.serverscripts.scouting import zero_tolerance
+
+        zero_tolerance.on_photo(entry, subject_name)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "zero tolerance alert on photo")
     return True

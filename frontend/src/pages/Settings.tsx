@@ -5,6 +5,9 @@
  *   • Access            — assign Spray Plan Creators to farms (legacy).
  *   • Spray Plan        — Spray Plan Settings (Single doctype) form.
  *   • Accounts          — cost-centre attribution + the GL account overrides.
+ *   • Zero tolerance    — pests/diseases that need a photo and an instant alert,
+ *                         trap photo rules, confirmation rules.
+ *   • Procurement       — the general stores chemicals are received into.
  *   • Notifications     — how often each notice reaches people, per crop.
  *   • Farms & Map       — Map Settings + per-farm coordinates.
  *   • Crop groups       — which crops sit together behind one section, Copy
@@ -29,6 +32,9 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
+  ShieldHalf,
+  CalendarClock,
+  ShoppingCart,
   Sliders,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,7 +48,10 @@ import { FarmMapTab } from "@/components/settings/FarmMapTab";
 import { SprayPlanTab } from "@/components/settings/SprayPlanTab";
 import { ThresholdsTab } from "@/components/settings/ThresholdsTab";
 import { OrderingTab } from "@/components/settings/OrderingTab";
+import { ProcurementTab } from "@/components/settings/ProcurementTab";
+import { ZeroToleranceTab } from "@/components/settings/ZeroToleranceTab";
 import { NotificationsTab } from "@/components/settings/NotificationsTab";
+import { ScheduledReportsTab } from "@/components/settings/ScheduledReportsTab";
 import { parseCropsParam } from "@/lib/crop-groups";
 import { cropDisplayName } from "@/lib/router";
 import { CropOverridesCard } from "@/components/settings/CropOverridesCard";
@@ -57,7 +66,7 @@ import {
 } from "@/lib/settings-api";
 
 const TABS = [
-  "access", "spray-plan", "accounts", "thresholds", "ordering", "notifications", "farms", "accessibility", "crop-groups",
+  "access", "spray-plan", "accounts", "thresholds", "zero-tolerance", "procurement", "ordering", "notifications", "scheduled-reports", "farms", "accessibility", "crop-groups",
 ] as const;
 type TabId = (typeof TABS)[number];
 
@@ -279,6 +288,14 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 <Gauge />
                 Thresholds
               </TabsTrigger>
+              <TabsTrigger value="zero-tolerance">
+                <ShieldHalf />
+                Zero tolerance
+              </TabsTrigger>
+              <TabsTrigger value="procurement">
+                <ShoppingCart />
+                Procurement
+              </TabsTrigger>
               <TabsTrigger value="ordering">
                 <ListOrdered />
                 Ordering
@@ -286,6 +303,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
               <TabsTrigger value="notifications">
                 <Bell />
                 Notifications
+              </TabsTrigger>
+              <TabsTrigger value="scheduled-reports">
+                <CalendarClock />
+                Scheduled reports
               </TabsTrigger>
               <TabsTrigger value="farms">
                 <MapPin />
@@ -352,6 +373,19 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
             <TabsContent value="thresholds">
               <ThresholdsTab crop={crop} />
             </TabsContent>
+            <TabsContent value="zero-tolerance">
+              <ZeroToleranceTab
+                crop={crop}
+                trapPests={bundle?.spray_plan.trap_pests ?? []}
+                trapRules={bundle?.spray_plan.trap_photo_rules ?? []}
+                onTrapRulesSaved={(rules) =>
+                  bundle && setBundle({ ...bundle, spray_plan: { ...bundle.spray_plan, trap_photo_rules: rules } })
+                }
+              />
+            </TabsContent>
+            <TabsContent value="procurement">
+              <ProcurementTab />
+            </TabsContent>
             <TabsContent value="ordering">
               <OrderingTab />
             </TabsContent>
@@ -360,6 +394,10 @@ export function Settings({ initialCrop }: { initialCrop?: string } = {}) {
                 crop={crop}
                 crops={parseCropsParam(window.location.hash).map(cropDisplayName)}
               />
+            </TabsContent>
+            <TabsContent value="scheduled-reports">
+              <SiteWideNote />
+              <ScheduledReportsTab />
             </TabsContent>
             <TabsContent value="farms">
               {bundle ? (

@@ -168,6 +168,9 @@ const Supervisors = lazy(() =>
 const Scouts = lazy(() =>
   import("@/pages/Scouts").then((m) => ({ default: m.Scouts })),
 );
+const ScoutingEvaluation = lazy(() =>
+  import("@/pages/ScoutingEvaluation").then((m) => ({ default: m.ScoutingEvaluation })),
+);
 const Chemicals = lazy(() =>
   import("@/pages/Chemicals").then((m) => ({ default: m.Chemicals })),
 );
@@ -232,6 +235,7 @@ const PREFETCH: Array<() => Promise<unknown>> = [
   () => import("@/pages/Teams"),
   () => import("@/pages/Sprayers"),
   () => import("@/pages/Scouts"),
+  () => import("@/pages/ScoutingEvaluation"),
   () => import("@/pages/Supervisors"),
   () => import("@/pages/Coverage"),
   () => import("@/pages/DewPoint"),
@@ -371,7 +375,7 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
     case "creator-stock":
       return <CreatorStock />;
     case "chemical-progress":
-      return <ChemicalProgress />;
+      return <ChemicalProgress key={cropName} initialCrop={cropName} />;
     case "chemical-loaning":
       return <ChemicalLoaning />;
     case "procurement":
@@ -396,6 +400,8 @@ function renderView(crop: string, view: View, groupCrops?: string[]): ReactNode 
       return <Sprayers initialCrop={cropName} />;
     case "scouts":
       return <Scouts initialCrop={cropName} />;
+    case "scouting-evaluation":
+      return <ScoutingEvaluation initialCrop={cropName} />;
     case "biological-applicators":
       return <BiologicalApplicators initialCrop={cropName} />;
     case "supervisors":

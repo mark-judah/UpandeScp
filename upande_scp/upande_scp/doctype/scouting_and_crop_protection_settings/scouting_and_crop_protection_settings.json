@@ -112,6 +112,7 @@
   "allocation_balancing_enabled",
   "general_store_section",
   "general_store_keepers",
+  "procurement_stores",
   "scouting_tab",
   "scouting_note",
   "scout_capture_section",
@@ -126,6 +127,9 @@
   "zone_source_section",
   "zone_from",
   "zone_mismatch_distance_m",
+  "evaluation_section",
+  "evaluation_window_days",
+  "evaluation_stale_hours",
   "trap_photos_section",
   "trap_photo_rules",
   "asset_checks_section",
@@ -829,13 +833,20 @@
    "description": "Users who keep a company-wide general chemical store. They belong to no farm, so they cannot be listed on a Farm.",
    "fieldname": "general_store_section",
    "fieldtype": "Section Break",
-   "label": "General Store Keepers"
+   "label": "General stores"
   },
   {
    "fieldname": "general_store_keepers",
    "fieldtype": "Table",
    "label": "General Store Keepers",
    "options": "Farm Store Keeper"
+  },
+  {
+   "description": "One row per company: whether purchases are received into one general store, which stores, and the cost centre purchases book to.",
+   "fieldname": "procurement_stores",
+   "fieldtype": "Table",
+   "label": "Procurement stores",
+   "options": "SCP Procurement Store"
   },
   {
    "fieldname": "scouting_tab",
@@ -933,6 +944,28 @@
    "fieldname": "zone_mismatch_distance_m",
    "fieldtype": "Float",
    "label": "Flag a mismatch beyond (m)",
+   "non_negative": 1
+  },
+  {
+   "description": "A manager with the SCP Scouting Evaluator role re-scouts what a scout covered; Finish evaluation compares the two and scores the scout. See Scouting > Scouting evaluation.",
+   "fieldname": "evaluation_section",
+   "fieldtype": "Section Break",
+   "label": "Scout evaluation"
+  },
+  {
+   "default": "7",
+   "description": "How far back a scout's entry can be and still be compared with the evaluator's entry at the same spot.",
+   "fieldname": "evaluation_window_days",
+   "fieldtype": "Int",
+   "label": "Compare with scouting from the last (days)",
+   "non_negative": 1
+  },
+  {
+   "default": "48",
+   "description": "When the two recordings are further apart than this, the comparison is flagged as stale. Shown only: it does not lower the score.",
+   "fieldname": "evaluation_stale_hours",
+   "fieldtype": "Int",
+   "label": "Flag a comparison as stale beyond (hours)",
    "non_negative": 1
   },
   {
@@ -1107,7 +1140,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Scouting and Crop Protection Settings",

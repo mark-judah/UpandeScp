@@ -70,6 +70,7 @@ VIEW_CAPABILITY = {
 	"finances": "finances",
 	"schedule": "schedule",
 	"scouts": "personnel",
+	"scouting-evaluation": "personnel",
 	"sprayers": "personnel",
 	"supervisors": "personnel",
 	"teams": "personnel",

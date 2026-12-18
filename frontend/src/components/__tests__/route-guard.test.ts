@@ -82,6 +82,13 @@ describe("canOpenView — Personnel", () => {
     expect(canOpenView("teams", "rose", ["SCP Scouting User"])).toBe(false);
     expect(canOpenView("coverage", "rose", [])).toBe(true);
   });
+
+  it("Scouting evaluation is for the evaluator and the General Manager only", () => {
+    expect(canOpenView("scouting-evaluation", "rose", ["SCP Scouting Evaluator"])).toBe(true);
+    expect(canOpenView("scouting-evaluation", "avocado", ["SCP General Manager"])).toBe(true);
+    expect(canOpenView("scouting-evaluation", "rose", ["SCP Scouting User"])).toBe(false);
+    expect(canOpenView("scouting-evaluation", "rose", ["SCP Spray Plan Creator"])).toBe(false);
+  });
 });
 
 describe("canOpenView — Re-entry", () => {
@@ -99,5 +106,14 @@ describe("canOpenView — Re-entry", () => {
       expect(canOpenView("chemical-progress", "rose", [r])).toBe(true);
     }
     expect(canOpenView("chemical-progress", "rose", [])).toBe(false);
+  });
+  it("opens procurement to the GM, creator and keeper on every crop — Stores' listing must not lock the others out", () => {
+    for (const crop of ["rose", "avocado", "coffee", "passion-fruit"]) {
+      for (const r of [GM, CREATOR, STORE_KEEPER]) {
+        expect(canOpenView("procurement", crop, [r])).toBe(true);
+      }
+      expect(canOpenView("procurement", crop, ["SCP Scout"])).toBe(false);
+      expect(canOpenView("procurement", crop, [])).toBe(false);
+    }
   });
 });

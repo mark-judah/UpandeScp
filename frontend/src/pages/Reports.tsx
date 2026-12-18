@@ -28,6 +28,8 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/PageHeader";
 import { BlockWeeklyReport } from "./BlockWeeklyReport";
 import { WeeklyEmailCards } from "@/components/WeeklyEmailCards";
+import { RiskProfileCard } from "@/components/risk/RiskProfileCard";
+import { WeeklyScoutingPdfCard } from "@/components/WeeklyScoutingPdfCard";
 import { LoadingStrip } from "@/components/LoadingStrip";
 import { TextSkeleton } from "@/components/Loading";
 import { call } from "@/lib/frappe";
@@ -153,7 +155,11 @@ export function Reports({ initialCrop }: { initialCrop?: string } = {}) {
     return (
       <>
         <BlockWeeklyReport crop={profile.crop} />
+        <div className="px-4 pb-4 md:px-6">
+          <WeeklyScoutingPdfCard crop={profile.crop} />
+        </div>
         <WeeklyEmailCards show={profile.slug === "avocado" ? ["spray_records", "avocado_scout"] : ["spray_records"]} />
+        <RiskReports crop={profile.crop} />
       </>
     );
   }
@@ -161,7 +167,18 @@ export function Reports({ initialCrop }: { initialCrop?: string } = {}) {
     <>
       <GreenhouseReports />
       <WeeklyEmailCards show={["spray_records"]} />
+      <RiskReports crop={profile?.crop || ""} />
     </>
+  );
+}
+
+/** Risk profiles set up for the crop (none = nothing drawn). */
+function RiskReports({ crop }: { crop: string }) {
+  if (!crop) return null;
+  return (
+    <div className="px-4 md:px-6 pb-6 grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <RiskProfileCard crop={crop} />
+    </div>
   );
 }
 

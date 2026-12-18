@@ -130,6 +130,7 @@ const SCOUT_PERSONNEL_ROLES = [
   "System Manager",
   "Administrator",
 ];
+const EVALUATION_ROLES = ["SCP General Manager", "SCP Scouting Evaluator", "System Manager", "Administrator"];
 const PERSONNEL_SECTION: NavSection = {
   label: "Personnel",
   hideForRoles: [STORE_KEEPER_ROLE],
@@ -149,6 +150,13 @@ const PERSONNEL_SECTION: NavSection = {
       label: "Biological Applicators",
       icon: Bug,
       requireRoles: [...SPRAY_PERSONNEL_ROLES, "SCP Spray Plan Approver"],
+    },
+    {
+      kind: "view",
+      view: "scouting-evaluation",
+      label: "Scouting evaluation",
+      icon: ClipboardCheck,
+      requireRoles: EVALUATION_ROLES,
     },
     {
       kind: "view",
@@ -768,19 +776,27 @@ export function canOpenView(view: View, crop: string, userRoles: string[]): bool
   if (!biologicalViewAvailable(view, crop)) return false;
 
   // 1. The crop the user is actually in. A section hidden from them hides every
-  //    view inside it, whatever the item says.
+  //    view inside it, whatever the item says. A view listed in more than one
+  //    section (Procurement sits under Stores for store keepers AND under Crop
+  //    Protection for GMs and planners) opens when ANY listing lets the user in:
+  //    the first listing alone must not lock everyone else out.
+  let listed = false;
   for (const section of navForCrop(crop)) {
     const owns = section.items.some((i) => i.kind === "view" && i.view === view);
     if (!owns) continue;
-    if (isHiddenForUser(section.hideForRoles, userRoles)) return false;
+    listed = true;
+    if (isHiddenForUser(section.hideForRoles, userRoles)) continue;
     for (const item of section.items) {
       if (item.kind !== "view" || item.view !== view) continue;
-      return (
+      if (
         userHasAnyRole(item.requireRoles, userRoles) &&
         !isHiddenForUser(item.hideForRoles, userRoles)
-      );
+      ) {
+        return true;
+      }
     }
   }
+  if (listed) return false;
 
   // 2. Not in this crop's nav — but a restriction declared for the same view
   //    under ANY crop still applies. A view one crop's nav restricts must not

@@ -169,6 +169,15 @@ export async function saveSprayPlanSettings(
   });
 }
 
+/** Save only the trap photo rules (the Zero tolerance tab owns them; the server leaves every other setting alone). */
+export async function saveTrapPhotoRules(
+  rules: SprayPlanSettings["trap_photo_rules"],
+): Promise<{ ok: true }> {
+  return call(`${PREFIX}.save_spray_plan_settings`, {
+    payload: JSON.stringify({ trap_photo_rules: rules }),
+  });
+}
+
 export interface ReportEmailAccount {
   name: string;
   email_id: string;

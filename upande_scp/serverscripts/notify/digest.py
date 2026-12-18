@@ -30,6 +30,8 @@ FIGURE_LEVELS = ("weekly", "monthly")
 CROP_LOOKBACK_DAYS = 62
 #: Rounds (ISO weeks) shown in the weekly trend, this one included.
 TREND_WEEKS = 6
+#: Shown in the report header when the farm's company has no logo.
+FALLBACK_LOGO = "/assets/upande_scp/images/upande_logo.png"
 
 
 # ── pure ────────────────────────────────────────────────────────────────────
@@ -171,7 +173,7 @@ def week_report(crop: str, week_day, farms=None, weeks: int = TREND_WEEKS) -> di
             "week": cur["start"].isocalendar()[1], "year": cur["start"].isocalendar()[0],
             "start": cur["start"], "end": cur["end"],
             "farm": farm_names[0] if len(farm_names) == 1 else "",
-            "logo": frappe.utils.get_url(logo) if logo else "",
+            "logo": frappe.utils.get_url(logo or FALLBACK_LOGO),
             "groups": groups, "weeks": history,
             "off_target": off_target,   # the current (last) week's
         }

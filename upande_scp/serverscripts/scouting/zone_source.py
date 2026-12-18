@@ -48,6 +48,13 @@ def scout_picks_zone():
     return zone_from() == SCOUT_PICK
 
 
+def walk_enabled():
+    """Does the handset let the scout pick the zone (the zone walk)? Only when the
+    scout's pick decides the zone; GPS only (the default) keeps the walk off and the
+    server ignores any zone a client still sends."""
+    return scout_picks_zone()
+
+
 def tolerance_m():
     """Slack in metres for the mismatch flag; the default when unset/blank."""
     # A Single reads an unset Float as 0, which would silently mean "no slack".

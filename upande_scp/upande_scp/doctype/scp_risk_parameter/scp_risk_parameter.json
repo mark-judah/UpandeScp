@@ -1,0 +1,105 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "code",
+  "label",
+  "group_label",
+  "source",
+  "weight",
+  "threshold",
+  "pest",
+  "disease",
+  "interval_days",
+  "hint"
+ ],
+ "fields": [
+  {
+   "fieldname": "code",
+   "fieldtype": "Data",
+   "label": "Code",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Short stable key, e.g. doors. Manual scores are stored against it."
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Parameter",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "group_label",
+   "fieldtype": "Data",
+   "label": "Group",
+   "in_list_view": 1,
+   "description": "Consecutive parameters with the same group share one number (1a, 1b, 1c)."
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Manual\nTrap catches, outdoor\nTrap catches, indoor\nScouting incidence\nDisease incidence\nSpray interval",
+   "default": "Manual",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Float",
+   "label": "Weight (points)",
+   "reqd": 1,
+   "default": "1",
+   "in_list_view": 1,
+   "description": "Points scored when the parameter triggers."
+  },
+  {
+   "fieldname": "threshold",
+   "fieldtype": "Float",
+   "label": "Triggers at",
+   "default": "1",
+   "description": "The observed value (catches, incidences, 1 = yes for a manual check) at or above which the weight is scored. 0 = any value above zero."
+  },
+  {
+   "fieldname": "pest",
+   "fieldtype": "Link",
+   "label": "Pest",
+   "options": "Pest",
+   "description": "Blank = the profile's target pest."
+  },
+  {
+   "fieldname": "disease",
+   "fieldtype": "Link",
+   "label": "Disease",
+   "options": "Plant Disease"
+  },
+  {
+   "fieldname": "interval_days",
+   "fieldtype": "Int",
+   "label": "Spray interval (days)",
+   "default": "7",
+   "description": "Spray interval: triggers when the last application aimed at the pest was this many days ago or more."
+  },
+  {
+   "fieldname": "hint",
+   "fieldtype": "Small Text",
+   "label": "Hint for staff"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-18 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "SCP Risk Parameter",
+ "owner": "Administrator",
+ "states": [],
+ "track_changes": 0,
+ "index_web_pages_for_search": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "istable": 1,
+ "permissions": []
+}

@@ -316,6 +316,13 @@ def dispatch(now: datetime | None = None) -> list:
         sent += [f"notify:{k}" for k in digest.run_slots(now)]
     except Exception:
         frappe.log_error(frappe.get_traceback(), "notification summaries")
+    # Per-company, per-crop scheduled reports (SCP Report Schedule) ride the same tick.
+    try:
+        from upande_scp.serverscripts.reports import scheduled_reports
+
+        sent += [f"scheduled:{k}" for k in scheduled_reports.run_due(now)]
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "scheduled reports")
     return sent
 
 

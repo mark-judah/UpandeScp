@@ -1,0 +1,172 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "crop",
+  "report",
+  "enabled",
+  "when_section",
+  "frequency",
+  "weekdays",
+  "interval_days",
+  "month_day",
+  "send_time",
+  "last_sent",
+  "who_section",
+  "roles",
+  "farms",
+  "include_farm_rosters",
+  "extra_users"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "crop",
+   "fieldtype": "Link",
+   "label": "Crop",
+   "options": "Crop Scouted",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "report",
+   "fieldtype": "Data",
+   "label": "Report",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "A report key registered in scheduled_reports."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "when_section",
+   "fieldtype": "Section Break",
+   "label": "When"
+  },
+  {
+   "fieldname": "frequency",
+   "fieldtype": "Select",
+   "label": "How often",
+   "options": "Daily\nWeekly\nEvery N days\nMonthly",
+   "default": "Weekly"
+  },
+  {
+   "fieldname": "weekdays",
+   "fieldtype": "Data",
+   "label": "Weekday(s)",
+   "default": "Monday",
+   "description": "Comma separated, for Weekly."
+  },
+  {
+   "fieldname": "interval_days",
+   "fieldtype": "Int",
+   "label": "Every N days",
+   "default": "2"
+  },
+  {
+   "fieldname": "month_day",
+   "fieldtype": "Int",
+   "label": "Day of month",
+   "default": "1"
+  },
+  {
+   "fieldname": "send_time",
+   "fieldtype": "Data",
+   "label": "Time (EAT, HH:MM)",
+   "default": "07:00"
+  },
+  {
+   "fieldname": "last_sent",
+   "fieldtype": "Datetime",
+   "label": "Last sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "who_section",
+   "fieldtype": "Section Break",
+   "label": "Who"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table",
+   "label": "Roles",
+   "options": "SCP Report Schedule Role",
+   "description": "Employees of the company holding any of these roles."
+  },
+  {
+   "fieldname": "farms",
+   "fieldtype": "Table",
+   "label": "Only these farms",
+   "options": "SCP Report Schedule Farm",
+   "description": "Blank = every farm of the company that grows the crop."
+  },
+  {
+   "fieldname": "include_farm_rosters",
+   "fieldtype": "Check",
+   "label": "Also people on the farms' rosters",
+   "default": "1",
+   "description": "Spray plan creators / approvers / supervisors rostered on the farms, and each farm's own manager role."
+  },
+  {
+   "fieldname": "extra_users",
+   "fieldtype": "Table",
+   "label": "Also these users",
+   "options": "SCP Report Schedule User"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-18 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "SCP Report Schedule",
+ "owner": "Administrator",
+ "states": [],
+ "track_changes": 0,
+ "index_web_pages_for_search": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "report": 1,
+   "role": "SCP General Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "SCP Scouting User"
+  }
+ ],
+ "autoname": "format:{report}-{crop}-{company}",
+ "title_field": "report"
+}

@@ -1,0 +1,163 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "alert_key",
+  "status",
+  "scouting_entry",
+  "crop",
+  "column_break_a",
+  "kind",
+  "observation",
+  "stage",
+  "count",
+  "place_section",
+  "warehouse",
+  "scout",
+  "column_break_b",
+  "photo",
+  "sent_on",
+  "recipients"
+ ],
+ "fields": [
+  {
+   "fieldname": "alert_key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "unique": 1,
+   "read_only": 1,
+   "reqd": 1,
+   "description": "entry | kind | observation | stage: the once-only marker."
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Awaiting photo\nSent with photo\nSent without photo",
+   "default": "Awaiting photo",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "scouting_entry",
+   "fieldtype": "Link",
+   "label": "Scouting Entry",
+   "options": "Scouting Entry",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "crop",
+   "fieldtype": "Link",
+   "label": "Crop",
+   "options": "Crop Scouted",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Pest\nDisease",
+   "read_only": 1
+  },
+  {
+   "fieldname": "observation",
+   "fieldtype": "Data",
+   "label": "Observation",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "stage",
+   "fieldtype": "Data",
+   "label": "Stage",
+   "read_only": 1
+  },
+  {
+   "fieldname": "count",
+   "fieldtype": "Float",
+   "label": "Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "place_section",
+   "fieldtype": "Section Break",
+   "label": "Where"
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Data",
+   "label": "Greenhouse / block",
+   "read_only": 1
+  },
+  {
+   "fieldname": "scout",
+   "fieldtype": "Data",
+   "label": "Scout",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "photo",
+   "fieldtype": "Attach Image",
+   "label": "Photo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_on",
+   "fieldtype": "Datetime",
+   "label": "Sent on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Recipients",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-18 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Scp",
+ "name": "Zero Tolerance Alert",
+ "naming_rule": "Expression",
+ "autoname": "format:ZTA-{#####}",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "SCP General Manager"
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "role": "SCP Farm Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "observation"
+}

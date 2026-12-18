@@ -31,6 +31,7 @@ TYPES = {
     "condensation": "Condensation risk",
     "pest_photo": "Pest and disease photos",
     "unidentified_photo": "Unidentified pest photos",
+    "zero_tolerance": "Zero tolerance finds",
     "per_ha_alert": "Per-hectare alerts",
     "threshold_alert": "Threshold alerts",
 }
@@ -56,6 +57,7 @@ _OVERRIDES = {
     "condensation": {"hourly": 1},
     "pest_photo": {"daily": 1, "daily_time": "17:00"},
     "unidentified_photo": {"daily": 1, "daily_time": "17:00"},
+    "zero_tolerance": {"instant": 1},
     "per_ha_alert": {"weekly": 1, "weekly_day": "Monday", "weekly_time": "07:00"},
     "threshold_alert": {"weekly": 1, "weekly_day": "Monday", "weekly_time": "07:00"},
 }

@@ -34,7 +34,7 @@
    "fieldname": "notification_type",
    "fieldtype": "Select",
    "label": "Notification type",
-   "options": "reentry_cleared\nlab_confirmation\nsprayed\ncondensation\npest_photo\nunidentified_photo\nper_ha_alert\nthreshold_alert",
+   "options": "reentry_cleared\nlab_confirmation\nsprayed\ncondensation\npest_photo\nunidentified_photo\nzero_tolerance\nper_ha_alert\nthreshold_alert",
    "reqd": 1,
    "in_list_view": 1
   },

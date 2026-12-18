@@ -23,7 +23,7 @@ class TestDefaults(unittest.TestCase):
 
     def test_defaults_match_the_spec_table(self):
         d = L.DEFAULTS
-        self.assertEqual([t for t in L.TYPES if d[t]["instant"]], ["reentry_cleared", "lab_confirmation"])
+        self.assertEqual([t for t in L.TYPES if d[t]["instant"]], ["reentry_cleared", "lab_confirmation", "zero_tolerance"])
         self.assertEqual(d["pest_photo"]["instant"], 0)
         self.assertEqual((d["sprayed"]["daily"], d["sprayed"]["daily_time"]), (1, "18:00"))
         self.assertEqual((d["condensation"]["hourly"], d["condensation"]["daily"]), (1, 0))

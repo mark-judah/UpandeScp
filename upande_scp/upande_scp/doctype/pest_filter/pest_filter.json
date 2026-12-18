@@ -9,6 +9,7 @@
  "field_order": [
   "crop_scouted",
   "pest",
+  "zero_tolerance",
   "unit",
   "measure",
   "low_threshold",
@@ -47,6 +48,14 @@
    "reqd": 1
   },
   {
+   "default": "0",
+   "description": "Any find of this at all (a count above zero, or any disease record) must carry a photo, and raises an instant alert with the photo so a manager can verify it before reacting.",
+   "fieldname": "zero_tolerance",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Zero tolerance"
+  },
+  {
    "default": "Per Zone %",
    "description": "Threshold denominator. \"Per Zone %\" = percentage of the greenhouse's zones where the pest appeared. \"Per Warehouse\" / \"Per Hectare\" keep the legacy count-based semantics for back-compat.",
    "fieldname": "unit",
@@ -57,7 +66,7 @@
   },
   {
    "default": "Percentage",
-   "description": "How the bands are read. Percentage: adjusted share of scouted stations carrying it (0\u2013100). Count: average count per scouted station \u2014 only for a pest with a stage scouts record as a number.",
+   "description": "How the bands are read. Percentage: adjusted share of scouted stations carrying it (0–100). Count: average count per scouted station — only for a pest with a stage scouts record as a number.",
    "fieldname": "measure",
    "fieldtype": "Select",
    "in_list_view": 1,
@@ -177,7 +186,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-18 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Pest Filter",

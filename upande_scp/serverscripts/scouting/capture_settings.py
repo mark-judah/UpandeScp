@@ -25,6 +25,8 @@ and ``after_migrate``) writes the rows, so the gap closes for good.
 import frappe
 from frappe import _
 
+from upande_scp.serverscripts.scouting import zero_tolerance
+
 SETTINGS = "Scouting and Crop Protection Settings"
 
 PHOTOS_FIELD = "allow_scout_photos"
@@ -168,7 +170,7 @@ def clean_trap_rules(rows) -> list:
     return out
 
 
-def as_payload() -> dict:
+def as_payload(crop=None) -> dict:
     """The ``capture`` block of getObservationsDetails. It rides with the
     observations because the handset decides what to draw while it builds the
     round, and a second request is one more thing to fail with no signal."""
@@ -178,6 +180,9 @@ def as_payload() -> dict:
         "max_count": max_count(),
         # Trap pests whose catches need a photo; the app enforces it (follow-up).
         "trap_photo_required": sorted(p for p, req in trap_photo_rules().items() if req),
+        # Pests / diseases of this crop with zero tolerance: any find needs a photo, and
+        # the handset will not save the observation without one.
+        "zero_tolerance": zero_tolerance.payload(crop),
     }
 
 

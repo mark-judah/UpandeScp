@@ -13,13 +13,18 @@
   "cb_state",
   "status",
   "general_store",
+  "chemical_general_store",
+  "fertilizer_general_store",
+  "single_general_store",
+  "cost_center",
   "material_request",
   "sec_lines",
   "lines",
   "sec_alloc",
   "allocations",
   "sec_meta",
-  "notes"
+  "notes",
+  "is_practice"
  ],
  "fields": [
   {
@@ -58,8 +63,8 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Draft\nCollecting\nPlanner Review\nGM Review\nApproved\nOrdered\nReceived\nAllocated\nClosed",
-   "default": "Draft",
+   "options": "Collecting\nConsolidation\nOrdered\nReceived\nAllocated\nTransferred\nClosed",
+   "default": "Collecting",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "search_index": 1
@@ -69,7 +74,37 @@
    "fieldtype": "Link",
    "label": "General Store",
    "options": "Warehouse",
-   "description": "Where the purchase lands and the unmeasurable remainder stays."
+   "description": "The chemical general store (kept for compatibility; see Chemical general store).",
+   "read_only": 1
+  },
+  {
+   "fieldname": "chemical_general_store",
+   "fieldtype": "Link",
+   "label": "Chemical General Store",
+   "options": "Warehouse",
+   "read_only": 1,
+   "description": "Copied from the company's procurement setup when the cycle was opened."
+  },
+  {
+   "fieldname": "fertilizer_general_store",
+   "fieldtype": "Link",
+   "label": "Fertilizer General Store",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "single_general_store",
+   "fieldtype": "Check",
+   "label": "Received Into One General Store",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "label": "Cost Center",
+   "options": "Cost Center",
+   "read_only": 1,
+   "description": "The purchase books here when everything is received into one general store."
   },
   {
    "fieldname": "material_request",
@@ -109,12 +144,21 @@
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Notes"
+  },
+  {
+   "fieldname": "is_practice",
+   "fieldtype": "Check",
+   "label": "Practice",
+   "read_only": 1,
+   "default": "0",
+   "in_list_view": 0,
+   "description": "A training record. It posts nothing to ERPNext and is deleted when the practice ends."
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-08-17 00:00:00.000000",
+ "modified": "2026-12-17 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Scp",
  "name": "Chemical Procurement Cycle",

@@ -17,7 +17,8 @@
   "allocation_step",
   "allocated_total",
   "remainder",
-  "final_approved"
+  "final_approved",
+  "received_qty"
  ],
  "fields": [
   {
@@ -101,7 +102,14 @@
    "fieldtype": "Check",
    "label": "Approved as Final",
    "default": "0",
-   "description": "Once ticked the figure is locked \u2014 further change needs an amendment, not an edit."
+   "description": "Once ticked the figure is locked — further change needs an amendment, not an edit."
+  },
+  {
+   "fieldname": "received_qty",
+   "fieldtype": "Float",
+   "label": "Received (practice)",
+   "read_only": 1,
+   "description": "Practice cycles only: the simulated delivery. Real cycles read Purchase Receipts."
   }
  ],
  "index_web_pages_for_search": 0,

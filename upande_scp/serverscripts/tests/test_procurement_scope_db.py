@@ -45,6 +45,7 @@ class _Base(unittest.TestCase):
 			if not frappe.db.exists("User", u):
 				self.skipTest(f"needs {u}")
 		crop_scope.clear_cache()
+		self.setup_stores()
 		if not frappe.db.exists("Item", ITEM):
 			frappe.get_doc({
 				"doctype": "Item", "item_code": ITEM, "item_name": ITEM, "item_group": "CHEMICALS",
@@ -57,12 +58,42 @@ class _Base(unittest.TestCase):
 		self._commit.stop()
 		frappe.db.rollback()
 
+	def setup_stores(self):
+		"""One general store per company, as the setting would have them (rolled back)."""
+		settings = "Scouting and Crop Protection Settings"
+		frappe.db.delete("SCP Procurement Store", {"parent": settings})
+		for company, abbr in ((KR, "KR"), (KL, "KL")):
+			wh = f"General Chemical Store - {abbr}"
+			cc = frappe.db.get_value("Cost Center", {"company": company, "is_group": 0, "disabled": 0}, "name")
+			if frappe.db.exists("Warehouse", wh) and cc:
+				frappe.get_doc({
+					"doctype": "SCP Procurement Store", "parent": settings, "parenttype": settings,
+					"parentfield": "procurement_stores", "company": company, "single_general_store": 1,
+					"chemical_general_store": wh, "fertilizer_general_store": wh, "cost_center": cc,
+				}).insert(ignore_permissions=True)
+
 	def cycle(self, company=KR, name="_test_scope_cycle", status="Collecting"):
+		row = frappe.db.get_value(
+			"SCP Procurement Store", {"company": company},
+			["chemical_general_store", "fertilizer_general_store", "cost_center"], as_dict=True,
+		) or {}
 		return frappe.get_doc({
 			"doctype": P.CYCLE, "cycle_name": name, "company": company,
 			"period_start": "2026-10-01", "period_end": "2026-10-31", "status": status,
-			"general_store": P.general_store_for(company),
+			"general_store": row.get("chemical_general_store"), "single_general_store": 1,
+			"chemical_general_store": row.get("chemical_general_store"),
+			"fertilizer_general_store": row.get("fertilizer_general_store"),
+			"cost_center": row.get("cost_center"),
 		}).insert(ignore_permissions=True).name
+
+	def consolidate(self, cycle):
+		"""Consolidate as the GM does once collecting has closed."""
+		frappe.db.set_value(P.CYCLE, cycle, "status", "Consolidation")
+		return P.consolidate(cycle)
+
+	def lock(self, cycle):
+		for line in frappe.get_doc(P.CYCLE, cycle).lines:
+			P.finalise_line(cycle, line.item_code)
 
 	def requirement(self, cycle, farm, qty=10, status="Planner Approved", company=None):
 		return frappe.get_doc({
@@ -132,9 +163,9 @@ class TestScope(_Base):
 		with self.assertRaises(frappe.PermissionError):
 			P.my_requirement(kl, KL_FARM)
 		with self.assertRaises(frappe.PermissionError):
-			P.consolidate(kl)
+			self.consolidate(kl)
 		with self.assertRaises(frappe.PermissionError):
-			P.create_cycle("x", KL, "2026-10-01", "2026-10-31")
+			P.create_cycle("x", "2026-10-01", "2026-10-31", KL)
 
 	def test_a_roses_user_cannot_even_ask_for_a_crop_that_is_not_theirs(self):
 		self.as_user(KL_GM)
@@ -153,7 +184,7 @@ class TestScope(_Base):
 		kr = self.cycle(KR)
 		self.requirement(kr, OTHER_FARM, qty=30)
 		self.requirement(kr, KL_FARM, qty=500, company=KL)  # filed against the wrong company
-		out = P.consolidate(kr)
+		out = self.consolidate(kr)
 		line = next(l for l in out["lines"] if l["item_code"] == ITEM)
 		self.assertEqual(line["total_requested"], 30.0)
 		self.assertEqual(P._farms_requesting(kr, ITEM), [OTHER_FARM])
@@ -188,7 +219,8 @@ class TestBusinessUnit(_Base):
 		)
 		self.c = self.cycle(KR)
 		self.requirement(self.c, OTHER_FARM, qty=30)
-		P.consolidate(self.c)
+		self.consolidate(self.c)
+		self.lock(self.c)
 
 	def test_it_is_stamped_on_the_mr_rows_and_the_drafted_budgets_when_resolvable(self):
 		with mock.patch.object(CC, "dimension_default", return_value="_test_bu"):
@@ -254,7 +286,7 @@ class TestMoneyAccess(_Base):
 		c = self.cycle(KR)
 		self.requirement(c, CREATOR_FARM, qty=5)
 		self.requirement(c, OTHER_FARM, qty=5)
-		P.consolidate(c)
+		self.consolidate(c)
 		self.as_user(CREATOR)
 		money = B.cycle_money(c)
 		self.assertEqual({f["farm"] for f in money["farms"]}, {CREATOR_FARM})
@@ -272,8 +304,12 @@ class TestCosting(_Base):
 		c = self.cycle(KR)
 		self.requirement(c, OTHER_FARM, qty=30)
 		self.requirement(c, "Kapkolia", qty=70)
-		P.consolidate(c)
-		P.publish_allocation(c)
+		self.consolidate(c)
+		frappe.db.set_value(P.CYCLE, c, "status", "Received")
+		with mock.patch.object(
+			P, "_received_by_item", lambda d: {l.item_code: flt(l.approved_qty) for l in d.lines}
+		):
+			P.publish_allocation(c)
 		self.assertEqual(frappe.db.get_value(P.CYCLE, c, "status"), "Allocated")
 		before = {(l["item_code"], l["farm"]): l["approved_qty"] for l in B.cycle_lines(c)["lines"]}
 		with mock.patch.object(P, "_preview_allocation", side_effect=AssertionError("live preview used")):
@@ -289,7 +325,7 @@ class TestCosting(_Base):
 		self.assertEqual(acc.uom_factor(ITEM, "Box"), 10.0)
 		c = self.cycle(KR)
 		self.requirement(c, OTHER_FARM, qty=3)
-		P.consolidate(c)
+		self.consolidate(c)
 		cyc = frappe.get_doc(P.CYCLE, c)
 		cyc.lines[0].uom = "Box"
 		cyc.save(ignore_permissions=True)

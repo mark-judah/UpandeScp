@@ -11,15 +11,15 @@ What happens here:
 
 1. **Each farm states its own requirement** — one `Chemical Purchase Requirement`
    per farm per cycle, with a line per chemical or foliar.
-2. **Review 1, the farm's planner** confirms it is what the farm needs. Rejecting
+2. **Review 1, the General Manager** confirms each farm's requirement. Rejecting
    does NOT hand the lines back for free editing: the planner must raise a
    `Chemical Requirement Amendment`, so a change has a request, an author and a
-   decision instead of appearing silently.
-3. **Review 2, the GM** sees consolidated totals and makes the financial call —
-   either a new absolute total or a percentage cut, per chemical. Once a line is
-   marked final it is locked; changing it needs an amendment, not an edit.
+   decision instead of appearing silently. A planner never approves a requirement.
+3. **Review 2, the GM** closes collecting, sees consolidated totals and makes the
+   financial call — a new absolute total or a signed percentage change (up or down),
+   per chemical. Once a line is marked final it is locked.
 4. **One Material Request** for the whole cycle, delivering into the general
-   store.
+   store (or, with no general store, into each farm's own store).
 5. **The receipt is apportioned** back to the farms proportionally, in amounts the
    store can physically measure. By default that is the plain rule — each share
    rounded down, and whatever will not divide evenly stays in the general store. The
@@ -29,6 +29,11 @@ What happens here:
    ``apportion`` for both.
 6. **Transfers** move each farm's allocation from the general store to its own.
 
+The cycle moves through a strict sequence (``STATUSES``): Collecting, Consolidation,
+Ordered, Received, Allocated, Transferred, Closed. Every endpoint checks the status, so
+a step cannot run out of order. With no general store the Allocated and Transferred
+steps are skipped (Received goes straight to Closed).
+
 Two rules run through all of it:
 
 * **Nothing changes an allocation silently.** Every change is written to
@@ -36,7 +41,7 @@ Two rules run through all of it:
   planners are notified. A planner discovering a changed allocation by noticing
   the stock did not match is the failure this exists to prevent.
 * **A budget cut is not a debt.** Where credits are in use at all, only the
-  rounding residue carries. The GM's reduction is a decision; if cuts carried
+  rounding residue carries. The GM's adjustment is a decision; if cuts carried
   forward, every one would quietly return as next cycle's entitlement.
 """
 from __future__ import annotations
@@ -45,10 +50,14 @@ import json
 
 import frappe
 from upande_scp.serverscripts.common import site_capabilities
-from frappe.utils import flt, getdate, now_datetime, nowdate
+from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
 from upande_scp.serverscripts.common import crop_catalog, crop_scope
-from upande_scp.serverscripts.common.notifications import notify, users_for_farm
+from upande_scp.serverscripts.common.notifications import (
+	notify as _notify,
+	users_for_farm,
+	users_for_role,
+)
 from upande_scp.serverscripts.finance.cost_centres import farm_company as _farm_company
 from upande_scp.serverscripts.spray_plan_creator.loaning import (
 	ELEVATED,
@@ -65,7 +74,10 @@ from upande_scp.serverscripts.store.apportion import (
 	MODE_SIMPLE,
 	apportion,
 	default_step_for_uom,
+	resolve_adjustment,
 )
+from upande_scp.serverscripts.store import procurement_setup
+from upande_scp.serverscripts.store.procurement_setup import general_store_for
 
 CYCLE = "Chemical Procurement Cycle"
 REQUIREMENT = "Chemical Purchase Requirement"
@@ -81,7 +93,16 @@ EDITABLE_STATES = ("Draft",)
 #: still in Draft is not a claim on the budget.
 COUNTED_STATES = ("Planner Approved",)
 
-GENERAL_STORE_PREFIX = "General Chemical Store"
+#: The strict sequence a cycle follows. With no general store, Allocated and
+#: Transferred are skipped (Received goes straight to Closed).
+STATUSES = ("Collecting", "Consolidation", "Ordered", "Received", "Allocated", "Transferred", "Closed")
+NO_STORE_SKIPS = ("Allocated", "Transferred")
+
+#: Requirement statuses the GM still has to decide.
+UNDECIDED_STATES = ("Submitted", "Amendment Requested")
+
+PURCHASING_ROLES = ("Purchase Manager", "Purchase User")
+PLANNER_ROLE = "SCP Spray Plan Creator"
 
 
 # ─────────────────────────────── guards ──────────────────────────────────────
@@ -172,10 +193,17 @@ def _counted_farm_ok(farm: str, company: str | None) -> bool:
 	return not company or _farm_company(farm) == company
 
 
+def _assert_collecting(cycle: str, what: str):
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Collecting", what)
+	return doc
+
+
 def _assert_can_edit(req) -> None:
 	"""A planner may edit their own farm's requirement, while it is editable."""
 	_ensure_creator()
 	assert_farm_scope(req.farm)
+	_assert_collecting(req.cycle, "change a requirement")
 	if req.status not in EDITABLE_STATES:
 		frappe.throw(
 			f"{req.name} is {req.status.lower()} and can no longer be edited "
@@ -195,6 +223,46 @@ def _assert_line_open(cycle_doc, item_code: str):
 				)
 			return line
 	frappe.throw(f"{item_code} is not on {cycle_doc.name}.")
+
+
+# ──────────────────────── practice cycles ────────────────────────────────────
+# A practice cycle is an ordinary cycle with is_practice = 1, used to train on the live
+# site. It must never create or submit an ERPNext document (Material Request, Purchase
+# Receipt, Stock Entry, Budget, ledger) and never write the credit ledger.
+
+PRACTICE_PREFIX = "Practice: "
+PRACTICE_DAYS = 14
+_PRACTICE_DOCTYPES = (CYCLE, REQUIREMENT, AMENDMENT, CHANGE)
+
+
+def is_practice(cycle: str | None) -> bool:
+	return bool(cycle) and bool(frappe.db.get_value(CYCLE, cycle, "is_practice"))
+
+
+def _practice_ref(ref_doctype: str | None, ref_name: str | None) -> bool:
+	if not ref_doctype or not ref_name or ref_doctype not in _PRACTICE_DOCTYPES:
+		return False
+	return bool(frappe.db.get_value(ref_doctype, ref_name, "is_practice"))
+
+
+def notify(users, subject, body="", ref_doctype=None, ref_name=None, category=None, link=None):
+	"""common.notifications.notify, with "Practice: " put on notices about a practice cycle."""
+	if _practice_ref(ref_doctype, ref_name) and not subject.startswith(PRACTICE_PREFIX):
+		subject = PRACTICE_PREFIX + subject
+	return _notify(
+		users, subject, body, ref_doctype=ref_doctype, ref_name=ref_name,
+		category=category, link=link,
+	)
+
+
+def _assert_practice(doc, what: str) -> None:
+	if not doc.is_practice:
+		frappe.throw(f"{what} is only for practice cycles. {doc.name} is a real cycle.")
+
+
+def _assert_not_practice(doc, what: str, instead: str) -> None:
+	if doc.is_practice:
+		frappe.throw(f"{doc.name} is a practice cycle, so it cannot {what}. {instead}")
 
 
 # ──────────────────────── audit trail + notification ─────────────────────────
@@ -228,6 +296,7 @@ def log_change(
 		"changed_by": frappe.session.user,
 		"changed_on": now_datetime(),
 		"reason": reason,
+		"is_practice": 1 if is_practice(cycle) else 0,
 	})
 	doc.flags.ignore_permissions = True
 	doc.insert(ignore_permissions=True)
@@ -289,49 +358,181 @@ def _has_field(doctype: str, fieldname: str) -> bool:
 	return bool(frappe.get_meta(doctype).get_field(fieldname))
 
 
-def general_store_for(company: str) -> str | None:
+def _company_farms(company: str) -> list[str]:
+	"""Farms that have a store of this company."""
 	if not company:
-		return None
-	abbr = frappe.db.get_value("Company", company, "abbr")
-	name = f"{GENERAL_STORE_PREFIX} - {abbr}"
-	return name if frappe.db.exists("Warehouse", name) else None
+		return []
+	return sorted(set(frappe.get_all(
+		"Warehouse",
+		filters={"company": company, "custom_farm": ("is", "set")},
+		pluck="custom_farm",
+	)))
+
+
+def _gms_for(company: str | None) -> list[str]:
+	"""General Managers whose companies include this one."""
+	out = []
+	for user in users_for_role(GM_ROLE):
+		allowed = crop_scope.allowed_companies(user)
+		if allowed is None or not company or company in allowed:
+			out.append(user)
+	return out
+
+
+def _planners_for(company: str | None) -> list[str]:
+	"""Planners and keepers of the company's farms."""
+	users: set[str] = set()
+	for farm in _company_farms(company):
+		users |= set(users_for_farm(farm))
+	return sorted(users)
+
+
+def _purchasing_for(company: str | None) -> list[str]:
+	users: set[str] = set()
+	for role in PURCHASING_ROLES:
+		users |= set(users_for_role(role))
+	return sorted(users)
+
+
+def _tell(users, subject: str, body: str, cycle: str) -> list[str]:
+	"""One stage-change notice, linked to the cycle."""
+	return notify(
+		users, subject, body, ref_doctype=CYCLE, ref_name=cycle, category="procurement"
+	)
+
+
+def _assert_status(doc, allowed, what: str) -> None:
+	"""Refuse a step the cycle is not at. `allowed` is a status or a tuple of them."""
+	allowed = (allowed,) if isinstance(allowed, str) else tuple(allowed)
+	if doc.status in allowed:
+		return
+	where = " or ".join(allowed)
+	frappe.throw(
+		f"{doc.name} is {doc.status}, so you cannot {what} now. "
+		f"This step is only available while the cycle is {where}.",
+	)
+
+
+def _is_single_store(doc) -> bool:
+	return bool(doc.single_general_store)
+
+
+def _cycle_store_for(doc, item_code: str) -> str | None:
+	"""The cycle's general store that receives this item (fertilizer or chemical)."""
+	if item_kind(item_code) == "foliar":
+		return doc.fertilizer_general_store or doc.chemical_general_store or doc.general_store
+	return doc.chemical_general_store or doc.general_store
+
+
+def _companies_in_view(crop: str | None = None) -> list[str]:
+	allowed = visible_companies(crop)
+	return [
+		c for c in frappe.get_all("Company", pluck="name", order_by="name asc")
+		if allowed is None or c in allowed
+	]
 
 
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def companies_for_cycle(crop: str | None = None) -> list[dict]:
-	"""Companies a cycle can run in: the ones that have a general store.
+	"""Companies the caller can see, with whether procurement is set up for each.
 
-	Filtered rather than listing every company, because a cycle without a pool
-	cannot receive a purchase or apportion it — the Material Request has nowhere to
-	deliver. Better to not offer the choice than to let it fail three steps later.
+	An unconfigured company is listed too (`configured` false), so the page can say
+	"set up the general stores first" instead of pretending the company is absent.
 	"""
 	out = []
-	allowed = visible_companies(crop)
-	for company in frappe.get_all("Company", pluck="name"):
-		if allowed is not None and company not in allowed:
-			continue
-		store = general_store_for(company)
-		if store:
-			out.append({"company": company, "general_store": store})
+	for company in _companies_in_view(crop):
+		row = procurement_setup.store_setup(company)
+		chem = row.chemical_general_store if row else None
+		out.append({
+			"company": company,
+			"configured": procurement_setup.is_configured(company),
+			"single_general_store": int(bool(row and row.single_general_store)),
+			"chemical_general_store": chem,
+			"fertilizer_general_store": (row.fertilizer_general_store or chem) if row else None,
+			"general_store": chem,
+		})
 	return out
+
+
+def _resolve_cycle_company(company: str | None) -> str:
+	"""The company a new cycle runs in: the one named, else the GM's only configured one."""
+	if company:
+		assert_company_scope(company)
+		return company
+	visible = _companies_in_view()
+	configured = [c for c in visible if procurement_setup.is_configured(c)]
+	if len(visible) == 1:
+		return visible[0]
+	if len(configured) == 1:
+		return configured[0]
+	if not configured:
+		frappe.throw(
+			"Procurement is not set up for any of your companies. Open Procurement, "
+			"choose the general stores and the cost centre, then open the cycle.",
+		)
+	frappe.throw(
+		"You have more than one company. Choose which one this cycle is for: "
+		+ ", ".join(configured) + ".",
+	)
 
 
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
-def create_cycle(cycle_name: str, company: str, period_start: str, period_end: str) -> str:
+def create_cycle(
+	cycle_name: str,
+	period_start: str,
+	period_end: str,
+	company: str | None = None,
+	practice=0,
+) -> str:
 	_assert_gm("open a procurement cycle")
-	assert_company_scope(company)
+	practice = 1 if cint(practice) else 0
+	company = _resolve_cycle_company(company)
+	if not procurement_setup.is_configured(company):
+		frappe.throw(
+			f"Procurement is not set up for {company}. Open Procurement, choose the "
+			"general stores and the cost centre, then open the cycle.",
+		)
+	start, end = getdate(period_start), getdate(period_end)
+	if end < start:
+		frappe.throw("The period ends before it starts. Check the dates.")
+	clash = frappe.db.sql(
+		"""SELECT name FROM `tabChemical Procurement Cycle`
+		   WHERE company = %s AND status != 'Closed' AND is_practice = 0
+		     AND period_start <= %s AND period_end >= %s LIMIT 1""",
+		(company, end, start),
+	)
+	if clash and not practice:
+		frappe.throw(
+			f"{clash[0][0]} is still open for {company} and overlaps these dates. "
+			"Close it first, or choose a period after it.",
+		)
+
+	setup = procurement_setup.store_setup(company)
+	single = int(bool(setup.single_general_store))
+	chem = setup.chemical_general_store if single else None
 	doc = frappe.get_doc({
 		"doctype": CYCLE,
 		"cycle_name": cycle_name,
 		"company": company,
-		"period_start": period_start,
-		"period_end": period_end,
+		"period_start": start,
+		"period_end": end,
 		"status": "Collecting",
-		"general_store": general_store_for(company),
+		"single_general_store": single,
+		"chemical_general_store": chem,
+		"fertilizer_general_store": (setup.fertilizer_general_store or chem) if single else None,
+		"cost_center": setup.cost_center if single else None,
+		"general_store": chem,
+		"is_practice": practice,
 	})
 	doc.insert(ignore_permissions=True)
+	_tell(
+		_planners_for(company),
+		f"Requirements are open for {cycle_name}",
+		f"Enter and submit your farm's chemical and fertilizer needs for {start} to {end}.",
+		doc.name,
+	)
 	frappe.db.commit()
 	return doc.name
 
@@ -353,7 +554,8 @@ def list_cycles(status: str | None = None, limit: int = 20, crop: str | None = N
 		filters=filters,
 		fields=[
 			"name", "cycle_name", "company", "period_start", "period_end",
-			"status", "general_store", "material_request",
+			"status", "general_store", "material_request", "single_general_store",
+			"chemical_general_store", "fertilizer_general_store", "cost_center", "is_practice",
 		],
 		order_by="period_start desc",
 		limit_page_length=int(limit or 20),
@@ -401,12 +603,14 @@ def my_requirement(cycle: str, farm: str, crop: str | None = None) -> dict:
 	if name:
 		return _requirement_dict(frappe.get_doc(REQUIREMENT, name))
 
+	_assert_collecting(cycle, "start a requirement")
 	doc = frappe.get_doc({
 		"doctype": REQUIREMENT,
 		"cycle": cycle,
 		"farm": farm,
 		"company": farm_company(farm),
 		"status": "Draft",
+		"is_practice": 1 if is_practice(cycle) else 0,
 	})
 	doc.insert(ignore_permissions=True)
 	frappe.db.commit()
@@ -453,6 +657,12 @@ def submit_requirement(name: str) -> dict:
 		frappe.throw("Add at least one chemical before submitting.")
 	doc.status = "Submitted"
 	doc.save(ignore_permissions=True)
+	_tell(
+		_gms_for(_cycle_company(doc.cycle)),
+		f"{doc.farm} submitted its requirement",
+		f"{doc.name} for {doc.cycle} is waiting for your review.",
+		doc.cycle,
+	)
 	frappe.db.commit()
 	return _requirement_dict(doc)
 
@@ -460,14 +670,16 @@ def submit_requirement(name: str) -> dict:
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def review_requirement(name: str, decision: str, reason: str | None = None) -> dict:
-	"""Review 1. `decision` is "approve" or "reject".
+	"""Review 1, by the General Manager. `decision` is "approve" or "reject".
 
 	A rejection is a full stop, not an invitation to edit: the requirement goes to
-	Rejected and the planner's only route forward is an amendment request.
+	Rejected and the planner's only route forward is an amendment request. A planner
+	never approves a requirement, their own or anyone else's.
 	"""
+	_assert_gm("review a farm's requirement")
 	doc = frappe.get_doc(REQUIREMENT, name)
-	_ensure_creator()
-	assert_farm_scope(doc.farm)
+	assert_company_scope(_cycle_company(doc.cycle))
+	_assert_collecting(doc.cycle, "review a requirement")
 	if doc.status not in ("Submitted", "Amendment Requested"):
 		frappe.throw(f"{name} is {doc.status.lower()}; there is nothing to review.")
 
@@ -512,6 +724,7 @@ def request_amendment(requirement: str, items, reason: str) -> str:
 	req = frappe.get_doc(REQUIREMENT, requirement)
 	_ensure_creator()
 	assert_farm_scope(req.farm)
+	_assert_collecting(req.cycle, "request an amendment")
 
 	if isinstance(items, str):
 		items = json.loads(items or "[]")
@@ -528,6 +741,7 @@ def request_amendment(requirement: str, items, reason: str) -> str:
 		"requested_by": frappe.session.user,
 		"requested_on": now_datetime(),
 		"reason": reason,
+		"is_practice": 1 if is_practice(req.cycle) else 0,
 	})
 	for row in items:
 		code = (row.get("item_code") or "").strip()
@@ -566,11 +780,12 @@ def decide_amendment(name: str, decision: str, note: str | None = None) -> dict:
 	change and its record are written together, so there is no state where the
 	quantity has moved but nothing says who moved it.
 	"""
+	_assert_gm("decide an amendment")
 	doc = frappe.get_doc(AMENDMENT, name)
 	if doc.status != "Pending":
 		frappe.throw(f"{name} was already {doc.status.lower()}.")
-	_ensure_creator()
-	assert_farm_scope(doc.farm)
+	assert_company_scope(_cycle_company(doc.cycle))
+	_assert_collecting(doc.cycle, "decide an amendment")
 
 	decision = (decision or "").lower()
 	if decision not in ("grant", "decline"):
@@ -649,29 +864,22 @@ def list_amendments(
 	return rows
 
 
-# ──────────────────── consolidation + the GM's reduction ─────────────────────
+# ──────────────────── closing collecting + the GM's adjustment ───────────────
 
 
-@frappe.whitelist()
-@site_capabilities.requires("procurement")
-def consolidate(cycle: str) -> dict:
-	"""Sum the planner-approved requirements into the cycle's lines.
+def _build_lines(doc) -> None:
+	"""Rebuild the cycle's lines from the approved requirements (no save, no status).
 
-	Re-runnable: totals are recomputed from the requirements each time, because
-	requirements keep arriving. Lines already approved as final keep their
-	approved quantity — that figure is settled and re-consolidating must not
-	quietly move it.
+	Totals are recomputed from the requirements each time. Lines already approved as
+	final keep their approved quantity: that figure is settled and re-consolidating
+	must not quietly move it.
 	"""
-	_assert_gm("consolidate a cycle")
-	assert_cycle_access(cycle)
-	doc = frappe.get_doc(CYCLE, cycle)
-
 	# Only the cycle's own company: a requirement from a farm of another company is
 	# never part of this cycle's total, whatever got filed against it.
 	reqs = [
 		r.name for r in frappe.get_all(
 			REQUIREMENT,
-			filters={"cycle": cycle, "status": ("in", COUNTED_STATES)},
+			filters={"cycle": doc.name, "status": ("in", COUNTED_STATES)},
 			fields=["name", "farm"],
 		)
 		if _counted_farm_ok(r.farm, doc.company)
@@ -703,7 +911,7 @@ def consolidate(cycle: str) -> dict:
 		}
 		for l in doc.lines
 	}
-	# A chemical nobody asks for any more drops off — unless its figure was
+	# A chemical nobody asks for any more drops off, unless its figure was
 	# approved as final, in which case it is already a commitment.
 	codes = sorted(totals, key=lambda c: (-totals[c], c)) + sorted(
 		c for c, p in prior.items() if c not in totals and p["final_approved"]
@@ -725,57 +933,157 @@ def consolidate(cycle: str) -> dict:
 			"remainder": p.get("remainder", 0.0),
 			"final_approved": p.get("final_approved", 0),
 		}
-		# A final figure is kept exactly as approved; everything else re-resolves
-		# from the refreshed total.
-		row["approved_qty"] = (
-			p["approved_qty"] if p.get("final_approved")
-			else _resolve_reduction(total, row["reduction_mode"], row["reduction_value"])
-		)
+		if p.get("final_approved"):
+			# A final figure is kept exactly as approved.
+			row["approved_qty"] = p["approved_qty"]
+		else:
+			try:
+				row["approved_qty"] = resolve_adjustment(
+					total, row["reduction_mode"], row["reduction_value"]
+				)
+			except ValueError:
+				# The earlier adjustment no longer fits the refreshed total (for
+				# example nobody asks for it now): back to the plain total.
+				row["reduction_mode"], row["reduction_value"] = "None", 0.0
+				row["approved_qty"] = total
 		doc.append("lines", row)
-	if doc.status in ("Draft", "Collecting"):
-		doc.status = "GM Review"
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def close_collecting(cycle: str) -> dict:
+	"""Collecting -> Consolidation. The GM has decided every submitted requirement.
+
+	Refused while a submitted requirement is undecided, and when nothing is approved
+	(there would be nothing to order). Drafts are left out; their planners are told.
+	"""
+	_assert_gm("close collecting")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Collecting", "close collecting")
+
+	reqs = [
+		r for r in frappe.get_all(
+			REQUIREMENT,
+			filters={"cycle": cycle, "status": ("!=", "Superseded")},
+			fields=["name", "farm", "status"],
+		)
+		if _counted_farm_ok(r.farm, doc.company)
+	]
+	waiting = [r for r in reqs if r.status in UNDECIDED_STATES]
+	if waiting:
+		frappe.throw(
+			f"{len(waiting)} requirement(s) are waiting for your review "
+			f"({', '.join(sorted(r.farm for r in waiting))}). Approve or reject each one "
+			"before closing collecting.",
+		)
+	if not [r for r in reqs if r.status in COUNTED_STATES]:
+		frappe.throw(
+			"No requirement is approved yet, so there is nothing to consolidate. "
+			"Approve at least one farm's requirement first.",
+		)
+
+	left_out = [r for r in reqs if r.status == "Draft"]
+	_build_lines(doc)
+	doc.status = "Consolidation"
+	doc.save(ignore_permissions=True)
+
+	for r in left_out:
+		_tell(
+			users_for_farm(r.farm),
+			f"{r.farm} was left out of {doc.cycle_name}",
+			f"Collecting closed before {r.farm}'s requirement was submitted, so it is not in this order.",
+			cycle,
+		)
+	counted = sorted(r.farm for r in reqs if r.status in COUNTED_STATES)
+	_tell(
+		_planners_for(doc.company),
+		f"Collecting is closed for {doc.cycle_name}",
+		f"{len(counted)} farm(s) are in the order"
+		+ (f"; left out: {', '.join(sorted(r.farm for r in left_out))}." if left_out else "."),
+		cycle,
+	)
+	frappe.db.commit()
+	return get_cycle(cycle)
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def reopen_collecting(cycle: str) -> dict:
+	"""Consolidation -> Collecting, while no Material Request has been raised.
+
+	The lines stay but are unlocked, so the GM's adjustments are kept and re-resolve
+	against the new totals when collecting closes again.
+	"""
+	_assert_gm("reopen collecting")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Consolidation", "reopen collecting")
+	if doc.material_request and frappe.db.exists("Material Request", doc.material_request):
+		frappe.throw(f"{doc.material_request} has already been raised, so collecting cannot be reopened.")
+	for l in doc.lines:
+		l.final_approved = 0
+	doc.status = "Collecting"
+	doc.save(ignore_permissions=True)
+	_tell(
+		_planners_for(doc.company),
+		f"Requirements are open again for {doc.cycle_name}",
+		"The General Manager reopened collecting. Submit any change before it closes again.",
+		cycle,
+	)
+	frappe.db.commit()
+	return get_cycle(cycle)
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def consolidate(cycle: str) -> dict:
+	"""Refresh the totals from the approved requirements. Only in Consolidation.
+
+	Re-runnable there. Closing collecting does the first consolidation; this is for a
+	GM who wants the totals recomputed. Final lines keep their figure.
+	"""
+	_assert_gm("consolidate a cycle")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Consolidation", "consolidate")
+	_build_lines(doc)
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()
 	return get_cycle(cycle)
 
 
-def _resolve_reduction(total: float, mode: str | None, value: float | None) -> float:
-	"""Both entry modes collapse to one target quantity.
-
-	Absolute is the new total; Percentage is the size of the cut. Clamped to the
-	request, because approving more than anybody asked for is not a reduction and
-	would apportion stock nobody wanted.
-	"""
-	total = flt(total)
-	if mode == "Absolute":
-		return max(0.0, min(flt(value), total))
-	if mode == "Percentage":
-		pct = min(max(flt(value), 0.0), 100.0)
-		return round(total * (1.0 - pct / 100.0), 9)
-	return total
-
-
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def set_reduction(cycle: str, item_code: str, mode: str, value=None, reason: str | None = None) -> dict:
-	"""Review 2: the GM's financial call on one chemical."""
-	_assert_gm("reduce a chemical's total")
+	"""Review 2: the GM's call on one chemical, up or down. Only in Consolidation.
+
+	`Absolute` is the new total (0 or more); `Percentage` is a signed change (+20
+	raises 20%, -15 cuts 15%). An increase is split across farms in proportion to
+	what each asked, so a line nobody asked for cannot be raised.
+	"""
+	_assert_gm("adjust a chemical's total")
 	assert_cycle_access(cycle)
 	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Consolidation", "adjust a chemical")
 	line = _assert_line_open(doc, item_code)
 
 	if mode not in ("None", "Absolute", "Percentage"):
-		frappe.throw("Reduction mode must be None, Absolute or Percentage.")
+		frappe.throw("Adjustment mode must be None, Absolute or Percentage.")
+	try:
+		approved = resolve_adjustment(line.total_requested, mode, value)
+	except ValueError as e:
+		frappe.throw(f"{item_code}: {e}.")
 
 	before = flt(line.approved_qty)
 	line.reduction_mode = mode
-	line.reduction_value = flt(value)
-	line.approved_qty = _resolve_reduction(line.total_requested, mode, value)
+	line.reduction_value = 0.0 if mode == "None" else flt(value)
+	line.approved_qty = approved
 	doc.save(ignore_permissions=True)
 
 	if abs(line.approved_qty - before) > CREDIT_EPSILON:
 		# Every farm that asked for this chemical is affected, so every one of
-		# their planners hears about it — with the numbers, not just the fact.
+		# their planners hears about it, with the numbers, not just the fact.
 		for farm in _farms_requesting(cycle, item_code):
 			log_change(
 				cycle, "Approved Total", before, flt(line.approved_qty),
@@ -788,10 +1096,11 @@ def set_reduction(cycle: str, item_code: str, mode: str, value=None, reason: str
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def finalise_line(cycle: str, item_code: str) -> dict:
-	"""Lock a line: "the one approved as final is not changed"."""
+	"""Lock a line: "the one approved as final is not changed". Only in Consolidation."""
 	_assert_gm("approve a figure as final")
 	assert_cycle_access(cycle)
 	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Consolidation", "lock a line")
 	line = _assert_line_open(doc, item_code)
 	line.final_approved = 1
 	doc.save(ignore_permissions=True)
@@ -820,12 +1129,135 @@ def _farms_requesting(cycle: str, item_code: str) -> list[str]:
 	return [r.farm for r in rows if r.farm and _counted_farm_ok(r.farm, company)]
 
 
+def _received_by_item(cycle_doc) -> dict[str, float]:
+	"""Quantity received per item, from the submitted Purchase Receipts of the cycle's
+	Material Request, in the line's own UOM (the receipt's stock_qty divided by the
+	item's conversion for that UOM)."""
+	if cycle_doc.is_practice:
+		# A practice cycle has no Purchase Receipts: the simulated delivery is on its lines.
+		return {l.item_code: flt(l.received_qty) for l in cycle_doc.lines if flt(l.received_qty) > 0}
+	mr = cycle_doc.material_request
+	if not mr:
+		return {}
+	from upande_scp.serverscripts.finance import accounts as acc
+
+	rows = frappe.db.sql(
+		"""SELECT pri.item_code, SUM(pri.stock_qty) q
+		   FROM `tabPurchase Receipt Item` pri
+		   JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent
+		   WHERE pri.material_request = %s AND pr.docstatus = 1
+		   GROUP BY pri.item_code""",
+		(mr,),
+		as_dict=True,
+	)
+	uoms = {l.item_code: l.uom for l in cycle_doc.lines}
+	return {
+		r.item_code: round(flt(r.q) / acc.uom_factor(r.item_code, uoms.get(r.item_code)), 9)
+		for r in rows
+	}
+
+
+def step_states(status: str, single_general_store: bool) -> list[dict]:
+	"""The step bar for a status. Pure. No-store cycles do not show the two skipped steps."""
+	keys = [s for s in STATUSES if single_general_store or s not in NO_STORE_SKIPS]
+	at = keys.index(status) if status in keys else -1
+	if status in NO_STORE_SKIPS and not single_general_store:
+		at = -1
+	out = []
+	for i, key in enumerate(keys):
+		if status == "Closed":
+			state = "done"
+		elif i < at:
+			state = "done"
+		elif i == at:
+			state = "current"
+		else:
+			state = "todo"
+		out.append({"key": key.lower(), "label": key, "state": state})
+	return out
+
+
+def _stage(doc) -> dict:
+	"""Where the cycle is, who it waits on, what to do next, and what blocks it."""
+	single = _is_single_store(doc)
+	status = doc.status
+	blockers: list[str] = []
+	waiting_on = next_action = ""
+
+	if status == "Collecting":
+		reqs = [
+			r for r in frappe.get_all(
+				REQUIREMENT, filters={"cycle": doc.name, "status": ("!=", "Superseded")},
+				fields=["farm", "status"],
+			) if _counted_farm_ok(r.farm, doc.company)
+		]
+		waiting = [r for r in reqs if r.status in UNDECIDED_STATES]
+		approved = [r for r in reqs if r.status in COUNTED_STATES]
+		if waiting:
+			blockers.append(f"{len(waiting)} requirement{'s are' if len(waiting) != 1 else ' is'} waiting for your review")
+		if not approved:
+			blockers.append("No requirement is approved yet")
+		waiting_on = "Planners, then the General Manager"
+		next_action = "Review each farm's requirement, then close collecting."
+	elif status == "Consolidation":
+		live = [l for l in doc.lines if flt(l.approved_qty) > 0]
+		open_ = [l for l in live if not l.final_approved]
+		if not live:
+			blockers.append("Nothing is approved to order")
+		if open_:
+			blockers.append(f"Lock every line first ({len(open_)} open)")
+		if not single and not _multiple_items_allowed():
+			blockers.append(
+				"Buying Settings must allow an item more than once in a transaction "
+				"(a row per item and farm)"
+			)
+		waiting_on = "General Manager"
+		next_action = "Adjust each chemical, lock it, then raise the order."
+	elif status == "Ordered":
+		if doc.is_practice:
+			waiting_on = "General Manager"
+			next_action = "Practice: click Simulate delivery to receive the ordered quantities."
+		else:
+			if not doc.material_request:
+				blockers.append("No Material Request is linked")
+			elif not _received_by_item(doc):
+				blockers.append("Nothing has been received against the Material Request yet")
+			waiting_on = "Purchasing"
+			next_action = (
+				"Submit the Material Request and raise the purchase order. The cycle moves on "
+				"when the first Purchase Receipt is submitted, or click Mark received."
+			)
+	elif status == "Received":
+		waiting_on = "General Manager"
+		next_action = "Publish the allocation." if single else "Close the cycle."
+	elif status == "Allocated":
+		waiting_on = "the general store keeper (or the General Manager)"
+		next_action = "Transfer the allocation to the farm stores."
+		unmapped = _unmapped_allocations(doc)
+		if unmapped:
+			blockers.append(
+				"No store is mapped for " + ", ".join(unmapped)
+				+ ". Map the farm's chemical or fertilizer store, then transfer again."
+			)
+	elif status == "Transferred":
+		waiting_on = "General Manager"
+		next_action = "Close the cycle."
+	return {
+		"status": status,
+		"steps": step_states(status, single),
+		"waiting_on": waiting_on,
+		"next_action": next_action,
+		"blockers": blockers,
+	}
+
+
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def get_cycle(cycle: str, crop: str | None = None) -> dict:
 	assert_cycle_access(cycle, crop)
 	doc = frappe.get_doc(CYCLE, cycle)
 	visible = visible_farms(crop)
+	received = _received_by_item(doc)
 	return {
 		"name": doc.name,
 		"cycle_name": doc.cycle_name,
@@ -833,9 +1265,18 @@ def get_cycle(cycle: str, crop: str | None = None) -> dict:
 		"period_start": str(doc.period_start) if doc.period_start else None,
 		"period_end": str(doc.period_end) if doc.period_end else None,
 		"status": doc.status,
+		"is_practice": int(bool(doc.is_practice)),
 		"general_store": doc.general_store,
+		"chemical_general_store": doc.chemical_general_store,
+		"fertilizer_general_store": doc.fertilizer_general_store,
+		"single_general_store": int(bool(doc.single_general_store)),
+		"cost_center": doc.cost_center,
 		"material_request": doc.material_request,
 		"notes": doc.notes,
+		"stage": _stage(doc),
+		# Who may press Transfer: the GM, or the keeper of this cycle's general store.
+		"can_transfer": int(_is_gm() or _keeps_cycle_store(doc)),
+		"keeps_store": int(_keeps_cycle_store(doc)),
 		"lines": [
 			{
 				"item_code": l.item_code,
@@ -845,6 +1286,7 @@ def get_cycle(cycle: str, crop: str | None = None) -> dict:
 				"reduction_mode": l.reduction_mode,
 				"reduction_value": flt(l.reduction_value),
 				"approved_qty": flt(l.approved_qty),
+				"received_qty": flt(received.get(l.item_code)),
 				"allocation_step": flt(l.allocation_step),
 				"allocated_total": flt(l.allocated_total),
 				"remainder": flt(l.remainder),
@@ -903,19 +1345,21 @@ def requirements_for(cycle: str, crop: str | None = None) -> list[dict]:
 
 
 def _mr_rows(cycle: str) -> dict:
-	"""B2: the Material Request's rows, one per item x farm, costed. Writes nothing.
+	"""The Material Request's rows, costed. Writes nothing.
 
-	Each row carries the farm's purchase cost centre, the Farm dimension, the
-	resolved expense account and a rate, so the MR's own budget check has
-	something to check and the row says whose money it is. The quantities are the
-	allocation the cycle will publish, with the rounding remainder on the largest
-	share, so they add up to exactly what was approved.
+	One general store: one row per item, delivering to the chemical or fertilizer general
+	store by the item's kind and booked to the cycle's cost centre. No general store: one
+	row per item and farm, delivering to the farm's own store on the farm's cost centre
+	(which needs Buying Settings to allow an item more than once). The quantities are the
+	allocation the cycle would publish, with the rounding remainder on the largest share,
+	so they add up to exactly what was approved.
 	"""
 	from upande_scp.serverscripts.finance import budgets
 
 	data = budgets.cycle_lines(cycle)
 	doc = data["doc"]
-	rows, missing_cc = [], []
+	single = _is_single_store(doc)
+	rows = []
 	for l in data["lines"]:
 		if flt(l["approved_qty"]) <= 0:
 			continue
@@ -935,21 +1379,41 @@ def _mr_rows(cycle: str) -> dict:
 			"rate_source": l["rate_source"],
 			"account_source": l["account_source"],
 		})
-		if not l["cost_center"]:
-			missing_cc.append(f"{l['item_code']} for {l['farm'] or 'no farm'}")
 	warnings = list(data["warnings"])
-	per_farm = _multiple_items_allowed()
-	if not per_farm:
+	blocked: list[str] = []
+	missing_cc: list[str] = []
+	if single:
 		rows = _one_row_per_item(rows)
-		warnings.append(
-			"Buying Settings does not allow an item more than once in a transaction, so the "
-			"request has one row per item and no farm cost centre. Turn on 'Allow Item to be "
-			"added multiple times in a transaction' for a row per item and farm."
-		)
-		missing_cc = [f"{r['item_code']} (all farms)" for r in rows if not r["cost_center"]]
+		cc = doc.cost_center or (procurement_setup.store_setup(doc.company) or {}).get("cost_center")
+		for r in rows:
+			r["cost_center"] = cc
+			r["warehouse"] = _cycle_store_for(doc, r["item_code"])
+			if not r["warehouse"]:
+				blocked.append(f"{r['item_code']} has no general store to be received into")
+		if not cc:
+			blocked.append("The cycle has no cost centre. Set one in the procurement setup.")
+	else:
+		if not _multiple_items_allowed():
+			blocked.append(
+				"With no general store the request needs a row per item and farm, but Buying "
+				"Settings does not allow an item more than once in a transaction. Ask an "
+				"administrator to turn on 'Allow Item to be added multiple times in a transaction'."
+			)
+		for r in rows:
+			if not r["farm"]:
+				blocked.append(
+					f"{r['item_code']}: {r['qty']:g} is approved but no farm asked for it. "
+					"Set it to what the farms asked, or 0."
+				)
+				continue
+			r["warehouse"] = store_for(r["farm"], r["item_code"])
+			if not r["warehouse"]:
+				blocked.append(f"{r['farm']} has no store for {r['item_code']} to deliver into")
+			if not r["cost_center"]:
+				missing_cc.append(f"{r['item_code']} for {r['farm']}")
 	return {
 		"doc": doc, "rows": rows, "warnings": warnings, "missing_cost_center": missing_cc,
-		"per_farm": per_farm,
+		"per_farm": not single, "blocked": blocked,
 	}
 
 
@@ -961,9 +1425,8 @@ def _multiple_items_allowed() -> bool:
 def _one_row_per_item(rows: list[dict]) -> list[dict]:
 	"""Fold item x farm rows back to one per item. Pure.
 
-	Used only where the site forbids a repeated item. The farm and cost centre
-	survive only where every farm on the item agrees, so nothing is attributed to a
-	farm that did not ask for it.
+	The farm and cost centre survive only where every farm on the item agrees, so
+	nothing is attributed to a farm that did not ask for it.
 	"""
 	out: dict[str, dict] = {}
 	for r in rows:
@@ -990,6 +1453,10 @@ def preview_material_request(cycle: str) -> dict:
 	"""The rows `create_material_request` would write, without writing anything."""
 	_assert_gm("preview the Material Request")
 	assert_cycle_access(cycle)
+	return _mr_preview(cycle)
+
+
+def _mr_preview(cycle: str) -> dict:
 	out = _mr_rows(cycle)
 	rows = out["rows"]
 	return {
@@ -998,57 +1465,76 @@ def preview_material_request(cycle: str) -> dict:
 		"per_farm": out["per_farm"],
 		"total": round(sum(r["amount"] for r in rows), 2),
 		"warnings": out["warnings"],
+		"blocked": out["blocked"],
 		"missing_cost_center": out["missing_cost_center"],
 	}
 
 
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
-def create_material_request(cycle: str, schedule_date: str | None = None) -> str:
-	"""One Material Request for the whole cycle, delivering into the general store.
+def create_material_request(cycle: str, schedule_date: str | None = None) -> str | dict:
+	"""One Material Request for the whole cycle. Only in Consolidation, every line locked.
 
 	One document rather than one per chemical or per farm: that consolidation is
 	the manual step this feature exists to remove, and a single MR is what the
-	purchasing side already expects. Inside it there is a row per item x farm
-	(B2), so the farm's cost centre, the expense account and a rate travel with
-	the quantity into purchasing and the budget check.
+	purchasing side already expects. With one general store it has a row per chemical
+	(chemical or fertilizer store by kind, the cycle's cost centre); with none it has a
+	row per chemical and farm, delivering to each farm's own store.
 
 	Left as a **draft** on purpose. Submitting is purchasing's decision, made in
-	ERPNext with its own validations (price lists, letter heads, approvals) — and
+	ERPNext with its own validations (price lists, letter heads, approvals), and
 	auto-submitting from a crop-protection screen would remove that checkpoint
 	from a document that commits money.
 
-	Raising it approves the cycle, and approving drafts the fiscal year's Budgets
-	(B3) for the GM to review and submit in ERPNext.
+	Raising it moves the cycle to Ordered, which drafts the fiscal year's Budgets (B3)
+	for the GM to review and submit in ERPNext, and tells purchasing.
 	"""
 	_assert_gm("raise the Material Request")
 	assert_cycle_access(cycle)
 	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Consolidation", "raise the Material Request")
 	if doc.material_request and frappe.db.exists("Material Request", doc.material_request):
 		frappe.throw(
 			f"{cycle} already has {doc.material_request}. Amend that request rather "
 			"than raising a second one for the same cycle.",
 		)
-	if not doc.general_store:
-		frappe.throw(
-			"This cycle has no general store, so there is nowhere for the purchase "
-			"to land. Set one before raising the request.",
-		)
-	if not [l for l in doc.lines if flt(l.approved_qty) > 0]:
+	live = [l for l in doc.lines if flt(l.approved_qty) > 0]
+	if not live:
 		frappe.throw("Nothing approved to order yet.")
+	open_ = [l for l in live if not l.final_approved]
+	if open_:
+		frappe.throw(f"Lock every line first ({len(open_)} still open).")
 
 	built = _mr_rows(cycle)
+	if built["blocked"]:
+		frappe.throw(" ".join(built["blocked"]))
+	if doc.is_practice:
+		# Practice: show the Material Request that would be raised, create nothing (no MR,
+		# no Budget, no budget warning). The cycle still moves on so the rest can be rehearsed.
+		preview = _mr_preview(cycle)
+		doc.status = "Ordered"
+		doc.save(ignore_permissions=True)
+		_tell(
+			_gms_for(doc.company),
+			f"The order for {doc.cycle_name} was simulated",
+			"No Material Request was created. Click Simulate delivery to carry on.",
+			cycle,
+		)
+		frappe.db.commit()
+		return {"simulated": True, "material_request": None, "preview": preview}
 	# ERPNext refuses a Required By date before the request's own date, so a cycle
 	# whose period has already ended asks for delivery today.
 	when = schedule_date or max(getdate(doc.period_end or nowdate()), getdate(nowdate()))
+	warehouses = {r["warehouse"] for r in built["rows"]}
 	mr = frappe.get_doc({
 		"doctype": "Material Request",
 		"material_request_type": "Purchase",
 		"company": doc.company,
 		"transaction_date": nowdate(),
 		"schedule_date": when,
-		"set_warehouse": doc.general_store,
 	})
+	if len(warehouses) == 1:
+		mr.set_warehouse = next(iter(warehouses))
 	purpose = f"Chemical procurement cycle {doc.name} ({doc.cycle_name})"
 	has_farm_dim = _has_field("Material Request Item", "farm")
 	for r in built["rows"]:
@@ -1056,7 +1542,7 @@ def create_material_request(cycle: str, schedule_date: str | None = None) -> str
 			"item_code": r["item_code"],
 			"qty": r["qty"],
 			"uom": r["uom"],
-			"warehouse": doc.general_store,
+			"warehouse": r["warehouse"],
 			"schedule_date": when,
 			"conversion_factor": r.get("conversion_factor") or 1,
 			"rate": r["rate"],
@@ -1107,12 +1593,144 @@ def create_material_request(cycle: str, schedule_date: str | None = None) -> str
 	_warn_over_budget(cycle, mr)
 
 	doc.material_request = mr.name
-	doc.status = "Approved"
+	doc.status = "Ordered"
 	doc.save(ignore_permissions=True)
 
 	_draft_budgets_on_approval(doc)
+	_tell(
+		_purchasing_for(doc.company),
+		f"A Material Request is ready for {doc.cycle_name}",
+		f"{mr.name} was raised as a draft. Submit it and raise the purchase order.",
+		cycle,
+	)
 	frappe.db.commit()
 	return mr.name
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def cancel_order(cycle: str) -> dict:
+	"""Ordered -> Consolidation, when purchasing will not buy what was raised.
+
+	A draft Material Request is deleted (a draft commits nothing). A submitted one has
+	to be cancelled by purchasing first, so this screen never undoes a purchasing
+	decision; once anything has been received the order cannot be taken back here.
+	The lines are unlocked so the GM can adjust and raise again.
+	"""
+	_assert_gm("take back an order")
+	assert_cycle_access(cycle)
+	frappe.db.get_value(CYCLE, cycle, "name", for_update=True)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(doc, "Ordered", "take back the order")
+	mr = doc.material_request
+	if mr and not doc.is_practice and frappe.db.exists("Material Request", mr):
+		if _received_by_item(doc):
+			frappe.throw(f"Stock has already been received against {mr}, so the order cannot be taken back.")
+		docstatus = frappe.db.get_value("Material Request", mr, "docstatus")
+		if docstatus == 1:
+			frappe.throw(
+				f"{mr} has been submitted. Ask purchasing to cancel it first, then take the order back."
+			)
+		if docstatus == 0:
+			# Unlink first: the cycle's own link would block deleting the draft.
+			frappe.db.set_value(CYCLE, cycle, "material_request", None, update_modified=False)
+			frappe.delete_doc("Material Request", mr, ignore_permissions=True)
+	doc.reload()
+	doc.material_request = None
+	for l in doc.lines:
+		l.final_approved = 0
+	doc.status = "Consolidation"
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+	return get_cycle(cycle)
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def mark_received(cycle: str) -> dict:
+	"""Ordered -> Received by hand, when something has arrived against the request.
+
+	Normally this happens by itself when the first Purchase Receipt is submitted.
+	"""
+	_assert_gm("mark a cycle received")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_not_practice(doc, "be marked received", "Use Simulate delivery instead.")
+	_assert_status(doc, "Ordered", "mark it received")
+	if not any(q > 0 for q in _received_by_item(doc).values()):
+		frappe.throw(
+			f"Nothing has been received against {doc.material_request or 'the Material Request'} "
+			"yet. Submit a Purchase Receipt for it first.",
+		)
+	_move_to_received(doc)
+	frappe.db.commit()
+	return get_cycle(cycle)
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def simulate_delivery(cycle: str, received=None) -> dict:
+	"""Practice only: Ordered -> Received without a Purchase Receipt.
+
+	`received` is {item_code: qty}; an item left out receives what was ordered (the approved
+	quantity), so passing less than ordered rehearses a short delivery. The figures are
+	stored on the cycle's own lines, which is where a practice cycle reads them from.
+	"""
+	_assert_gm("simulate a delivery")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_practice(doc, "Simulating a delivery")
+	_assert_status(doc, "Ordered", "simulate a delivery")
+	if isinstance(received, str):
+		received = json.loads(received or "{}")
+	received = received or {}
+	known = {l.item_code for l in doc.lines}
+	unknown = sorted(set(received) - known)
+	if unknown:
+		frappe.throw(f"{', '.join(unknown)} is not on {doc.name}.")
+	for l in doc.lines:
+		qty = flt(received.get(l.item_code, l.approved_qty))
+		if qty < 0:
+			frappe.throw(f"The quantity received for {l.item_code} cannot be negative.")
+		l.received_qty = qty
+	if not any(flt(l.received_qty) > 0 for l in doc.lines):
+		frappe.throw("Receive something: every quantity is zero.")
+	_move_to_received(doc)
+	frappe.db.commit()
+	return get_cycle(cycle)
+
+
+def _move_to_received(doc) -> None:
+	doc.status = "Received"
+	doc.save(ignore_permissions=True)
+	_tell(
+		_gms_for(doc.company),
+		f"{doc.cycle_name} has been received",
+		"The purchase has arrived. "
+		+ ("Publish the allocation." if _is_single_store(doc) else "Close the cycle."),
+		doc.name,
+	)
+
+
+def on_purchase_receipt_submit(doc, method=None) -> None:
+	"""Purchase Receipt on_submit: an Ordered cycle whose Material Request this receipt
+	names moves to Received. Best-effort: a receipt must never fail because of this."""
+	try:
+		mrs = {r.material_request for r in doc.items if r.get("material_request")}
+		if not mrs:
+			return
+		for name in frappe.get_all(
+			CYCLE, filters={"material_request": ("in", list(mrs)), "status": "Ordered"}, pluck="name"
+		):
+			frappe.db.savepoint("scp_receipt_hook")
+			try:
+				_move_to_received(frappe.get_doc(CYCLE, name))
+			except Exception:
+				# Undo only this cycle's half-written change; the receipt goes through.
+				frappe.db.rollback(save_point="scp_receipt_hook")
+				frappe.log_error(title="SCP procurement receipt hook", message=frappe.get_traceback())
+	except Exception:
+		frappe.log_error(title="SCP procurement receipt hook", message=frappe.get_traceback())
 
 
 def _restamp_mr_rows(mr, rows) -> None:
@@ -1216,15 +1834,20 @@ def _requested_by_farm(cycle: str, item_code: str) -> dict[str, float]:
 
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
-def preview_allocation(cycle: str, received: str | None = None, crop: str | None = None) -> dict:
+def preview_allocation(cycle: str, crop: str | None = None) -> dict:
 	"""`_preview_allocation`, for the caller: their company's cycle, their farms' rows.
 
-	The split itself is always computed over every farm of the cycle's company (a
-	farm's share depends on the others'); only what is shown is narrowed.
+	The split follows what was received (from the Purchase Receipts), once something
+	has been. The split itself is always computed over every farm of the cycle's
+	company (a farm's share depends on the others'); only what is shown is narrowed.
+	Not available when the company receives into no general store.
 	"""
 	assert_cycle_access(cycle, crop)
-	out = _preview_allocation(cycle, received)
-	visible = visible_farms(crop)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_single_store(doc, "preview an allocation")
+	out = _preview_allocation(cycle, use_receipts=doc.status in RECEIPT_STATES)
+	# The store keeper hands out every farm's share, so sees them all.
+	visible = None if _keeps_cycle_store(doc) else visible_farms(crop)
 	if visible is not None:
 		for line in out["lines"]:
 			line["allocations"] = [a for a in line["allocations"] if a["farm"] in visible]
@@ -1234,12 +1857,24 @@ def preview_allocation(cycle: str, received: str | None = None, crop: str | None
 	return out
 
 
-def _preview_allocation(cycle: str, received: str | None = None) -> dict:
+RECEIPT_STATES = ("Received", "Allocated", "Transferred", "Closed")
+
+
+def _assert_single_store(doc, what: str) -> None:
+	if not _is_single_store(doc):
+		frappe.throw(
+			f"{doc.company} receives into no general store, so there is nothing to {what}. "
+			"The purchase went straight to the farm stores.",
+		)
+
+
+def _preview_allocation(cycle: str, received=None, use_receipts: bool = False) -> dict:
 	"""What the split would look like, without writing anything.
 
-	`received` optionally maps item_code -> quantity actually received, for when
-	the delivery differs from the order — the split must follow what arrived, not
-	what was hoped for.
+	`received` optionally maps item_code -> quantity actually received. With
+	`use_receipts` it is read from the cycle's Purchase Receipts instead: the split
+	must follow what arrived, not what was hoped for. With neither, the approved
+	quantity is split (budget and consolidation views).
 
 	The mode is reported alongside the numbers so the screen can say which rule
 	produced them; a split nobody can account for is worse than a cruder one.
@@ -1247,8 +1882,19 @@ def _preview_allocation(cycle: str, received: str | None = None) -> dict:
 	doc = frappe.get_doc(CYCLE, cycle)
 	if isinstance(received, str):
 		received = json.loads(received or "{}")
+	if received is None and use_receipts:
+		received = {l.item_code: 0.0 for l in doc.lines} | _received_by_item(doc)
 	received = received or {}
 	mode = allocation_mode()
+
+	# Once published, the ledger already holds this cycle's credit_out, so a re-publish
+	# must start from the credit_in it used the first time, not from the ledger.
+	# Only a published split (Allocated onwards) has fed the ledger; rows written earlier
+	# are provisional and must not stand in for the ledger.
+	stored_in: dict[str, dict[str, float]] = {}
+	if doc.status in ("Allocated", "Transferred", "Closed"):
+		for a in doc.allocations:
+			stored_in.setdefault(a.item_code, {})[a.farm] = flt(a.credit_in)
 
 	out = []
 	for line in doc.lines:
@@ -1260,7 +1906,7 @@ def _preview_allocation(cycle: str, received: str | None = None) -> dict:
 			step,
 			# Simple mode ignores credits, but they are still read so the screen can
 			# show what a farm is owed even while balancing is switched off.
-			carried=credits_for(line.item_code),
+			carried=stored_in.get(line.item_code) or credits_for(line.item_code),
 			mode=mode,
 		)
 		out.append({
@@ -1290,8 +1936,9 @@ def _preview_allocation(cycle: str, received: str | None = None) -> dict:
 
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
-def publish_allocation(cycle: str, received: str | None = None) -> dict:
-	"""Commit the split: write the allocation rows and, in balanced mode, the credits.
+def publish_allocation(cycle: str) -> dict:
+	"""Commit the split of what was received: write the allocation rows and, in balanced
+	mode, the credits. Only in Received or Allocated, and never once a row has moved.
 
 	In **balanced** mode credits are replaced wholesale from `carried_forward` rather
 	than incremented, because that map is complete — it already contains the farms
@@ -1305,7 +1952,16 @@ def publish_allocation(cycle: str, received: str | None = None) -> dict:
 	_assert_gm("publish an allocation")
 	assert_cycle_access(cycle)
 	doc = frappe.get_doc(CYCLE, cycle)
-	preview = _preview_allocation(cycle, received)
+	_assert_status(doc, ("Received", "Allocated"), "publish the allocation")
+	_assert_single_store(doc, "allocate")
+	moved = [a for a in doc.allocations if a.transferred]
+	if moved:
+		frappe.throw(
+			f"{len(moved)} allocation row(s) have already been transferred to the farm "
+			"stores, so the split can no longer change.",
+		)
+	first_publish = doc.status == "Received"
+	preview = _preview_allocation(cycle, use_receipts=True)
 	mode = preview.get("mode", MODE_SIMPLE)
 
 	before = {(a.item_code, a.farm): flt(a.allocated_qty) for a in doc.allocations}
@@ -1334,11 +1990,30 @@ def publish_allocation(cycle: str, received: str | None = None) -> dict:
 			if l.item_code == code:
 				l.allocated_total = line["distributed"]
 				l.remainder = line["remainder"]
-		if mode == MODE_BALANCED:
+		if mode == MODE_BALANCED and not doc.is_practice:
 			_write_credits(code, line["carried_forward"], cycle, line["uom"])
 
 	doc.status = "Allocated"
 	doc.save(ignore_permissions=True)
+	if first_publish:
+		for farm in sorted({a.farm for a in doc.allocations if flt(a.allocated_qty) > 0}):
+			_tell(
+				users_for_farm(farm),
+				f"{farm}'s allocation is ready for {doc.cycle_name}",
+				"The allocation was published. The stock follows when it is transferred to your store.",
+				cycle,
+			)
+		keepers = sorted(set(frappe.get_all(
+			"Farm Store Keeper", filters={"warehouse": ["in", _cycle_stores(doc)]}, pluck="user",
+		))) if _cycle_stores(doc) else []
+		if keepers:
+			_tell(
+				keepers,
+				f"{doc.cycle_name}: allocation ready to transfer",
+				"The General Manager published the allocation. Open Procurement → Allocation and "
+				"transfer each farm's share from the general store to its own store.",
+				cycle,
+			)
 
 	# The mode goes in the reason so a past allocation stays explicable after the
 	# setting changes — otherwise the figures would look arbitrary in hindsight.
@@ -1391,24 +2066,58 @@ def _write_credits(item_code: str, carried: dict, cycle: str, uom: str | None) -
 			frappe.delete_doc(CREDIT, name, force=True, ignore_permissions=True)
 
 
+def _make_transfer_entry(doc, farm: str, rows) -> str:
+	"""Create and submit one Material Transfer for a farm's rows of one kind; its name."""
+	se = frappe.get_doc({
+		"doctype": "Stock Entry",
+		"stock_entry_type": "Material Transfer",
+		"purpose": "Material Transfer",
+		"company": doc.company,
+		"posting_date": nowdate(),
+	})
+	for a in rows:
+		se.append("items", {
+			"item_code": a.item_code,
+			"qty": flt(a.allocated_qty),
+			"uom": a.uom or frappe.db.get_value("Item", a.item_code, "stock_uom"),
+			"stock_uom": frappe.db.get_value("Item", a.item_code, "stock_uom"),
+			"conversion_factor": 1,
+			"s_warehouse": _cycle_store_for(doc, a.item_code),
+			"t_warehouse": a.target_warehouse,
+		})
+	se.flags.ignore_permissions = True
+	se.insert(ignore_permissions=True)
+	se.submit()
+	return se.name
+
+
 @frappe.whitelist()
 @site_capabilities.requires("procurement")
 def transfer_allocation(cycle: str) -> dict:
-	"""Move each farm's allocation out of the general store into its own.
+	"""Move each farm's allocation out of the general store into its own. Only in Allocated.
 
-	One Stock Entry per farm: the farm is the unit the movement is about, and a
-	keeper receiving eight chemicals wants one document to check against, not
-	eight. Rows with no target store are skipped and reported rather than
-	silently dropped — an unmapped farm is a configuration problem somebody has
-	to see.
+	One Stock Entry per farm and store kind: the farm is the unit the movement is about,
+	and a keeper receiving eight chemicals wants one document to check against, not
+	eight. Each row's `transferred` flag and Stock Entry link are saved the moment its
+	entry submits, so a failure part-way leaves the finished farms recorded and a retry
+	moves only the rest. Rows with no target store are skipped and reported rather than
+	silently dropped — an unmapped farm is a configuration problem somebody has to see.
 	"""
-	_assert_gm("transfer an allocation")
 	assert_cycle_access(cycle)
+	# Lock the cycle row first: two clicks at once must not both see a row as
+	# untransferred and post the stock twice.
+	frappe.db.get_value(CYCLE, cycle, "name", for_update=True)
 	doc = frappe.get_doc(CYCLE, cycle)
-	if not doc.general_store:
+	_assert_may_transfer(doc)
+	_assert_status(doc, "Allocated", "transfer the allocation")
+	_refresh_target_stores(doc)
+	_assert_single_store(doc, "transfer")
+	if not (doc.chemical_general_store or doc.general_store):
 		frappe.throw("This cycle has no general store to transfer from.")
+	if doc.is_practice:
+		return _simulate_transfer(doc)
 
-	by_farm: dict[str, list] = {}
+	groups: dict[tuple, list] = {}
 	skipped = []
 	for a in doc.allocations:
 		if a.transferred or flt(a.allocated_qty) <= 0:
@@ -1417,47 +2126,131 @@ def transfer_allocation(cycle: str) -> dict:
 			skipped.append({"farm": a.farm, "item_code": a.item_code,
 			                "why": "no store mapped for this item's kind"})
 			continue
-		by_farm.setdefault(a.farm, []).append(a)
+		groups.setdefault((a.farm, item_kind(a.item_code)), []).append(a)
 
 	entries = []
-	for farm, rows in sorted(by_farm.items()):
-		se = frappe.get_doc({
-			"doctype": "Stock Entry",
-			"stock_entry_type": "Material Transfer",
-			"purpose": "Material Transfer",
-			"company": doc.company,
-			"posting_date": nowdate(),
-		})
+	for (farm, kind), rows in sorted(groups.items()):
+		frappe.db.savepoint("scp_transfer")
+		try:
+			name = _make_transfer_entry(doc, farm, rows)
+		except Exception:
+			# Only this entry is undone; the farms already moved stay moved and recorded.
+			frappe.db.rollback(save_point="scp_transfer")
+			frappe.db.commit()
+			raise
 		for a in rows:
-			se.append("items", {
-				"item_code": a.item_code,
-				"qty": flt(a.allocated_qty),
-				"uom": a.uom or frappe.db.get_value("Item", a.item_code, "stock_uom"),
-				"stock_uom": frappe.db.get_value("Item", a.item_code, "stock_uom"),
-				"conversion_factor": 1,
-				"s_warehouse": doc.general_store,
-				"t_warehouse": a.target_warehouse,
-			})
-		se.flags.ignore_permissions = True
-		se.insert(ignore_permissions=True)
-		se.submit()
-		for a in rows:
-			a.stock_entry = se.name
-			a.transferred = 1
-		entries.append({"farm": farm, "stock_entry": se.name, "lines": len(rows)})
-
-		notify(
+			frappe.db.set_value(
+				"Chemical Procurement Allocation", a.name,
+				{"stock_entry": name, "transferred": 1}, update_modified=False,
+			)
+			a.stock_entry, a.transferred = name, 1
+		frappe.db.commit()
+		entries.append({"farm": farm, "stock_entry": name, "lines": len(rows)})
+		_tell(
 			users_for_farm(farm),
 			f"Chemical allocation transferred to {farm}",
-			f"{len(rows)} line(s) moved from {doc.general_store} — {se.name}.",
-			ref_doctype="Stock Entry",
-			ref_name=se.name,
-			category="procurement",
+			f"{len(rows)} line(s) moved from the general store — {name}.",
+			cycle,
 		)
 
-	doc.save(ignore_permissions=True)
+	status = doc.status
+	if not _pending_transfers(cycle):
+		status = "Transferred"
+		frappe.db.set_value(CYCLE, cycle, "status", status)
 	frappe.db.commit()
-	return {"cycle": cycle, "entries": entries, "skipped": skipped}
+	return {"cycle": cycle, "entries": entries, "skipped": skipped, "status": status}
+
+
+def _refresh_target_stores(doc) -> None:
+	"""Fill a target store that was unmapped at publish time but is mapped now.
+
+	The store is copied onto the row when the split is published; a farm whose
+	fertilizer store was only mapped afterwards would otherwise stay skipped for good.
+	"""
+	for a in doc.allocations:
+		if a.transferred or a.target_warehouse or flt(a.allocated_qty) <= 0:
+			continue
+		store = store_for(a.farm, a.item_code)
+		if store:
+			frappe.db.set_value(
+				"Chemical Procurement Allocation", a.name, "target_warehouse", store,
+				update_modified=False,
+			)
+			a.target_warehouse = store
+
+
+def _pending_transfers(cycle: str) -> list[str]:
+	"""Rows still to move, including any whose farm has no store mapped yet: those keep
+	the cycle in Allocated with a blocker naming the farm, and the next transfer picks
+	the store up once it is mapped (`_refresh_target_stores`)."""
+	return frappe.get_all(
+		"Chemical Procurement Allocation",
+		filters={"parent": cycle, "transferred": 0, "allocated_qty": (">", 0)},
+		pluck="name",
+	)
+
+
+def _unmapped_allocations(doc) -> list[str]:
+	return sorted({
+		a.farm for a in doc.allocations
+		if not a.transferred and flt(a.allocated_qty) > 0 and not a.target_warehouse
+	})
+
+
+def _simulate_transfer(doc) -> dict:
+	"""Practice: mark the rows transferred and show the Stock Entries that would post."""
+	groups: dict[tuple, list] = {}
+	for a in doc.allocations:
+		if a.transferred or flt(a.allocated_qty) <= 0 or not a.target_warehouse:
+			continue
+		groups.setdefault((a.farm, item_kind(a.item_code)), []).append(a)
+	entries = []
+	for (farm, kind), rows in sorted(groups.items()):
+		entries.append({
+			"farm": farm,
+			"from_warehouse": _cycle_store_for(doc, rows[0].item_code),
+			"to_warehouse": rows[0].target_warehouse,
+			"items": [
+				{
+					"item_code": a.item_code,
+					"qty": flt(a.allocated_qty),
+					"uom": a.uom or frappe.db.get_value("Item", a.item_code, "stock_uom"),
+				}
+				for a in rows
+			],
+		})
+		for a in rows:
+			frappe.db.set_value(
+				"Chemical Procurement Allocation", a.name,
+				{"transferred": 1, "stock_entry": None}, update_modified=False,
+			)
+		_tell(
+			users_for_farm(farm),
+			f"Chemical allocation transferred to {farm}",
+			f"{len(rows)} line(s) would move from the general store. Nothing was posted.",
+			doc.name,
+		)
+	status = doc.status
+	if not _pending_transfers(doc.name):
+		status = "Transferred"
+		frappe.db.set_value(CYCLE, doc.name, "status", status)
+	frappe.db.commit()
+	return {"simulated": True, "cycle": doc.name, "entries": entries, "skipped": [], "status": status}
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def close_cycle(cycle: str) -> dict:
+	"""Close the cycle: from Transferred, or from Received when there is no general store."""
+	_assert_gm("close a cycle")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_status(
+		doc, ("Transferred",) if _is_single_store(doc) else ("Received",), "close the cycle"
+	)
+	frappe.db.set_value(CYCLE, cycle, "status", "Closed")
+	frappe.db.commit()
+	return get_cycle(cycle)
 
 
 # ───────────────────── the general store keeper's view ───────────────────────
@@ -1474,10 +2267,11 @@ def pool_status(company: str | None = None, crop: str | None = None) -> dict:
 	company = _pool_company(company, crop)
 	store = general_store_for(company)
 	on_hand = []
-	if store:
+	stores = sorted({w for w in (store, general_store_for(company, "foliar")) if w})
+	if stores:
 		on_hand = frappe.get_all(
 			"Bin",
-			filters={"warehouse": store, "actual_qty": (">", 0)},
+			filters={"warehouse": ("in", stores), "actual_qty": (">", 0)},
 			fields=["item_code", "actual_qty", "stock_uom"],
 			order_by="actual_qty desc",
 		)
@@ -1569,6 +2363,8 @@ def consumption_vs_allocation(cycle: str, crop: str | None = None) -> list[dict]
 	"""
 	assert_cycle_access(cycle, crop)
 	doc = frappe.get_doc(CYCLE, cycle)
+	if doc.is_practice:
+		return []  # a rehearsal's split says nothing about real consumption
 	start, end = doc.period_start, doc.period_end
 	visible = visible_farms(crop)
 	out = []
@@ -1645,6 +2441,37 @@ def _reserved_from_pool(store: str, item_code: str, exclude: str | None = None) 
 		as_dict=True,
 	)
 	return flt(rows[0]["q"]) if rows else 0.0
+
+
+def _cycle_stores(doc) -> list[str]:
+	return sorted({s for s in (doc.chemical_general_store, doc.fertilizer_general_store, doc.general_store) if s})
+
+
+def _keeps_cycle_store(doc, user: str | None = None) -> bool:
+	"""Whether this user keeps the general store a cycle receives into.
+
+	The keeper runs the distribution step: they see every farm's share (they hand it
+	out) and post the transfer. Nothing else in the cycle is theirs.
+	"""
+	stores = _cycle_stores(doc)
+	if not stores:
+		return False
+	return bool(frappe.get_all(
+		"Farm Store Keeper",
+		filters={"user": user or frappe.session.user, "warehouse": ["in", stores]},
+		limit=1,
+	))
+
+
+def _assert_may_transfer(doc) -> None:
+	if _is_gm() or _keeps_cycle_store(doc):
+		return
+	frappe.throw(
+		"Only the SCP General Manager or the keeper of "
+		+ (" / ".join(_cycle_stores(doc)) or "the general store")
+		+ " can transfer this allocation.",
+		frappe.PermissionError,
+	)
 
 
 def _keeper_of(store: str, user: str | None = None) -> bool:
@@ -1765,8 +2592,8 @@ def list_pool_requests(box: str = "incoming", crop: str | None = None) -> list[d
 	filters = {"from_general_store": 1}
 	allowed_cos = visible_companies(crop)
 	if allowed_cos is not None:
-		stores = [general_store_for(c) for c in allowed_cos]
-		filters["lender_warehouse"] = ("in", [w for w in stores if w] or [""])
+		stores = [general_store_for(c, k) for c in allowed_cos for k in ("chemical", "foliar")]
+		filters["lender_warehouse"] = ("in", sorted({w for w in stores if w}) or [""])
 	if box == "outgoing":
 		allowed = visible_farms(crop)
 		if allowed is not None:
@@ -2070,7 +2897,8 @@ def insights(farm: str, item_codes, cycle: str | None = None, weeks: int = INSIG
 			"""SELECT a.item_code, a.allocated_qty, a.uom, c.name cycle
 			   FROM `tabChemical Procurement Allocation` a
 			   JOIN `tabChemical Procurement Cycle` c ON c.name = a.parent
-			   WHERE c.company = %s AND c.status IN ('Allocated', 'Closed')
+			   WHERE c.company = %s AND c.is_practice = 0
+			     AND c.status IN ('Allocated', 'Transferred', 'Closed')
 			     AND a.farm = %s AND a.item_code IN %s AND c.name != %s
 			   ORDER BY c.period_start DESC, c.creation DESC""",
 			(company, farm, tuple(codes), cycle or ""),
@@ -2094,3 +2922,66 @@ def insights(farm: str, item_codes, cycle: str | None = None, weeks: int = INSIG
 		}
 	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
 	return {"farm": farm, "weeks": int(weeks or INSIGHT_WEEKS), "currency": currency or "KES", "items": out}
+
+
+# ───────────────────────── ending a practice run ─────────────────────────────
+
+
+def _delete_practice(cycle: str) -> dict:
+	"""Delete one practice cycle and everything tied to it. Caller checks it is practice."""
+	deleted: dict[str, int] = {}
+	linked = [(CYCLE, cycle)]
+	children = {dt: frappe.get_all(dt, filters={"cycle": cycle}, pluck="name") for dt in (REQUIREMENT, AMENDMENT, CHANGE)}
+	for dt, names in children.items():
+		linked += [(dt, n) for n in names]
+	# Notices about the cycle or any of its records (each is linked to the record it names).
+	# Collected first: deleting a document also drops notices linked to it.
+	logs = set()
+	for dt, n in linked:
+		logs |= set(frappe.get_all(
+			"Notification Log", filters={"document_type": dt, "document_name": n}, pluck="name",
+		))
+	if logs:
+		frappe.db.delete("Notification Log", {"name": ("in", list(logs))})
+	deleted["Notification Log"] = len(logs)
+	for dt, names in children.items():
+		for n in names:
+			frappe.delete_doc(dt, n, force=True, ignore_permissions=True, delete_permanently=True)
+		deleted[dt] = len(names)
+	frappe.delete_doc(CYCLE, cycle, force=True, ignore_permissions=True, delete_permanently=True)
+	deleted[CYCLE] = 1
+	return deleted
+
+
+@frappe.whitelist()
+@site_capabilities.requires("procurement")
+def end_practice(cycle: str) -> dict:
+	"""Delete a practice cycle and every record tied to it. Refused on a real cycle."""
+	_assert_gm("end a practice run")
+	assert_cycle_access(cycle)
+	doc = frappe.get_doc(CYCLE, cycle)
+	_assert_practice(doc, "Ending a practice run")
+	deleted = _delete_practice(cycle)
+	frappe.db.commit()
+	return {"deleted": deleted}
+
+
+def purge_stale_practice_cycles() -> int:
+	"""Daily: delete practice cycles not modified for PRACTICE_DAYS days. Returns how many."""
+	from frappe.utils import add_days
+
+	cutoff = add_days(now_datetime(), -PRACTICE_DAYS)
+	stale = [
+		name for name in frappe.get_all(
+			CYCLE, filters={"is_practice": 1, "modified": ("<", cutoff)}, pluck="name",
+		)
+		# A practice run where planners are still editing is not stale.
+		if not frappe.db.exists(
+			"Chemical Purchase Requirement", {"cycle": name, "modified": (">=", cutoff)}
+		)
+	]
+	for name in stale:
+		_delete_practice(name)
+	if stale:
+		frappe.db.commit()
+	return len(stale)

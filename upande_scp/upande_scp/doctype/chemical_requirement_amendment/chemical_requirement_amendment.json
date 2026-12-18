@@ -19,7 +19,8 @@
   "reason",
   "decided_by",
   "decided_on",
-  "decision_note"
+  "decision_note",
+  "is_practice"
  ],
  "fields": [
   {
@@ -113,6 +114,15 @@
    "fieldname": "decision_note",
    "fieldtype": "Small Text",
    "label": "Decision Note"
+  },
+  {
+   "fieldname": "is_practice",
+   "fieldtype": "Check",
+   "label": "Practice",
+   "read_only": 1,
+   "default": "0",
+   "in_list_view": 0,
+   "description": "A training record. It posts nothing to ERPNext and is deleted when the practice ends."
   }
  ],
  "index_web_pages_for_search": 0,

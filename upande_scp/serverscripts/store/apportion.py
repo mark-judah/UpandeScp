@@ -46,19 +46,20 @@ Two properties keep the credits honest:
 * **They conserve.** Credits sum to exactly the part of the leftover that was
   *owed*, so the pool always has an owner-by-owner explanation. A farm the Hamilton
   pass rounded UP carries a negative credit — a debit — because it was paid ahead;
-  forgiving that would mint entitlement and the pool would stop reconciling. Stock
-  bought *beyond* total demand also sits in the pool but is owed to nobody, so it is
-  credited to nobody.
-* **A budget cut is not a credit.** If a farm asks for 10 and the GM's reduction
-  leaves it 9, the missing 1 is a financial decision, not an unmeasurable fraction.
-  Only the rounding residue carries; otherwise every cut would silently return as
-  next cycle's entitlement and the reduction would mean nothing.
+  forgiving that would mint entitlement and the pool would stop reconciling.
+  Stock beyond total demand is split by the same ratio as everything else, so the
+  pool is still fully explained.
+* **An adjustment is not a credit.** If a farm asks for 10 and the GM's cut leaves
+  it 9, the missing 1 is a financial decision, not an unmeasurable fraction. Only
+  the rounding residue carries; otherwise every cut would silently return as next
+  cycle's entitlement. An increase likewise creates no debit.
 
 A farm that requests nothing keeps its credit untouched rather than being pushed
 stock it did not ask for.
 
-Both modes share everything else: never over-allocate, never exceed what was asked
-for, every allocation a whole number of steps.
+Both modes share everything else: never over-allocate, split by the ratio of what
+was asked (an adjusted total above the total asked is split by that ratio too),
+every allocation a whole number of steps.
 
 Pure functions: no Frappe, no database. The mode, step sizes and carried credits all
 come from the caller.
@@ -67,6 +68,42 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+
+def resolve_adjustment(total: float, mode: str | None, value) -> float:
+	"""The adjusted total for a line: ``mode`` is None/"None", "Absolute" or "Percentage".
+
+	Absolute: `value` is the new total (>= 0). Percentage: `value` is a SIGNED change,
+	+20 raises 20%, -15 cuts 15%, floor -100. Raises ValueError on a bad value, and
+	when nothing was requested (total 0) yet the result is positive, because there is
+	no ratio to split an increase by.
+	"""
+	total = float(total or 0)
+	m = (mode or "None").strip().lower()
+	if m in ("", "none"):
+		return total
+	blank = value is None or (isinstance(value, str) and not value.strip())
+	if m == "absolute":
+		if blank:
+			raise ValueError("enter the new total quantity")
+		result = float(value)
+		if result < 0:
+			raise ValueError("the new total cannot be negative")
+	elif m == "percentage":
+		if blank:
+			raise ValueError("enter the percentage change")
+		pct = float(value)
+		if pct < -100:
+			raise ValueError("a cut cannot be more than 100%")
+		result = total * (1 + pct / 100)
+	else:
+		raise ValueError(f"unknown adjustment mode {mode!r}")
+	result = max(0.0, result)
+	if total <= 0 and result > 0:
+		raise ValueError(
+			"nothing was requested, so there is no ratio to split an increase by"
+		)
+	return result
+
 
 #: Credits below this (in stock UOM) are treated as settled. Floating-point
 #: residue like 1e-16 is not a debt, and carrying it forever would litter the
@@ -125,7 +162,7 @@ class Allocation:
 @dataclass(frozen=True)
 class Apportionment:
 	allocations: tuple[Allocation, ...]
-	#: Left in the general store: the part of the reduced total that cannot be
+	#: Left in the general store: the part of the adjusted total that cannot be
 	#: expressed in whole steps.
 	remainder: float
 	step: float
@@ -220,10 +257,11 @@ def apportion(
 		# Nothing to split, or nobody with a positive basis. Credits stand.
 		return _result((), reduced_total if participating else 0.0, 0.0, {})
 
-	# Never hand out more than was asked for, however generous the budget. The
-	# ask here is the basis, so a carried credit can be paid out on top of the
-	# new request — that is the whole point of carrying it.
-	distributable = min(reduced_total, total_basis)
+	# The whole quantity is split, in proportion to the basis (request + credit).
+	# It may be MORE than was asked for — the General Manager raised the order, or
+	# more arrived than was requested — and then the extra is shared by the same
+	# ratio. A cut or an increase is a decision, never a credit or a debit.
+	distributable = reduced_total
 	total_steps = _steps_in(distributable, step)
 
 	if total_steps <= 0:

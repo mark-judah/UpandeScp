@@ -24,7 +24,6 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, u
 import { Bar, RowsSkeleton, TableRowsSkeleton, TextSkeleton } from "@/components/Loading";
 import {
   AlertTriangle,
-  ArrowRightLeft,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -46,6 +45,7 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
 import { ToolbarButton } from "@/components/ToolbarButton";
 import { HEADER_PILL, HeaderIconButton } from "@/components/header-controls";
+import { cropSlug, routeCrop } from "@/lib/router";
 import { PlaceMultiPicker } from "@/components/PlaceMultiPicker";
 import { EMPTY_PLACE_SET, isEmptyPlaceSet, type PlaceSet } from "@/lib/places";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -79,12 +79,23 @@ import { fmtQty } from "@/lib/uom";
 import { searchChemicalItems, type ChemicalItem } from "@/lib/scouting-api";
 import { FarmBreakdown } from "@/components/procurement/FarmBreakdown";
 import { InsightLine, insightState } from "@/components/procurement/InsightLine";
+import { StepBar, isSingleStore } from "@/components/procurement/StepBar";
+import { StageActions } from "@/components/procurement/StageActions";
+import { useConfirm } from "@/components/Confirm";
+import { TogglePill } from "@/components/TogglePill";
+import { FilterSelect } from "@/components/FilterSelect";
 import {
+  adjustmentPreview,
+  dateRangeProblem,
+  defaultCycleName,
   companiesForCycle,
   consolidateCycle,
   consumptionVsAllocation,
   createCycle,
-  createMaterialRequest,
+  getSetup,
+  parseAdjustInput,
+  type CycleCompany,
+  type ProcurementSetup,
   cycleMoney,
   type CycleMoney,
   decideAmendment,
@@ -100,21 +111,19 @@ import {
   procurementFarms,
   isEditable,
   listAmendments,
+  isPractice,
   listCycles,
   listPoolRequests,
   myRequirement,
   poolStatus,
   previewAllocation,
-  publishAllocation,
   requestAmendment,
   requestFromPool,
   requirementsFor,
-  resolveReduction,
   reviewRequirement,
   saveRequirement,
   setReduction,
   submitRequirement,
-  transferAllocation,
   type AllocationMode,
   type AllocationPreviewLine,
   type Amendment,
@@ -133,7 +142,7 @@ const CropCtx = createContext<string | undefined>(undefined);
 const GM_ROLES = ["SCP General Manager", "System Manager", "Administrator"];
 const KEEPER_ROLE = "SCP Chemical Store Keeper";
 
-type TabKey = "requirement" | "review" | "consolidated" | "allocation" | "pool";
+type TabKey = "requirement" | "review" | "consolidated" | "order" | "allocation" | "pool";
 
 interface BasketRow {
   item_code: string;
@@ -165,7 +174,10 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
   const isKeeper = roles.includes(KEEPER_ROLE);
 
   const { push } = useToasts();
-  const [tab, setTab] = useState<TabKey>(isKeeper && !isGm ? "pool" : "requirement");
+  // A store keeper (without the GM role) only runs the distribution: the general
+  // store's pool and the Allocation → Transfer step. Requirements and review are not theirs.
+  const keeperOnly = isKeeper && !isGm;
+  const [tab, setTab] = useState<TabKey>(keeperOnly ? "pool" : "requirement");
   const [busy, setBusy] = useState(false);
 
   const [cycles, setCycles] = useState<Cycle[]>([]);
@@ -182,6 +194,29 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
   const [shellError, setShellError] = useState<string | null>(null);
   // The farm list is the cycle's company's, so it follows the cycle.
   const [farmsReady, setFarmsReady] = useState(false);
+
+  // Where the company's chemicals land (general stores). Null until it answers.
+  const [setup, setSetup] = useState<ProcurementSetup | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+
+  // The open cycle in full: its stage (step bar, actions) and store mode. `rev`
+  // bumps after every stage change so each tab reloads against the new status.
+  const [stageDetail, setStageDetail] = useState<CycleDetail | null>(null);
+  const [stageError, setStageError] = useState<string | null>(null);
+  const [rev, setRev] = useState(0);
+
+  const loadSetup = useCallback(async () => {
+    setSetupError(null);
+    try {
+      setSetup(await getSetup());
+    } catch (e) {
+      setSetupError(errText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSetup();
+  }, [loadSetup]);
 
   const loadShell = useCallback(async () => {
     setShellError(null);
@@ -201,11 +236,43 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
     void loadShell();
   }, [loadShell]);
 
+  const loadStage = useCallback(async () => {
+    if (!cycleId) {
+      setStageDetail(null);
+      return;
+    }
+    try {
+      setStageDetail(await getCycle(cycleId, initialCrop));
+      setStageError(null);
+    } catch (e) {
+      setStageError(errText(e));
+    }
+  }, [cycleId, initialCrop]);
+
+  useEffect(() => {
+    setStageDetail(null);
+  }, [cycleId]);
+  // A keeper opening a cycle that is waiting on them lands on the step they run.
+  const stageStatus = stageDetail?.status;
+  const keepsStore = !!stageDetail?.keeps_store;
+  useEffect(() => {
+    if (keeperOnly && keepsStore && stageStatus === "Allocated") setTab("allocation");
+  }, [keeperOnly, keepsStore, stageStatus]);
+  useEffect(() => {
+    void loadStage();
+  }, [loadStage, rev]);
+
+  const stageChanged = useCallback(async () => {
+    await loadShell();
+    setRev((r) => r + 1);
+  }, [loadShell]);
+
   useEffect(() => {
     if (!shellLoaded) return;
     let alive = true;
     setFarmsReady(false);
-    procurementFarms(initialCrop, cycleId || undefined)
+    // A store keeper raises no requirements, so has no farms to pick: don't ask.
+    (keeperOnly ? Promise.resolve([] as string[]) : procurementFarms(initialCrop, cycleId || undefined))
       .catch(() => [] as string[])
       .then((fs) => {
         if (!alive) return;
@@ -220,10 +287,44 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
     return () => {
       alive = false;
     };
-  }, [shellLoaded, initialCrop, cycleId]);
+  }, [shellLoaded, initialCrop, cycleId, keeperOnly]);
 
   const cycle = cycles.find((c) => c.name === cycleId);
   const shownFarms = isEmptyPlaceSet(places) ? farms : farms.filter((f) => places.farms.includes(f));
+  const singleStore = isSingleStore(stageDetail?.single_general_store);
+
+  // Nobody the user can see has chosen where chemicals land: set that up first.
+  const needsSetup =
+    !!setup && setup.companies.length > 0 && !setup.companies.some((c) => c.configured);
+  // The general-stores settings live in Settings -> Procurement, not on this page.
+  const settingsHref = `#/${cropSlug(initialCrop || routeCrop())}/settings?tab=procurement`;
+
+  // Allocation only exists when a general store receives the stock.
+  useEffect(() => {
+    if (tab === "allocation" && !singleStore) setTab("order");
+  }, [tab, singleStore]);
+
+  // Not set up: this page only says where to do it.
+  const setupBody = !setup ? null : !isGm ? (
+    <EmptyState
+      icon={Warehouse}
+      title="Procurement is not set up yet"
+      detail="Procurement is not set up yet — ask your General Manager."
+    />
+  ) : (
+    <Card>
+      <CardContent className="flex flex-col items-center gap-2 py-10 text-center">
+        <Warehouse className="size-8 text-muted-foreground" />
+        <p className="font-medium">Procurement is not set up yet</p>
+        <p className="max-w-md text-sm text-muted-foreground">
+          Choose where received chemicals land and which cost centre a purchase books to, in Settings.
+        </p>
+        <Button asChild variant="outline" size="sm">
+          <a href={settingsHref}>Open Settings → Procurement</a>
+        </Button>
+      </CardContent>
+    </Card>
+  );
 
   return (
     <CropCtx.Provider value={initialCrop}>
@@ -233,8 +334,13 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
       <PageHeader
         title="Chemical Procurement"
         eyebrow={
-          cycle ? (
-            `${cycle.cycle_name} · ${cycle.status}`
+          needsSetup ? (
+            "Set up"
+          ) : cycle ? (
+            <span className="inline-flex items-center gap-2">
+              {cycle.cycle_name} · {cycle.status}
+              {isPractice(cycle) && <Badge variant="outline">Practice</Badge>}
+            </span>
           ) : shellLoaded && !shellError ? (
             "No cycle open"
           ) : (
@@ -242,18 +348,21 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
           )
         }
         switcher={
+          needsSetup ? undefined : (
           <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
             <TabsList>
-              <TabsTrigger value="requirement">My requirement</TabsTrigger>
-              <TabsTrigger value="review">Review</TabsTrigger>
-              {isGm && <TabsTrigger value="consolidated">Consolidated</TabsTrigger>}
-              {isGm && <TabsTrigger value="allocation">Allocation</TabsTrigger>}
-              <TabsTrigger value="pool">General store</TabsTrigger>
+              {!keeperOnly && <TabsTrigger value="requirement">Requirements</TabsTrigger>}
+              {!keeperOnly && <TabsTrigger value="review">Review</TabsTrigger>}
+              {isGm && <TabsTrigger value="consolidated">Consolidation</TabsTrigger>}
+              {isGm && <TabsTrigger value="order">Order</TabsTrigger>}
+              {(isGm || isKeeper) && singleStore && <TabsTrigger value="allocation">Allocation</TabsTrigger>}
+              <TabsTrigger value="pool">General stores</TabsTrigger>
             </TabsList>
           </Tabs>
+          )
         }
         tab={tab}
-        filters={[
+        filters={needsSetup ? [] : [
           { key: "cycle", node: (
         <Select value={cycleId} onValueChange={setCycleId} disabled={!shellLoaded}>
           <SelectTrigger aria-label="Cycle" className={HEADER_PILL}>
@@ -263,6 +372,9 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
             {cycles.map((c) => (
               <SelectItem key={c.name} value={c.name}>
                 {c.cycle_name} — {c.status}
+                {isPractice(c) && (
+                  <span className="ml-2 rounded-full border px-2 py-0.5 text-xs">Practice</span>
+                )}
               </SelectItem>
             ))}
           </SelectContent>
@@ -297,7 +409,11 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
         <HeaderIconButton
           aria-label="Refresh"
           title="Refresh"
-          onClick={() => void loadShell()}
+          onClick={() => {
+            void loadShell();
+            void loadSetup();
+            setRev((r) => r + 1);
+          }}
         >
           <RefreshCw className="size-4" />
         </HeaderIconButton>
@@ -305,10 +421,14 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
 
       <div className="flex flex-col gap-4 px-4 md:px-6">
 
-      {!shellLoaded || (!farmsReady && tab === "requirement") ? (
+      {setupError && !setup ? (
+        <LoadFailed message={`Couldn't load the store setup — ${setupError}`} onRetry={() => void loadSetup()} />
+      ) : needsSetup ? (
+        setupBody
+      ) : !shellLoaded || (!farmsReady && tab === "requirement") ? (
         <TableCardSkeleton heads={TAB_HEADS[tab]} />
       ) : shellError && !cycleId ? (
-        <LoadFailed message={shellError} onRetry={() => void loadShell()} />
+        <LoadFailed message={`Couldn't load cycles — ${shellError}`} onRetry={() => void loadShell()} />
       ) : !cycleId ? (
         <EmptyState
           icon={ClipboardList}
@@ -317,6 +437,30 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
         />
       ) : (
         <>
+          {stageDetail?.stage ? (
+            <div className="flex flex-col gap-3">
+              <StepBar stage={stageDetail.stage} singleStore={singleStore} practice={isPractice(stageDetail)} />
+              {(isGm || !!stageDetail.can_transfer) && (
+                <StageActions
+                  key={cycleId}
+                  transferOnly={!isGm}
+                  cycle={cycleId}
+                  practice={isPractice(stageDetail)}
+                  lines={stageDetail.lines}
+                  status={stageDetail.status}
+                  singleStore={singleStore}
+                  blockers={stageDetail.stage.blockers}
+                  hasMaterialRequest={!!stageDetail.material_request}
+                  busy={busy}
+                  setBusy={setBusy}
+                  push={push}
+                  onChanged={stageChanged}
+                />
+              )}
+            </div>
+          ) : stageError ? (
+            <LoadFailed message={`Couldn't load where this cycle stands — ${stageError}`} onRetry={() => void loadStage()} />
+          ) : null}
           {tab === "requirement" && (
             shownFarms.length === 0 ? (
               <EmptyState
@@ -327,29 +471,34 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
             ) : (
               shownFarms.map((f) => (
                 <RequirementTab
-                  key={f}
+                  key={`${f}-${rev}`}
                   cycle={cycleId}
                   farm={f}
                   push={push}
                   busy={busy}
                   setBusy={setBusy}
+                  onStageChange={loadStage}
                 />
               ))
             )
           )}
           {tab === "review" && (
-            <ReviewTab cycle={cycleId} push={push} busy={busy} setBusy={setBusy} />
+            <ReviewTab key={rev} cycle={cycleId} isGm={isGm} push={push} busy={busy} setBusy={setBusy} onStageChange={loadStage} />
           )}
           {tab === "consolidated" && isGm && (
             <ConsolidatedTab
+              key={rev}
               cycle={cycleId}
+              status={stageDetail?.status}
+              onStageChange={loadStage}
               push={push}
               busy={busy}
               setBusy={setBusy}
             />
           )}
-          {tab === "allocation" && isGm && (
-            <AllocationTab cycle={cycleId} push={push} busy={busy} setBusy={setBusy} />
+          {tab === "order" && isGm && <OrderTab key={rev} cycle={cycleId} />}
+          {tab === "allocation" && (isGm || isKeeper) && singleStore && (
+            <AllocationTab key={rev} cycle={cycleId} push={push} />
           )}
           {tab === "pool" && (
             <PoolTab
@@ -368,6 +517,7 @@ export function Procurement({ initialCrop }: { initialCrop?: string } = {}) {
           open={newOpen}
           onOpenChange={setNewOpen}
           push={push}
+          settingsHref={settingsHref}
           onCreated={async (name) => {
             await loadShell();
             setCycleId(name);
@@ -405,7 +555,8 @@ function EmptyState({
 const TAB_HEADS: Record<TabKey, string[]> = {
   requirement: ["Chemical", "Quantity", "UOM"],
   review: ["Farm", "Status", "Lines", ""],
-  consolidated: ["Chemical", "Requested", "Reduce by", "Value", "Approved", ""],
+  consolidated: ["Chemical", "Requested", "Adjust", "Approved", "Rate and value", ""],
+  order: ["Chemical", "Ordered", "Rate", "Value"],
   allocation: ["Farm", "Requested", "Allocated"],
   pool: ["Chemical", "Farm", "Carried", "Since"],
 };
@@ -453,12 +604,15 @@ function RequirementTab({
   push,
   busy,
   setBusy,
+  onStageChange,
 }: {
   cycle: string;
   farm: string;
   push: (m: string, v?: ToastItem["kind"]) => void;
   busy: boolean;
   setBusy: (b: boolean) => void;
+  /** Submitting or amending changes the cycle's blockers: re-read the step box. */
+  onStageChange?: () => unknown;
 }) {
   const crop = useContext(CropCtx);
   const [req, setReq] = useState<Requirement | null>(null);
@@ -565,6 +719,7 @@ function RequirementTab({
         push("Saved", "ok");
       }
       await load();
+      void onStageChange?.();
     } catch (e) {
       push(errText(e), "err");
     } finally {
@@ -589,6 +744,7 @@ function RequirementTab({
       setAmendReason("");
       setAmendRows({});
       await load();
+      void onStageChange?.();
     } catch (e) {
       push(errText(e), "err");
     } finally {
@@ -663,9 +819,9 @@ function RequirementTab({
 
       {!editable && (
         <p className="text-sm text-muted-foreground">
-          This requirement has been reviewed, so the quantities are no longer edited
-          directly. An amendment records what you want changed, and why, before it
-          moves.
+          {req?.status === "Submitted"
+            ? "Submitted, so the quantities are locked while the General Manager reviews them. To change a figure now, request an amendment: it records what you want changed, and why."
+            : "This requirement has been reviewed, so the quantities are no longer edited directly. An amendment records what you want changed, and why, before it moves."}
         </p>
       )}
 
@@ -850,14 +1006,19 @@ function StatusBadge({ status }: { status: string }) {
 
 function ReviewTab({
   cycle,
+  isGm,
   push,
   busy,
   setBusy,
+  onStageChange,
 }: {
   cycle: string;
+  isGm: boolean;
   push: (m: string, v?: ToastItem["kind"]) => void;
   busy: boolean;
   setBusy: (b: boolean) => void;
+  /** Approving or rejecting changes the cycle's blockers: re-read the step box. */
+  onStageChange?: () => unknown;
 }) {
   const crop = useContext(CropCtx);
   const [reqs, setReqs] = useState<(Requirement & { total_lines: number })[]>([]);
@@ -912,6 +1073,7 @@ function ReviewTab({
       setRejecting(null);
       setReason("");
       await load();
+      void onStageChange?.();
     } catch (e) {
       push(errText(e), "err");
     } finally {
@@ -925,6 +1087,7 @@ function ReviewTab({
       await decideAmendment(name, decision);
       push(decision === "grant" ? "Amendment applied" : "Amendment declined", "ok");
       await load();
+      void onStageChange?.();
     } catch (e) {
       push(errText(e), "err");
     } finally {
@@ -950,21 +1113,27 @@ function ReviewTab({
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void decideAmd(a.name, "grant")}
-                    >
-                      Grant
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void decideAmd(a.name, "decline")}
-                    >
-                      Decline
-                    </Button>
+                    {isGm ? (
+                      <>
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void decideAmd(a.name, "grant")}
+                        >
+                          Grant
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void decideAmd(a.name, "decline")}
+                        >
+                          Decline
+                        </Button>
+                      </>
+                    ) : (
+                      <Badge variant="secondary">Waiting for the General Manager</Badge>
+                    )}
                   </div>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-3 text-sm">
@@ -1030,7 +1199,13 @@ function ReviewTab({
                   <TableCell className="text-right">{r.total_lines}</TableCell>
                   <TableCell>
                     {(r.status === "Submitted" ||
-                      r.status === "Amendment Requested") && (
+                      r.status === "Amendment Requested") && !isGm && (
+                      <div className="flex justify-end">
+                        <Badge variant="secondary">Waiting for the General Manager</Badge>
+                      </div>
+                    )}
+                    {(r.status === "Submitted" ||
+                      r.status === "Amendment Requested") && isGm && (
                       <div className="flex justify-end gap-2">
                         <Button
                           size="sm"
@@ -1083,25 +1258,44 @@ function ReviewTab({
   );
 }
 
-// ── consolidation + reduction ─────────────────────────────────────────────
+// ── consolidation + adjustment ────────────────────────────────────────────
+
+function fmtMoney(n: number | null | undefined, currency: string) {
+  if (n === null || n === undefined) return "—";
+  return `${currency} ${new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(Math.round(n))}`;
+}
+
+const ADJUST_LABEL: Record<ReductionMode, string> = {
+  None: "No change",
+  Absolute: "New total",
+  Percentage: "Percent change",
+};
 
 function ConsolidatedTab({
   cycle,
+  status,
+  onStageChange,
   push,
   busy,
   setBusy,
 }: {
   cycle: string;
+  status?: string;
+  /** Re-read the cycle's stage (blockers, next action) without reloading this tab. */
+  onStageChange: () => void | Promise<void>;
   push: (m: string, v?: ToastItem["kind"]) => void;
   busy: boolean;
   setBusy: (b: boolean) => void;
 }) {
   const crop = useContext(CropCtx);
+  const confirm = useConfirm();
   const [detail, setDetail] = useState<CycleDetail | null>(null);
   const [breakdown, setBreakdown] = useState<ItemBreakdown | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { mode: ReductionMode; value: string }>>({});
+  // Lines move only in Consolidation; before it there is nothing to adjust, after it the figures are ordered.
+  const editable = status === undefined || status === "Consolidation";
   useEffect(() => {
     setDetail(null);
     setLoadError(null);
@@ -1123,12 +1317,13 @@ function ConsolidatedTab({
     void load();
   }, [load]);
 
-  async function run(fn: () => Promise<CycleDetail | string>, ok: string) {
+  async function run(fn: () => Promise<CycleDetail | string>, ok: string, stage = false) {
     setBusy(true);
     try {
       const out = await fn();
       push(typeof out === "string" ? `${ok}: ${out}` : ok, "ok");
       await load();
+      if (stage) await onStageChange();
     } catch (e) {
       push(errText(e), "err");
     } finally {
@@ -1144,10 +1339,7 @@ function ConsolidatedTab({
       <div className="flex flex-col gap-4" aria-busy="true">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled>
-            <Scale className="mr-1 size-4" /> Consolidate requirements
-          </Button>
-          <Button disabled>
-            <FileText className="mr-1 size-4" /> Raise Material Request
+            <Scale className="mr-1 size-4" /> Recalculate totals
           </Button>
         </div>
         <TableCardSkeleton heads={TAB_HEADS.consolidated} />
@@ -1155,26 +1347,30 @@ function ConsolidatedTab({
     );
   }
 
+  const cur = breakdown?.currency || "KES";
+  const rateOf = (code: string) => breakdown?.items.find((i) => i.item_code === code)?.rate;
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() => void run(() => consolidateCycle(cycle), "Consolidated")}
-        >
-          <Scale className="mr-1 size-4" /> Consolidate requirements
-        </Button>
-        <Button
-          disabled={busy || !!detail.material_request}
-          onClick={() => void run(() => createMaterialRequest(cycle), "Material Request raised")}
-        >
-          <FileText className="mr-1 size-4" /> Raise Material Request
-        </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {editable && (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => void run(() => consolidateCycle(cycle), "Totals recalculated", true)}
+          >
+            <Scale className="mr-1 size-4" /> Recalculate totals
+          </Button>
+        )}
         {detail.material_request && (
           <Badge variant="secondary" className="self-center">
             {detail.material_request} (draft — purchasing submits it)
           </Badge>
+        )}
+        {!editable && (
+          <span className="text-sm text-muted-foreground">
+            Lines can only be adjusted while the cycle is in Consolidation.
+          </span>
         )}
       </div>
 
@@ -1185,10 +1381,10 @@ function ConsolidatedTab({
               <TableRow>
                 <TableHead>Chemical</TableHead>
                 <TableHead className="text-right">Requested</TableHead>
-                <TableHead className="w-36">Reduce by</TableHead>
-                <TableHead className="w-32 text-right">Value</TableHead>
+                <TableHead className="w-72">Adjust</TableHead>
                 <TableHead className="text-right">Approved</TableHead>
-                <TableHead className="w-40" />
+                <TableHead className="w-40 text-right">Rate and value</TableHead>
+                <TableHead className="w-44" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1202,20 +1398,22 @@ function ConsolidatedTab({
               {detail.lines.map((l) => {
                 const draft = drafts[l.item_code] ?? {
                   mode: l.reduction_mode,
-                  value: String(l.reduction_value || ""),
+                  value: l.reduction_mode === "None" ? "" : String(l.reduction_value ?? ""),
                 };
-                const preview = resolveReduction(
-                  l.total_requested,
-                  draft.mode,
-                  Number(draft.value) || 0,
-                );
+                const parsed = parseAdjustInput(draft.value);
+                const adj = adjustmentPreview(l.total_requested, draft.mode, parsed);
                 const dirty =
                   draft.mode !== l.reduction_mode ||
-                  Number(draft.value || 0) !== l.reduction_value;
+                  (draft.mode !== "None" && (parsed ?? NaN) !== l.reduction_value);
+                const shownQty = dirty && adj.value !== null ? adj.value : l.approved_qty;
+                const rate = rateOf(l.item_code);
                 const expanded = open.has(l.item_code);
+                const locked = l.final_approved;
+                const frozen = locked || !editable;
+                const errId = `adj-err-${l.item_code}`;
                 return (
                   <Fragment key={l.item_code}>
-                  <TableRow className={cn(l.final_approved && "bg-muted/40")}>
+                  <TableRow className={cn(locked && "bg-muted/40")}>
                     <TableCell>
                       <div className="flex items-center gap-2 font-medium">
                         <button
@@ -1235,75 +1433,103 @@ function ConsolidatedTab({
                         >
                           {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                         </button>
-                        {l.final_approved && <Lock className="size-3.5 text-muted-foreground" />}
+                        {locked && <Lock className="size-3.5 text-muted-foreground" aria-hidden />}
                         {l.item_name || l.item_code}
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {l.item_code} · step {fmtQty(l.allocation_step)} {l.uom}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-right tabular-nums">
                       {fmtQty(l.total_requested)} {l.uom}
                     </TableCell>
                     <TableCell>
-                      <Select
-                        value={draft.mode}
-                        disabled={l.final_approved}
-                        onValueChange={(v) =>
-                          setDrafts((d) => ({
-                            ...d,
-                            [l.item_code]: { ...draft, mode: v as ReductionMode },
-                          }))
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="None">No cut</SelectItem>
-                          <SelectItem value="Absolute">New total</SelectItem>
-                          <SelectItem value="Percentage">Percent off</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={draft.mode}
+                          disabled={frozen}
+                          onValueChange={(v) =>
+                            setDrafts((d) => ({
+                              ...d,
+                              [l.item_code]: { ...draft, mode: v as ReductionMode },
+                            }))
+                          }
+                        >
+                          <SelectTrigger aria-label={`Adjust ${l.item_name || l.item_code}`} className="w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(Object.keys(ADJUST_LABEL) as ReductionMode[]).map((m) => (
+                              <SelectItem key={m} value={m}>
+                                {ADJUST_LABEL[m]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          inputMode="decimal"
+                          aria-label={`${ADJUST_LABEL[draft.mode]} for ${l.item_name || l.item_code}`}
+                          aria-invalid={dirty && !!adj.error}
+                          aria-describedby={dirty && adj.error ? errId : undefined}
+                          className="w-24 text-right tabular-nums"
+                          disabled={frozen || draft.mode === "None"}
+                          value={draft.value}
+                          placeholder={draft.mode === "Percentage" ? "+20" : ""}
+                          onChange={(e) =>
+                            setDrafts((d) => ({
+                              ...d,
+                              [l.item_code]: { ...draft, value: e.target.value },
+                            }))
+                          }
+                        />
+                        {draft.mode === "Absolute" && (
+                          <span className="text-xs text-muted-foreground">{l.uom}</span>
+                        )}
+                        {draft.mode === "Percentage" && <span className="text-xs text-muted-foreground">%</span>}
+                      </div>
+                      {draft.mode === "Percentage" && !frozen && (
+                        <div className="mt-1 text-xs text-muted-foreground">+20 raises, −15 cuts</div>
+                      )}
+                      {dirty && adj.error && (
+                        <div id={errId} className="mt-1 text-xs text-destructive">
+                          {adj.error}
+                        </div>
+                      )}
                     </TableCell>
-                    <TableCell className="text-right">
-                      <Input
-                        inputMode="decimal"
-                        className="ml-auto w-24 text-right"
-                        disabled={l.final_approved || draft.mode === "None"}
-                        value={draft.value}
-                        onChange={(e) =>
-                          setDrafts((d) => ({
-                            ...d,
-                            [l.item_code]: { ...draft, value: e.target.value },
-                          }))
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="text-right font-medium">
-                      {fmtQty(dirty ? preview : l.approved_qty)} {l.uom}
+                    <TableCell className="text-right font-medium tabular-nums">
+                      {fmtQty(shownQty)} {l.uom}
                       {dirty && (
-                        <div className="text-xs text-muted-foreground">unsaved</div>
+                        <div className="text-xs font-normal text-muted-foreground">unsaved</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right text-xs tabular-nums text-muted-foreground">
+                      {rate ? (
+                        <>
+                          <div>
+                            {fmtMoney(rate, cur)}/{l.uom}
+                          </div>
+                          <div className="text-foreground">{fmtMoney(shownQty * rate, cur)}</div>
+                        </>
+                      ) : (
+                        "—"
                       )}
                     </TableCell>
                     <TableCell>
-                      {l.final_approved ? (
-                        <Badge variant="secondary">final</Badge>
+                      {locked ? (
+                        <div className="flex justify-end">
+                          <Badge variant="secondary">
+                            <Lock className="mr-1 size-3" aria-hidden /> Locked
+                          </Badge>
+                        </div>
                       ) : (
                         <div className="flex justify-end gap-2">
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={busy || !dirty}
+                            disabled={busy || !editable || !dirty || !!adj.error}
                             onClick={() =>
                               void run(
-                                () =>
-                                  setReduction(
-                                    cycle,
-                                    l.item_code,
-                                    draft.mode,
-                                    Number(draft.value) || 0,
-                                  ),
+                                () => setReduction(cycle, l.item_code, draft.mode, parsed),
                                 "Saved — planners notified",
                               )
                             }
@@ -1312,12 +1538,20 @@ function ConsolidatedTab({
                           </Button>
                           <Button
                             size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void run(() => finaliseLine(cycle, l.item_code), "Locked as final")
-                            }
+                            disabled={busy || !editable || dirty}
+                            title={dirty ? "Apply or undo your change first" : undefined}
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Lock ${l.item_name || l.item_code}?`,
+                                body: `The approved figure, ${fmtQty(l.approved_qty)} ${l.uom}, becomes final. After this it takes an amendment, not an edit.`,
+                                action: "Lock line",
+                                destructive: false,
+                              });
+                              if (ok)
+                                await run(() => finaliseLine(cycle, l.item_code), "Locked as final", true);
+                            }}
                           >
-                            <Lock className="size-4" />
+                            <Lock className="mr-1 size-4" /> Lock line
                           </Button>
                         </div>
                       )}
@@ -1338,11 +1572,119 @@ function ConsolidatedTab({
         </CardContent>
       </Card>
       <p className="text-sm text-muted-foreground">
-        Applying a cut notifies every affected farm's planners with the old and new
-        figure. Locking a line marks it final — after that it takes an amendment,
-        not an edit.
+        Adjusting a line, up or down, tells every affected farm's planners the old and
+        new figure; an increase is shared in proportion to what each farm asked for.
+        Locking a line makes it final — after that it takes an amendment, not an edit.
+        Raise the order once every line is locked.
       </p>
       <MoneyCard cycle={cycle} version={detail} />
+    </div>
+  );
+}
+
+/** The order: the one Material Request, where it delivers, and what each chemical
+ *  costs. Raised and received from the buttons above, not from here. */
+function OrderTab({ cycle }: { cycle: string }) {
+  const crop = useContext(CropCtx);
+  const [detail, setDetail] = useState<CycleDetail | null>(null);
+  const [breakdown, setBreakdown] = useState<ItemBreakdown | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setDetail(await getCycle(cycle, crop));
+      setError(null);
+      itemBreakdown(cycle, crop).then(setBreakdown).catch(() => setBreakdown(null));
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, [cycle, crop]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (!detail && error) return <LoadFailed message={error} onRetry={() => void load()} />;
+  if (!detail) return <TableCardSkeleton heads={TAB_HEADS.order} rows={4} />;
+
+  const single = isSingleStore(detail.single_general_store);
+  const cur = breakdown?.currency || "KES";
+  const lines = detail.lines.filter((l) => l.approved_qty > 0);
+  const total = lines.reduce(
+    (n, l) => n + l.approved_qty * (breakdown?.items.find((i) => i.item_code === l.item_code)?.rate || 0),
+    0,
+  );
+  return (
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardContent className="flex flex-col gap-1 py-4 text-sm">
+          <p className="font-medium">
+            {detail.material_request
+              ? `Material Request ${detail.material_request}`
+              : "No order raised yet"}
+          </p>
+          <p className="text-muted-foreground">
+            {detail.material_request
+              ? "Drafted from the locked lines. Purchasing submits it and raises the purchase order; the cycle moves on when the first Purchase Receipt is submitted."
+              : "Lock every line in Consolidation, then use Raise order."}
+          </p>
+          <p className="text-muted-foreground">
+            {single
+              ? `Delivers to the general stores — chemicals: ${detail.chemical_general_store || detail.general_store || "not set"}; fertilizer: ${detail.fertilizer_general_store || detail.chemical_general_store || "not set"}. Cost centre: ${detail.cost_center || "not set"}.`
+              : "Delivers straight to each farm's own store, one row per chemical per farm."}
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Chemical</TableHead>
+                <TableHead className="text-right">Ordered</TableHead>
+                <TableHead className="text-right">Rate</TableHead>
+                <TableHead className="text-right">Value</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {lines.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                    Nothing to order yet.
+                  </TableCell>
+                </TableRow>
+              )}
+              {lines.map((l) => {
+                const rate = breakdown?.items.find((i) => i.item_code === l.item_code)?.rate;
+                return (
+                  <TableRow key={l.item_code}>
+                    <TableCell>
+                      <div className="font-medium">{l.item_name || l.item_code}</div>
+                      <div className="text-xs text-muted-foreground">{l.item_code}</div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {fmtQty(l.approved_qty)} {l.uom}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {rate ? `${fmtMoney(rate, cur)}/${l.uom}` : "—"}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {rate ? fmtMoney(l.approved_qty * rate, cur) : "—"}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {lines.length > 0 && (
+                <TableRow>
+                  <TableCell colSpan={3} className="text-right font-medium">
+                    Total
+                  </TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">{fmtMoney(total, cur)}</TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }
@@ -1480,18 +1822,13 @@ function MoneyCard({ cycle, version }: { cycle: string; version: unknown }) {
 function AllocationTab({
   cycle,
   push,
-  busy,
-  setBusy,
 }: {
   cycle: string;
   push: (m: string, v?: ToastItem["kind"]) => void;
-  busy: boolean;
-  setBusy: (b: boolean) => void;
 }) {
   const crop = useContext(CropCtx);
   const [lines, setLines] = useState<AllocationPreviewLine[]>([]);
   const [mode, setMode] = useState<AllocationMode>("simple");
-  const [received, setReceived] = useState<Record<string, string>>({});
   const [detail, setDetail] = useState<CycleDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
@@ -1499,18 +1836,10 @@ function AllocationTab({
     setLoadError(null);
   }, [cycle]);
 
-  const receivedMap = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(received)) {
-      if (v !== "" && !Number.isNaN(Number(v))) out[k] = Number(v);
-    }
-    return Object.keys(out).length ? out : undefined;
-  }, [received]);
-
   const load = useCallback(async () => {
     try {
       const [p, d] = await Promise.all([
-        previewAllocation(cycle, receivedMap, crop),
+        previewAllocation(cycle, crop),
         getCycle(cycle, crop),
       ]);
       setLines(p.lines);
@@ -1521,11 +1850,17 @@ function AllocationTab({
       push(errText(e), "err");
       setLoadError(errText(e));
     }
-  }, [cycle, receivedMap, push, crop]);
+  }, [cycle, push, crop]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const ordered = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const l of detail?.lines || []) out[l.item_code] = l.approved_qty;
+    return out;
+  }, [detail]);
 
   const balanced = mode === "balanced";
 
@@ -1559,47 +1894,10 @@ function AllocationTab({
         </CardContent>
       </Card>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await publishAllocation(cycle, receivedMap);
-              push("Allocation published — farms notified", "ok");
-              await load();
-            } catch (e) {
-              push(errText(e), "err");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <CheckCircle2 className="mr-1 size-4" /> Publish allocation
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy || !detail?.allocations.length}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const out = await transferAllocation(cycle);
-              push(
-                `${out.entries.length} transfer(s) posted` +
-                  (out.skipped.length ? `, ${out.skipped.length} skipped` : ""),
-                out.skipped.length ? "err" : "ok",
-              );
-              await load();
-            } catch (e) {
-              push(errText(e), "err");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <ArrowRightLeft className="mr-1 size-4" /> Transfer to farm stores
-        </Button>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Received quantities come from the Purchase Receipts against this cycle's order.
+        Publish and transfer from the buttons above.
+      </p>
 
       {lines.map((l) => (
         <Card key={l.item_code}>
@@ -1612,17 +1910,17 @@ function AllocationTab({
                   {fmtQty(l.remainder)} left in the general store
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">Received</span>
-                <Input
-                  inputMode="decimal"
-                  className="w-28 text-right"
-                  placeholder={String(l.received)}
-                  value={received[l.item_code] ?? ""}
-                  onChange={(e) =>
-                    setReceived((r) => ({ ...r, [l.item_code]: e.target.value }))
-                  }
-                />
+              <div className="text-right text-sm tabular-nums">
+                <div>
+                  <span className="text-muted-foreground">Ordered </span>
+                  {ordered[l.item_code] !== undefined ? `${fmtQty(ordered[l.item_code])} ${l.uom}` : "—"}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Received </span>
+                  <span className="font-medium">
+                    {fmtQty(l.received)} {l.uom}
+                  </span>
+                </div>
               </div>
             </div>
             <Table>
@@ -1641,7 +1939,7 @@ function AllocationTab({
                 {l.allocations.map((a) => (
                   <TableRow key={a.farm}>
                     <TableCell>{a.farm}</TableCell>
-                    <TableCell className="text-right">{fmtQty(a.requested)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtQty(a.requested)} {l.uom}</TableCell>
                     {balanced && (
                       <TableCell className="text-right text-muted-foreground">
                         {Math.abs(a.credit_in) < 1e-9
@@ -1674,7 +1972,7 @@ function AllocationTab({
         <EmptyState
           icon={Scale}
           title="Nothing to split"
-          detail="Consolidate and approve the cycle's chemicals first; the split follows what was approved, or what you enter as actually received."
+          detail="Nothing has been received yet. The split follows the quantities on the Purchase Receipts against this cycle's order."
         />
       )}
     </div>
@@ -2039,37 +2337,48 @@ function NewCycleDialog({
   onOpenChange,
   push,
   onCreated,
+  settingsHref,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   push: (m: string, v?: ToastItem["kind"]) => void;
   onCreated: (name: string) => Promise<void>;
+  /** Settings -> Procurement, where the general stores are set. */
+  settingsHref: string;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => defaultCycleName());
   const [company, setCompany] = useState("");
-  const [companies, setCompanies] = useState<
-    { company: string; general_store: string }[]
-  >([]);
+  const [companies, setCompanies] = useState<CycleCompany[] | null>(null);
+  const [companiesError, setCompaniesError] = useState<string | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [busy, setBusy] = useState(false);
+  const [practice, setPractice] = useState(false);
   const crop = useContext(CropCtx);
 
-  // Only companies with a general store: a cycle without a pool has nowhere to
-  // receive the purchase, and finding that out at the Material Request is late.
+  const loadCompanies = useCallback(async () => {
+    setCompaniesError(null);
+    try {
+      const cs = await companiesForCycle(crop);
+      setCompanies(cs);
+      setCompany((prev) => prev || (cs.find((c) => c.configured) || cs[0])?.company || "");
+    } catch (e) {
+      setCompaniesError(errText(e));
+    }
+  }, [crop]);
+
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    void (async () => {
-      const cs = await companiesForCycle(crop);
-      if (cancelled) return;
-      setCompanies(cs);
-      setCompany((prev) => prev || cs[0]?.company || "");
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [open, crop]);
+    setName((n) => n || defaultCycleName());
+    void loadCompanies();
+  }, [open, loadCompanies]);
+
+  // A company picker only when there is a real choice between configured companies.
+  const configured = (companies || []).filter((c) => c.configured);
+  const picked = (companies || []).find((c) => c.company === company);
+  const ready = !!picked?.configured;
+  const rangeProblem = start || end ? dateRangeProblem(start, end) : null;
+  const single = picked ? !!picked.single_general_store : true;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -2083,27 +2392,59 @@ function NewCycleDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
+          <div role="group" aria-label="Cycle kind" className="flex gap-2">
+            <TogglePill pressed={!practice} onPressedChange={() => setPractice(false)}>
+              Real cycle
+            </TogglePill>
+            <TogglePill pressed={practice} onPressedChange={() => setPractice(true)}>
+              Practice run
+            </TogglePill>
+          </div>
+          {practice && (
+            <p className="text-sm text-muted-foreground">
+              Nothing is ordered, received or moved — use it to train. End practice deletes it.
+            </p>
+          )}
           <Input
-            placeholder="Name, e.g. September spray round"
+            aria-label="Cycle name"
+            placeholder="Name, e.g. December 2026"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <Select value={company} onValueChange={setCompany}>
-            <SelectTrigger>
-              <SelectValue placeholder="Company" />
-            </SelectTrigger>
-            <SelectContent>
-              {companies.map((c) => (
-                <SelectItem key={c.company} value={c.company}>
-                  {c.company} — {c.general_store}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {companies.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              No company has a general store yet, so there is nowhere for a
-              purchase to land. Create one before opening a cycle.
+          {configured.length > 1 && (
+            <FilterSelect
+              label="Company"
+              value={company}
+              onChange={setCompany}
+              options={configured.map((c) => c.company)}
+            />
+          )}
+          {companiesError && (
+            <p role="alert" className="text-sm text-destructive">
+              Couldn't load the companies — {companiesError}{" "}
+              <Button variant="link" size="sm" onClick={() => void loadCompanies()}>
+                Retry
+              </Button>
+            </p>
+          )}
+          {companies && !ready && (
+            <div className="flex flex-col items-start gap-2 text-sm">
+              <p className="text-muted-foreground">
+                {picked ? `${picked.company} has` : "No company has"} not chosen where chemicals
+                are received, so there is nowhere for a purchase to land.
+              </p>
+              <Button asChild variant="outline" size="sm">
+                <a href={settingsHref}>
+                  <Warehouse className="mr-1 size-4" /> Set up general stores in Settings
+                </a>
+              </Button>
+            </div>
+          )}
+          {ready && picked && (
+            <p className="text-sm text-muted-foreground" data-testid="cycle-stores">
+              {single
+                ? `Chemicals go to ${picked.chemical_general_store || "—"}; fertilizer and foliar go to ${picked.fertilizer_general_store || picked.chemical_general_store || "—"}.`
+                : "Stock goes straight to each farm's own store."}
             </p>
           )}
           <div className="flex gap-2">
@@ -2117,20 +2458,27 @@ function NewCycleDialog({
               }}
             />
           </div>
+          {rangeProblem && <p className="text-sm text-destructive">{rangeProblem}</p>}
           <Button
-            disabled={busy || !name.trim() || !company || !start || !end}
+            disabled={busy || !name.trim() || !ready || !start || !end || !!rangeProblem}
             onClick={async () => {
+              const problem = dateRangeProblem(start, end);
+              if (problem) {
+                push(problem, "err");
+                return;
+              }
               setBusy(true);
               try {
                 const created = await createCycle({
                   cycle_name: name.trim(),
-                  company,
                   period_start: start,
                   period_end: end,
+                  ...(configured.length > 1 ? { company } : {}),
+                  ...(practice ? { practice: 1 } : {}),
                 });
                 push(`Cycle ${created} open`, "ok");
                 onOpenChange(false);
-                setName("");
+                setName(defaultCycleName());
                 await onCreated(created);
               } catch (e) {
                 push(errText(e), "err");

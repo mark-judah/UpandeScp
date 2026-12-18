@@ -30,7 +30,7 @@ from upande_scp.serverscripts.finance.cost_centres import (
 CYCLE = "Chemical Procurement Cycle"
 TAG = "custom_scp_procurement_cycle"
 #: A cycle in one of these has an approved figure that commits money.
-APPROVED_STATES = ("Approved", "Ordered", "Received", "Allocated", "Closed")
+APPROVED_STATES = ("Ordered", "Received", "Allocated", "Transferred", "Closed")
 WARN = "Warn"
 
 
@@ -107,7 +107,7 @@ def _fiscal_year(date, company) -> str | None:
 
 
 #: A cycle in one of these has published its allocation.
-PUBLISHED_STATES = ("Allocated", "Closed")
+PUBLISHED_STATES = ("Allocated", "Transferred", "Closed")
 
 
 def _published_preview(doc) -> dict:
@@ -238,6 +238,7 @@ def _fy_cycles(company: str, fy: str, include: str) -> list[str]:
 		CYCLE,
 		filters={
 			"company": company,
+			"is_practice": 0,
 			"status": ("in", APPROVED_STATES),
 			"period_start": ("between", [start, end]),
 		},
@@ -431,6 +432,10 @@ def draft_budgets(cycle: str, dry_run=False) -> dict:
 	assert_cycle_access(cycle)
 	dry_run = bool(cint(dry_run))
 	doc = frappe.get_doc(CYCLE, cycle)
+	if doc.is_practice:
+		# A practice cycle never drafts a Budget.
+		return {"cycle": cycle, "fiscal_year": None, "rows": [], "skipped": [],
+		        "error": "Practice cycles do not draft Budgets."}
 	company = doc.company
 	fy = _fiscal_year(doc.period_start, company) if doc.period_start else None
 	if not fy:

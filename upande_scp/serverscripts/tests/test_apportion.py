@@ -17,6 +17,7 @@ from upande_scp.serverscripts.store.apportion import (
     MODE_BALANCED,
     MODE_SIMPLE,
     apportion,
+    resolve_adjustment,
     default_step_for_uom,
 )
 
@@ -67,11 +68,10 @@ class TestApportion(unittest.TestCase):
         r = apportion(reqs, 45, step=10)
         self.assertLessEqual(r.distributed, 45)
 
-    def test_it_never_hands_out_more_than_was_asked_for(self):
-        # A generous budget does not mean forcing stock on people.
-        reqs = {"A": 5, "B": 5}
-        r = apportion(reqs, 500, step=1)
-        self.assertEqual(r.distributed, 10)
+    def test_a_total_above_the_requests_is_split_by_the_same_ratio(self):
+        r = apportion({"A": 5, "B": 5}, 500, step=1)
+        self.assertEqual(r.distributed, 500)
+        self.assertEqual(alloc_map(r), {"A": 250, "B": 250})
 
     def test_the_split_stays_proportional(self):
         reqs = {"Big": 90, "Small": 10}
@@ -289,8 +289,8 @@ class TestCarryForward(unittest.TestCase):
     explanation and the credits are just wishes.
 
     Narrower than "credits = everything left in the store", and deliberately: stock
-    beyond total demand also sits in the pool but is owed to nobody. See
-    `test_stock_beyond_what_anyone_asked_for_is_owed_to_nobody`.
+    beyond total demand is split by ratio like the rest. See
+    `test_stock_beyond_requests_is_split_by_ratio`.
     """
 
     def test_credits_sum_to_what_is_left_in_the_general_store(self):
@@ -396,21 +396,73 @@ class TestCarryForward(unittest.TestCase):
         r = balanced({"A": 10, "B": 10}, 15, 1, carried={"A": 50})
         self.assertLessEqual(r.distributed, 15)
 
-    def test_stock_beyond_what_anyone_asked_for_is_owed_to_nobody(self):
-        """The conservation rule is narrower than "credits = the whole pool".
-
-        Credits account for the part of the leftover that was *owed* — the share
-        somebody had a claim on and could not be measured out. If the purchase
-        exceeds total demand, the excess also sits in the general store, but no farm
-        is owed it, so crediting it would invent entitlement out of a surplus.
-        """
-        # Basis 20.4 (A carries 0.4), but 22 arrived: 21 steps go out, 1.0 stays in
-        # the pool, and only 0.5 of that was ever owed.
+    def test_stock_beyond_requests_is_split_by_ratio(self):
+        """Stock beyond the requests (the GM raised the order) is split in
+        proportion to the basis; credits still explain the whole remainder."""
+        # Basis 20.4 (A carries 0.4), 22 arrived: split 11.0 / 11.0 by ratio-ish.
         r = balanced({"A": 10, "B": 10}, 22, 1, carried={"A": 1.5})
-        owed = sum(r.carried_forward.values())
-        self.assertAlmostEqual(owed, 0.5, places=6)
-        self.assertAlmostEqual(r.remainder, 1.0, places=6)
-        self.assertLess(
-            owed, r.remainder,
-            "the surplus over total demand must not become somebody's credit",
+        self.assertAlmostEqual(r.distributed + r.remainder, 22, places=6)
+        self.assertAlmostEqual(
+            sum(r.carried_forward.values()), r.remainder, places=6
         )
+        self.assertEqual(r.distributed, 22)
+        m = alloc_map(r)
+        self.assertGreaterEqual(m["A"], m["B"])
+
+
+class TestIncrease(unittest.TestCase):
+    def test_increase_split_30_70_with_a_10g_step(self):
+        r = apportion({"A": 30, "B": 70}, 200, step=10)
+        self.assertEqual(alloc_map(r), {"A": 60, "B": 140})
+        self.assertEqual(r.remainder, 0)
+        self.assertEqual(r.carried_forward, {})
+
+    def test_increase_balanced_credits_conserve_and_no_debit_beyond_rounding(self):
+        r = balanced({"A": 33, "B": 33, "C": 34}, 155, 10)
+        self.assertAlmostEqual(
+            sum(r.carried_forward.values()), r.remainder, places=7
+        )
+        self.assertEqual(r.distributed, 150)
+
+    def test_increase_float_safe_with_tenth_steps(self):
+        for mode in (MODE_SIMPLE, MODE_BALANCED):
+            r = apportion({"A": 30, "B": 70}, 200, step=0.1, mode=mode)
+            self.assertEqual(alloc_map(r), {"A": 60.0, "B": 140.0}, mode)
+            self.assertEqual(r.remainder, 0, mode)
+
+    def test_zero_request_gets_nothing_from_an_increase(self):
+        r = apportion({"A": 0, "B": 10}, 30, step=1)
+        self.assertEqual(alloc_map(r), {"B": 30})
+
+
+class TestResolveAdjustment(unittest.TestCase):
+    def test_none_and_blank_keep_the_total(self):
+        self.assertEqual(resolve_adjustment(100, "None", None), 100)
+        self.assertEqual(resolve_adjustment(100, "", 5), 100)
+        self.assertEqual(resolve_adjustment(100, None, 5), 100)
+
+    def test_absolute_up_and_down(self):
+        self.assertEqual(resolve_adjustment(100, "Absolute", 150), 150)
+        self.assertEqual(resolve_adjustment(100, "Absolute", 40), 40)
+        self.assertEqual(resolve_adjustment(100, "Absolute", 0), 0)
+
+    def test_absolute_blank_or_negative_refused(self):
+        for bad in (None, "", "  ", -1):
+            with self.assertRaises(ValueError):
+                resolve_adjustment(100, "Absolute", bad)
+
+    def test_signed_percentage(self):
+        self.assertAlmostEqual(resolve_adjustment(100, "Percentage", 20), 120)
+        self.assertAlmostEqual(resolve_adjustment(100, "Percentage", -15), 85)
+        self.assertEqual(resolve_adjustment(100, "Percentage", -100), 0)
+
+    def test_percentage_below_minus_100_refused(self):
+        with self.assertRaises(ValueError):
+            resolve_adjustment(100, "Percentage", -101)
+
+    def test_zero_request_cannot_be_raised(self):
+        with self.assertRaises(ValueError):
+            resolve_adjustment(0, "Absolute", 10)
+        # A percentage of nothing is still nothing; there is no increase to refuse.
+        self.assertEqual(resolve_adjustment(0, "Percentage", 20), 0)
+        self.assertEqual(resolve_adjustment(0, "Absolute", 0), 0)

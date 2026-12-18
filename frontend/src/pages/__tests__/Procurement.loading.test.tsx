@@ -13,6 +13,10 @@ const requirement = deferred<unknown>();
 
 vi.mock("@/lib/procurement-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/procurement-api")>()),
+  getSetup: async () => ({
+    companies: [{ company: "Karen Roses", configured: true, single_general_store: 1, chemical_general_store: "GS - KR", fertilizer_general_store: "GS - KR", cost_center: "Main - KR" }],
+    can_edit: true, allow_multiple_items: true,
+  }),
   procurementFarms: async () => ["Chepsito"],
   itemBreakdown: async () => ({ cycle: "PC-1", currency: "KES", farms: [], items: [] }),
   listCycles: () => cycles.promise,
@@ -26,8 +30,8 @@ describe("Procurement — in-place skeletons", () => {
     const { container } = render(<Procurement />);
 
     expect(screen.getByRole("heading", { name: "Chemical Procurement" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "My requirement" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "General store" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Requirements" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "General stores" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Chemical" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Quantity" })).toBeInTheDocument();
     expect(screen.queryByText("No cycle open")).toBeNull();

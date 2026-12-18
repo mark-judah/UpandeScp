@@ -25,7 +25,7 @@ const BREAKDOWN: ItemBreakdown = {
 window.SCP = { bootstrap: { roles: ["SCP General Manager"] } } as typeof window.SCP;
 
 const calls = {
-  listCycles: vi.fn(async () => [{ name: "CPC-1", cycle_name: "October", status: "GM Review" }]),
+  listCycles: vi.fn(async () => [{ name: "CPC-1", cycle_name: "October", status: "Consolidation" }]),
   procurementFarms: vi.fn(async () => ["Chepsito", "Kapkolia"]),
   itemBreakdown: vi.fn(async () => BREAKDOWN),
   fetchInsights: vi.fn<(...a: unknown[]) => Promise<unknown>>(async () => {
@@ -35,6 +35,10 @@ const calls = {
 
 vi.mock("@/lib/procurement-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/procurement-api")>()),
+  getSetup: async () => ({
+    companies: [{ company: "Karen Roses", configured: true, single_general_store: 1, chemical_general_store: "GS - KR", fertilizer_general_store: "GS - KR", cost_center: "Main - KR" }],
+    can_edit: true, allow_multiple_items: true,
+  }),
   listCycles: (...a: unknown[]) => (calls.listCycles as (...x: unknown[]) => unknown)(...a),
   procurementFarms: (...a: unknown[]) => (calls.procurementFarms as (...x: unknown[]) => unknown)(...a),
   itemBreakdown: (...a: unknown[]) => (calls.itemBreakdown as (...x: unknown[]) => unknown)(...a),
@@ -107,7 +111,7 @@ describe("Review — quantities by farm", () => {
     const user = userEvent.setup();
     const api = await import("@/lib/procurement-api");
     vi.spyOn(api, "getCycle").mockResolvedValue({
-      name: "CPC-1", cycle_name: "October", company: "Karen Roses", status: "GM Review",
+      name: "CPC-1", cycle_name: "October", company: "Karen Roses", status: "Consolidation",
       period_start: null, period_end: null, general_store: null, material_request: null,
       notes: null, allocations: [],
       lines: [{
@@ -118,7 +122,7 @@ describe("Review — quantities by farm", () => {
     });
     vi.spyOn(api, "cycleMoney").mockRejectedValue(new Error("n/a"));
     render(<Procurement initialCrop="Rose" />);
-    await user.click(await screen.findByRole("tab", { name: "Consolidated" }));
+    await user.click(await screen.findByRole("tab", { name: "Consolidation" }));
     const toggle = await screen.findByRole("button", { name: "Farms for IMPULSE EC500" });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toHaveAttribute("aria-expanded", "false");

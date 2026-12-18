@@ -63,9 +63,17 @@ class TestCycleMoney(_RolledBack):
 		})
 		self.cycle = frappe.get_doc({
 			"doctype": P.CYCLE, "cycle_name": "_test_scp_fin_cycle", "company": COMPANY,
-			"period_start": "2026-10-01", "period_end": "2026-10-31", "status": "Collecting",
-			"general_store": P.general_store_for(COMPANY),
+			"period_start": "2026-10-01", "period_end": "2026-10-31", "status": "Consolidation",
+			"single_general_store": 0,
 		}).insert(ignore_permissions=True).name
+		# No general store: purchases are raised per farm, which is what carries each farm's
+		# cost centre. (The one-store routing is covered in test_procurement_sequence.)
+		frappe.db.delete("SCP Procurement Store", {"parent": "Scouting and Crop Protection Settings", "company": COMPANY})
+		frappe.get_doc({
+			"doctype": "SCP Procurement Store", "parent": "Scouting and Crop Protection Settings",
+			"parenttype": "Scouting and Crop Protection Settings", "parentfield": "procurement_stores",
+			"company": COMPANY, "single_general_store": 0,
+		}).insert(ignore_permissions=True)
 		for farm, qty in (("Chepsito", 30), ("Kapkolia", 70)):
 			frappe.get_doc({
 				"doctype": P.REQUIREMENT, "cycle": self.cycle, "farm": farm, "company": COMPANY,
@@ -73,8 +81,8 @@ class TestCycleMoney(_RolledBack):
 				"items": [{"item_code": ITEM, "uom": "Kg", "requested_qty": qty, "kind": "chemical"}],
 			}).insert(ignore_permissions=True)
 		P.consolidate(self.cycle)
-		if not P.general_store_for(COMPANY):
-			self.skipTest("Karen Roses has no general store")
+		for line in frappe.get_doc(P.CYCLE, self.cycle).lines:
+			P.finalise_line(self.cycle, line.item_code)
 		# A row per item x farm needs ERPNext to accept a repeated item.
 		frappe.db.set_single_value("Buying Settings", "allow_multiple_items", 1)
 
@@ -104,18 +112,14 @@ class TestCycleMoney(_RolledBack):
 			notes,
 		)
 
-	def test_without_repeated_items_it_is_one_row_per_item_and_says_why(self):
+	def test_without_repeated_items_a_row_per_farm_is_refused_and_says_why(self):
 		frappe.db.set_single_value("Buying Settings", "allow_multiple_items", 0)
 		out = P.preview_material_request(self.cycle)
-		mine = [r for r in out["rows"] if r["item_code"] == ITEM]
-		self.assertEqual(len(mine), 1)
-		self.assertEqual(mine[0]["qty"], 100.0)
-		self.assertIsNone(mine[0]["farm"], "two farms share the row, so it names neither")
-		self.assertIsNone(mine[0]["cost_center"])
-		self.assertFalse(out["per_farm"])
-		self.assertTrue(any("Allow Item to be added multiple times" in w for w in out["warnings"]))
-		mr = frappe.get_doc("Material Request", P.create_material_request(self.cycle))
-		self.assertEqual(len([r for r in mr.items if r.item_code == ITEM]), 1)
+		self.assertTrue(out["per_farm"])
+		self.assertTrue(any("Allow Item to be added multiple times" in b for b in out["blocked"]))
+		with self.assertRaises(frappe.ValidationError) as cm:
+			P.create_material_request(self.cycle)
+		self.assertIn("Allow Item to be added multiple times", str(cm.exception))
 
 	def test_the_preview_writes_nothing(self):
 		before = frappe.db.count("Material Request")

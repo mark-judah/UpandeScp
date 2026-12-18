@@ -11,14 +11,12 @@ import { call } from "./frappe";
 const NS = "upande_scp.serverscripts.store.procurement";
 
 export type CycleStatus =
-  | "Draft"
   | "Collecting"
-  | "Planner Review"
-  | "GM Review"
-  | "Approved"
+  | "Consolidation"
   | "Ordered"
   | "Received"
   | "Allocated"
+  | "Transferred"
   | "Closed";
 
 export type RequirementStatus =
@@ -29,7 +27,25 @@ export type RequirementStatus =
   | "Amendment Requested"
   | "Superseded";
 
+/** How a line is adjusted: leave it, set a new total, or change it by a signed percent. */
 export type ReductionMode = "None" | "Absolute" | "Percentage";
+
+export type StepState = "done" | "current" | "todo";
+
+export interface StageStep {
+  key: string;
+  label: string;
+  state: StepState;
+}
+
+/** Where the cycle stands, computed by the server (`get_cycle().stage`). */
+export interface CycleStage {
+  status: CycleStatus;
+  steps: StageStep[];
+  waiting_on: string;
+  next_action: string;
+  blockers: string[];
+}
 
 export interface Cycle {
   name: string;
@@ -39,7 +55,14 @@ export interface Cycle {
   period_end: string | null;
   status: CycleStatus;
   general_store: string | null;
+  chemical_general_store?: string | null;
+  fertilizer_general_store?: string | null;
+  /** 1 = everything is received into a general store; 0 = straight to the farms. */
+  single_general_store?: number | boolean;
+  cost_center?: string | null;
   material_request: string | null;
+  /** A training run: nothing is ordered, received or moved. */
+  is_practice?: number | boolean;
 }
 
 export interface CycleLine {
@@ -55,6 +78,8 @@ export interface CycleLine {
   remainder: number;
   /** Locked: the figure the GM settled on. Changing it needs an amendment. */
   final_approved: boolean;
+  /** What came in: Purchase Receipts on a real cycle, the simulated delivery on practice. */
+  received_qty?: number;
 }
 
 export interface CycleAllocation {
@@ -73,6 +98,11 @@ export interface CycleAllocation {
 }
 
 export interface CycleDetail extends Cycle {
+  /** 1 when this user may press Transfer: the GM, or the keeper of the cycle's general store. */
+  can_transfer?: number;
+  /** 1 when this user keeps the cycle's general store (the distribution step is theirs). */
+  keeps_store?: number;
+  stage?: CycleStage;
   notes: string | null;
   lines: CycleLine[];
   allocations: CycleAllocation[];
@@ -197,16 +227,13 @@ export interface PoolRequest {
 /** `crop` is the page's route crop: the server returns only the cycles of the
  *  companies the user may see for it (a Roses user never gets Kaitet Ltd.'s). */
 export async function listCycles(status?: CycleStatus, crop?: string): Promise<Cycle[]> {
-  try {
-    return (
-      (await call<Cycle[]>(`${NS}.list_cycles`, {
-        ...(status ? { status } : {}),
-        ...(crop ? { crop } : {}),
-      })) || []
-    );
-  } catch {
-    return [];
-  }
+  // A failed read must surface as a failure, not as "no cycles".
+  return (
+    (await call<Cycle[]>(`${NS}.list_cycles`, {
+      ...(status ? { status } : {}),
+      ...(crop ? { crop } : {}),
+    })) || []
+  );
 }
 
 /** The farms the picker offers: the user's own (a planner: rostered; the GM: their
@@ -219,28 +246,133 @@ export async function procurementFarms(crop?: string, cycle?: string): Promise<s
   return r?.farms || [];
 }
 
-export async function companiesForCycle(crop?: string): Promise<
-  { company: string; general_store: string }[]
-> {
-  try {
-    return (
-      (await call<{ company: string; general_store: string }[]>(
-        `${NS}.companies_for_cycle`,
-        crop ? { crop } : {},
-      )) || []
-    );
-  } catch {
-    return [];
-  }
+export interface CycleCompany {
+  company: string;
+  configured: boolean;
+  single_general_store: number | boolean;
+  chemical_general_store: string | null;
+  fertilizer_general_store: string | null;
+  general_store?: string | null;
+}
+
+export async function companiesForCycle(crop?: string): Promise<CycleCompany[]> {
+  return (await call<CycleCompany[]>(`${NS}.companies_for_cycle`, crop ? { crop } : {})) || [];
 }
 
 export function createCycle(payload: {
   cycle_name: string;
-  company: string;
   period_start: string;
   period_end: string;
+  company?: string;
+  /** 1 = a practice run: skips the overlap rule and posts nothing. */
+  practice?: number;
 }): Promise<string> {
   return call<string>(`${NS}.create_cycle`, payload);
+}
+
+// ── stage actions ─────────────────────────────────────────────────────────
+
+export function closeCollecting(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.close_collecting`, { cycle });
+}
+
+export function reopenCollecting(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.reopen_collecting`, { cycle });
+}
+
+export function markReceived(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.mark_received`, { cycle });
+}
+
+export function closeCycle(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.close_cycle`, { cycle });
+}
+
+/** Ordered back to Consolidation. A real cycle's draft Material Request is deleted;
+ *  the server refuses once it is submitted or stock has arrived. */
+export function cancelOrder(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.cancel_order`, { cycle });
+}
+
+// ── practice cycles ───────────────────────────────────────────────────────
+
+/** Practice only: Ordered to Received. `received` is {item_code: qty}; an item
+ *  left out receives what was ordered. */
+export function simulateDelivery(
+  cycle: string,
+  received?: Record<string, number>,
+): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.simulate_delivery`, {
+    cycle,
+    ...(received ? { received: JSON.stringify(received) } : {}),
+  });
+}
+
+export interface EndPracticeResult {
+  deleted: Record<string, number>;
+}
+
+/** Deletes a practice cycle and everything recorded in it. */
+export function endPractice(cycle: string): Promise<EndPracticeResult> {
+  return call<EndPracticeResult>(`${NS}.end_practice`, { cycle });
+}
+
+export function isPractice(c: { is_practice?: number | boolean } | null | undefined): boolean {
+  return !!c?.is_practice;
+}
+
+/** "3 Chemical Purchase Requirement, 1 Chemical Procurement Cycle" */
+export function describeDeleted(deleted: Record<string, number>): string {
+  const parts = Object.entries(deleted || {})
+    .filter(([, n]) => n > 0)
+    .map(([d, n]) => `${n} ${d}`);
+  return parts.length ? parts.join(", ") : "nothing";
+}
+
+// ── general-store setup (procurement_setup) ───────────────────────────────
+
+const SETUP = "upande_scp.serverscripts.store.procurement_setup";
+
+export interface SetupCompany {
+  company: string;
+  configured: boolean;
+  single_general_store: number | boolean;
+  chemical_general_store: string | null;
+  fertilizer_general_store: string | null;
+  cost_center: string | null;
+}
+
+export interface ProcurementSetup {
+  companies: SetupCompany[];
+  can_edit: boolean;
+  /** Buying Settings: the same item may be on more than one row. */
+  allow_multiple_items: boolean;
+}
+
+export interface SetupOptions {
+  warehouses: { name: string; farm?: string | null }[];
+  cost_centers: { name: string }[];
+}
+
+export function getSetup(company?: string): Promise<ProcurementSetup> {
+  return call<ProcurementSetup>(`${SETUP}.get_setup`, company ? { company } : {});
+}
+
+export function setupOptions(company: string): Promise<SetupOptions> {
+  return call<SetupOptions>(`${SETUP}.setup_options`, { company });
+}
+
+export function saveSetup(payload: {
+  company: string;
+  single_general_store: boolean;
+  chemical_general_store?: string;
+  fertilizer_general_store?: string;
+  cost_center?: string;
+}): Promise<SetupCompany> {
+  return call<SetupCompany>(`${SETUP}.save_setup`, {
+    ...payload,
+    single_general_store: payload.single_general_store ? 1 : 0,
+  });
 }
 
 export function getCycle(cycle: string, crop?: string): Promise<CycleDetail> {
@@ -255,7 +387,7 @@ export function setReduction(
   cycle: string,
   itemCode: string,
   mode: ReductionMode,
-  value: number,
+  value: number | null,
   reason?: string,
 ): Promise<CycleDetail> {
   return call<CycleDetail>(`${NS}.set_reduction`, {
@@ -271,11 +403,44 @@ export function finaliseLine(cycle: string, itemCode: string): Promise<CycleDeta
   return call<CycleDetail>(`${NS}.finalise_line`, { cycle, item_code: itemCode });
 }
 
+/** What a practice "Raise order" returns instead of a Material Request name. */
+export interface MaterialRequestPreviewRow {
+  item_code: string;
+  item_name?: string;
+  qty: number;
+  uom?: string;
+  farm?: string | null;
+  /** The store the row delivers into: the general store, or the farm's own with no general store. */
+  warehouse?: string | null;
+  cost_center?: string | null;
+  rate?: number;
+  amount: number;
+}
+
+export interface MaterialRequestPreview {
+  cycle: string;
+  rows: MaterialRequestPreviewRow[];
+  total: number;
+  warnings?: string[];
+  blocked?: string[];
+  missing_cost_center?: unknown;
+}
+
+export interface SimulatedOrder {
+  simulated: true;
+  material_request: null;
+  preview: MaterialRequestPreview;
+}
+
+export function isSimulatedOrder(x: unknown): x is SimulatedOrder {
+  return !!x && typeof x === "object" && (x as { simulated?: unknown }).simulated === true && "preview" in x;
+}
+
 export function createMaterialRequest(
   cycle: string,
   scheduleDate?: string,
-): Promise<string> {
-  return call<string>(`${NS}.create_material_request`, {
+): Promise<string | SimulatedOrder> {
+  return call<string | SimulatedOrder>(`${NS}.create_material_request`, {
     cycle,
     schedule_date: scheduleDate,
   });
@@ -314,16 +479,12 @@ export function reviewRequirement(
 export async function requirementsFor(cycle: string, crop?: string): Promise<
   (Requirement & { total_lines: number })[]
 > {
-  try {
-    return (
-      (await call<(Requirement & { total_lines: number })[]>(
-        `${NS}.requirements_for`,
-        crop ? { cycle, crop } : { cycle },
-      )) || []
-    );
-  } catch {
-    return [];
-  }
+  return (
+    (await call<(Requirement & { total_lines: number })[]>(
+      `${NS}.requirements_for`,
+      crop ? { cycle, crop } : { cycle },
+    )) || []
+  );
 }
 
 // ── amendments ────────────────────────────────────────────────────────────
@@ -353,53 +514,55 @@ export async function listAmendments(
   status?: string,
   crop?: string,
 ): Promise<Amendment[]> {
-  try {
-    return (await call<Amendment[]>(`${NS}.list_amendments`, { cycle, status, crop })) || [];
-  } catch {
-    return [];
-  }
+  return (await call<Amendment[]>(`${NS}.list_amendments`, { cycle, status, crop })) || [];
 }
 
 // ── allocation ────────────────────────────────────────────────────────────
 
+/** Received quantities now come from submitted Purchase Receipts, not from the caller. */
 export function previewAllocation(
   cycle: string,
-  received?: Record<string, number>,
   crop?: string,
 ): Promise<{ cycle: string; mode: AllocationMode; lines: AllocationPreviewLine[] }> {
-  return call(`${NS}.preview_allocation`, {
-    cycle,
-    received: received ? JSON.stringify(received) : undefined,
-    ...(crop ? { crop } : {}),
-  });
+  return call(`${NS}.preview_allocation`, { cycle, ...(crop ? { crop } : {}) });
 }
 
-export function publishAllocation(
-  cycle: string,
-  received?: Record<string, number>,
-): Promise<CycleDetail> {
-  return call<CycleDetail>(`${NS}.publish_allocation`, {
-    cycle,
-    received: received ? JSON.stringify(received) : undefined,
-  });
+export function publishAllocation(cycle: string): Promise<CycleDetail> {
+  return call<CycleDetail>(`${NS}.publish_allocation`, { cycle });
 }
 
-export function transferAllocation(cycle: string): Promise<{
+export interface SimulatedTransferEntry {
+  farm: string;
+  from_warehouse: string;
+  to_warehouse: string;
+  items: { item_code: string; qty: number; uom?: string }[];
+}
+
+export interface TransferResult {
   cycle: string;
-  entries: { farm: string; stock_entry: string; lines: number }[];
+  simulated?: boolean;
+  entries: (
+    | { farm: string; stock_entry: string; lines: number }
+    | SimulatedTransferEntry
+  )[];
   skipped: { farm: string; item_code: string; why: string }[];
-}> {
+  status?: CycleStatus;
+}
+
+export function isSimulatedTransfer(
+  x: unknown,
+): x is TransferResult & { simulated: true; entries: SimulatedTransferEntry[] } {
+  return !!x && typeof x === "object" && (x as { simulated?: unknown }).simulated === true;
+}
+
+export function transferAllocation(cycle: string): Promise<TransferResult> {
   return call(`${NS}.transfer_allocation`, { cycle });
 }
 
 // ── the pool ──────────────────────────────────────────────────────────────
 
-export async function poolStatus(company?: string, crop?: string): Promise<PoolStatus> {
-  try {
-    return await call<PoolStatus>(`${NS}.pool_status`, { company, crop });
-  } catch {
-    return { store: null, on_hand: [], credits: [], owed_by_item: {}, mode: "simple" };
-  }
+export function poolStatus(company?: string, crop?: string): Promise<PoolStatus> {
+  return call<PoolStatus>(`${NS}.pool_status`, { company, crop });
 }
 
 export function poolAvailability(
@@ -434,11 +597,7 @@ export async function listPoolRequests(
   box: "incoming" | "outgoing",
   crop?: string,
 ): Promise<PoolRequest[]> {
-  try {
-    return (await call<PoolRequest[]>(`${NS}.list_pool_requests`, { box, crop })) || [];
-  } catch {
-    return [];
-  }
+  return (await call<PoolRequest[]>(`${NS}.list_pool_requests`, { box, crop })) || [];
 }
 
 export function decidePoolRequest(
@@ -533,19 +692,51 @@ export function fetchInsights(
 
 // ── presentation helpers (pure, unit-tested) ──────────────────────────────
 
-/** What a reduction resolves to. Mirrors the server so the GM sees the number
- *  before committing to it — the server stays the authority. */
-export function resolveReduction(
+/** What an adjustment resolves to. Mirrors the server (`apportion.resolve_adjustment`)
+ *  so the GM sees the number, or the reason it is refused, before committing — the
+ *  server stays the authority. Throws an Error with the reason, as the server raises. */
+export function resolveAdjustment(
   total: number,
   mode: ReductionMode,
-  value: number,
+  value: number | null | undefined,
 ): number {
-  if (mode === "Absolute") return Math.max(0, Math.min(value || 0, total));
-  if (mode === "Percentage") {
-    const pct = Math.min(Math.max(value || 0, 0), 100);
-    return Math.round(total * (1 - pct / 100) * 1e9) / 1e9;
+  if (mode === "None" || !mode) return total;
+  const blank = value === null || value === undefined || Number.isNaN(value);
+  let result: number;
+  if (mode === "Absolute") {
+    if (blank) throw new Error("Enter the new total.");
+    if ((value as number) < 0) throw new Error("A new total cannot be negative.");
+    result = value as number;
+  } else {
+    if (blank) throw new Error("Enter the percentage change, for example +20 or -15.");
+    if ((value as number) < -100) throw new Error("A cut cannot be more than 100%.");
+    result = Math.round(total * (1 + (value as number) / 100) * 1e9) / 1e9;
   }
-  return total;
+  if (total === 0 && result > 0) {
+    throw new Error("Nothing was requested, so there is no ratio to split an increase by.");
+  }
+  return result;
+}
+
+/** The same, as data: the figure or the error, for showing inline without try/catch. */
+export function adjustmentPreview(
+  total: number,
+  mode: ReductionMode,
+  value: number | null | undefined,
+): { value: number | null; error: string | null } {
+  try {
+    return { value: resolveAdjustment(total, mode, value), error: null };
+  } catch (e) {
+    return { value: null, error: (e as Error).message };
+  }
+}
+
+/** The text in an Adjust input -> the number the server is sent (blank stays blank). */
+export function parseAdjustInput(text: string): number | null {
+  const t = text.trim().replace(/\u2212/g, "-");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isNaN(n) ? null : n;
 }
 
 /** A credit is money owed in kind; show the direction, not just the number. */
@@ -642,4 +833,16 @@ export function draftBudgets(
   error?: string;
 }> {
   return call(`${FIN}.draft_budgets`, { cycle, dry_run: dryRun ? 1 : 0 });
+}
+
+/** "December 2026": what a new cycle is called unless the GM says otherwise. */
+export function defaultCycleName(d: Date = new Date()): string {
+  return `${d.toLocaleString("en", { month: "long" })} ${d.getFullYear()}`;
+}
+
+/** Why a cycle's date range cannot be sent, or null. The server checks again. */
+export function dateRangeProblem(start: string, end: string): string | null {
+  if (!start || !end) return "Choose the cycle's start and end dates.";
+  if (end < start) return "The end date cannot be before the start date.";
+  return null;
 }

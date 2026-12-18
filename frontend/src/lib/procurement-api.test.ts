@@ -1,47 +1,86 @@
 /**
  * The pure helpers behind the procurement page.
  *
- * `resolveReduction` mirrors the server so the GM sees what a cut resolves to
+ * `resolveAdjustment` mirrors the server so the GM sees what an adjustment resolves to
  * before committing — which means the two must agree. The cases here are the same
  * ones `test_apportion` / `test_procurement` pin server-side.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   describeCredit,
   describeRequirement,
   isEditable,
-  resolveReduction,
+  resolveAdjustment,
+  adjustmentPreview,
+  parseAdjustInput,
+  defaultCycleName,
+  dateRangeProblem,
   type Requirement,
 } from "./procurement-api";
 
-describe("resolveReduction", () => {
-  it("leaves the total alone when there is no cut", () => {
-    expect(resolveReduction(100, "None", 0)).toBe(100);
-    expect(resolveReduction(100, "None", 42)).toBe(100);
+describe("resolveAdjustment", () => {
+  it("leaves the total alone when there is no change", () => {
+    expect(resolveAdjustment(100, "None", null)).toBe(100);
+    expect(resolveAdjustment(100, "None", 42)).toBe(100);
   });
 
-  it("takes an absolute figure as the new total", () => {
-    expect(resolveReduction(100, "Absolute", 80)).toBe(80);
+  it("takes a new total as it is, up or down", () => {
+    expect(resolveAdjustment(100, "Absolute", 80)).toBe(80);
+    expect(resolveAdjustment(100, "Absolute", 5000)).toBe(5000);
+    expect(resolveAdjustment(100, "Absolute", 0)).toBe(0);
   });
 
-  it("takes a percentage as the size of the cut, not the remainder", () => {
-    // 25% off 100 is 75, matching the worked example in the decisions record.
-    expect(resolveReduction(100, "Percentage", 25)).toBe(75);
-    expect(resolveReduction(50, "Percentage", 10)).toBe(45);
+  it("refuses a blank or negative new total instead of zeroing the line", () => {
+    expect(() => resolveAdjustment(100, "Absolute", null)).toThrow(/new total/i);
+    expect(() => resolveAdjustment(100, "Absolute", NaN)).toThrow();
+    expect(() => resolveAdjustment(100, "Absolute", -1)).toThrow(/negative/i);
   });
 
-  it("never approves more than was asked for", () => {
-    expect(resolveReduction(100, "Absolute", 5000)).toBe(100);
+  it("takes a signed percentage: +20 raises, -15 cuts", () => {
+    expect(resolveAdjustment(100, "Percentage", 20)).toBe(120);
+    expect(resolveAdjustment(100, "Percentage", -15)).toBe(85);
+    expect(resolveAdjustment(50, "Percentage", -10)).toBe(45);
+    expect(resolveAdjustment(100, "Percentage", -100)).toBe(0);
   });
 
-  it("clamps a nonsense percentage instead of going negative", () => {
-    expect(resolveReduction(100, "Percentage", 150)).toBe(0);
-    expect(resolveReduction(100, "Percentage", -20)).toBe(100);
+  it("floors a percentage at -100 and refuses a blank one", () => {
+    expect(() => resolveAdjustment(100, "Percentage", -150)).toThrow(/100%/);
+    expect(() => resolveAdjustment(100, "Percentage", null)).toThrow();
   });
 
-  it("treats a blank value as zero", () => {
-    expect(resolveReduction(100, "Absolute", NaN)).toBe(0);
-    expect(resolveReduction(100, "Percentage", NaN)).toBe(100);
+  it("cannot raise a line nobody requested", () => {
+    expect(() => resolveAdjustment(0, "Absolute", 5)).toThrow(/ratio/);
+    expect(resolveAdjustment(0, "Percentage", 20)).toBe(0); // 0 x 1.2: nothing to raise, as on the server
+    expect(resolveAdjustment(0, "Absolute", 0)).toBe(0);
+  });
+});
+
+describe("adjustmentPreview and parseAdjustInput", () => {
+  it("returns the figure or the reason, never both", () => {
+    expect(adjustmentPreview(100, "Percentage", 20)).toEqual({ value: 120, error: null });
+    const bad = adjustmentPreview(100, "Absolute", null);
+    expect(bad.value).toBeNull();
+    expect(bad.error).toBeTruthy();
+  });
+
+  it("reads typed text, including a typographic minus and blank", () => {
+    expect(parseAdjustInput("+20")).toBe(20);
+    expect(parseAdjustInput("\u221215")).toBe(-15);
+    expect(parseAdjustInput("  ")).toBeNull();
+    expect(parseAdjustInput("abc")).toBeNull();
+  });
+});
+
+describe("new cycle helpers", () => {
+  it("names a cycle after its month and year", () => {
+    expect(defaultCycleName(new Date(2026, 11, 17))).toBe("December 2026");
+  });
+
+  it("checks the date range before it is sent", () => {
+    expect(dateRangeProblem("2026-12-01", "2026-12-31")).toBeNull();
+    expect(dateRangeProblem("2026-12-01", "2026-12-01")).toBeNull();
+    expect(dateRangeProblem("2026-12-31", "2026-12-01")).toMatch(/before/);
+    expect(dateRangeProblem("", "2026-12-01")).toBeTruthy();
   });
 });
 
@@ -110,5 +149,20 @@ describe("describeRequirement", () => {
     expect(describeRequirement({ ...base, status: "Rejected" })).toContain(
       "amendment",
     );
+  });
+});
+
+describe("list calls surface failures", () => {
+  it("does not swallow a failed read into an empty list", async () => {
+    const frappe = await import("./frappe");
+    const spy = vi.spyOn(frappe, "call").mockRejectedValue(new Error("boom"));
+    const api = await import("./procurement-api");
+    await expect(api.listCycles()).rejects.toThrow("boom");
+    await expect(api.requirementsFor("C")).rejects.toThrow("boom");
+    await expect(api.listAmendments("C")).rejects.toThrow("boom");
+    await expect(api.poolStatus()).rejects.toThrow("boom");
+    await expect(api.listPoolRequests("incoming")).rejects.toThrow("boom");
+    await expect(api.companiesForCycle()).rejects.toThrow("boom");
+    spy.mockRestore();
   });
 });

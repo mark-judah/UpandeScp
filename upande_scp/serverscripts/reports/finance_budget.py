@@ -211,6 +211,7 @@ def budget_vs_actual(from_date: str, to_date: str, crop: str | None = None) -> d
 			fb.CYCLE,
 			filters={
 				"company": company,
+				"is_practice": 0,
 				"status": ("in", fb.APPROVED_STATES),
 				"period_start": ("<=", to_date),
 				"period_end": (">=", from_date),
